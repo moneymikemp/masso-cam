@@ -251,8 +251,31 @@ export default function App() {
 
   useEffect(() => {
     if (!window.electron) return;
+    // With the cursor in a text box, the Edit menu acts on the text.
+    const box = () => {
+      const el = document.activeElement;
+      return el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(range|checkbox|radio|button|color)$/.test(el.type))) ? el : null;
+    };
+    const say = msg => dispatch({ type: 'SET_STATUS', payload: msg });
     return window.electron.onMenu(async (event, ...args) => {
       switch (event) {
+        case 'menu-undo':
+          if (box()) document.execCommand('undo');
+          else if (state.entityHistory.length) { dispatch({ type: 'UNDO_ENTITY' }); say('Undid the last drawing change'); }
+          else say('Nothing to undo');
+          break;
+        case 'menu-redo':
+          if (box()) document.execCommand('redo');
+          else if (state.entityFuture.length) { dispatch({ type: 'REDO_ENTITY' }); say('Redid the drawing change'); }
+          else say('Nothing to redo');
+          break;
+        case 'menu-delete-selected':
+          if (box() || !selectedEntityIds.length) break;
+          if (cadMode) dispatch({ type: 'DELETE_ENTITIES', payload: selectedEntityIds });
+          else say('Switch to the CAD tab to delete drawing geometry');
+          break;
+        case 'menu-zoom-in':          dispatch({ type: 'SET_VIEWPORT', payload: { zoom: state.viewport.zoom * 1.4 } }); break;
+        case 'menu-zoom-out':         dispatch({ type: 'SET_VIEWPORT', payload: { zoom: state.viewport.zoom / 1.4 } }); break;
         case 'menu-import-dxf':       importDxf(); break;
         case 'menu-import-svg':       importSvg(); break;
         case 'menu-export-svg':       exportSvgFile(); break;
@@ -270,7 +293,7 @@ export default function App() {
         case 'menu-open-project':     openProject(); break;
         case 'menu-save-project':     saveProject(false); break;
         case 'menu-save-project-as':  saveProject(true); break;
-        case 'menu-select-all':       dispatch({ type: 'SELECT_ENTITIES', payload: entities.map(e => e.id) }); break;
+        case 'menu-select-all':       if (box()) box().select(); else dispatch({ type: 'SELECT_ENTITIES', payload: entities.map(e => e.id) }); break;
         case 'menu-import-image':     importRefImage(); break;
       }
     });
@@ -894,6 +917,10 @@ export default function App() {
             <button title="Array (rectangular or circular)" style={{ ...S.tbBtn, ...(selectedEntityIds.length === 0 ? { opacity:0.4 } : {}) }}
               onClick={() => selectedEntityIds.length > 0 && setShowArrayModal(true)}>⊞ Array</button>
             <div style={{ width:1, background:'#2a2a50', margin:'0 2px' }} />
+            <button style={S.tbBtn} onClick={importDxf}>📐 Import DXF</button>
+            <button style={S.tbBtn} onClick={importSvg} title="Import SVG (Ctrl+Shift+V)">🖋 Import SVG</button>
+            <button style={S.tbBtn} onClick={exportDxfFile} title="Export all entities as DXF (Ctrl+Shift+D)">⬡ Export DXF</button>
+            <div style={{ width:1, background:'#2a2a50', margin:'0 2px' }} />
             <button title="Import reference image (JPG/PNG)" style={S.tbBtn} onClick={importRefImage}>🖼 Ref Img</button>
             {refImage && <>
               <button title={traceOn ? 'Hide the auto-trace preview (draw over the image by hand)' : 'Auto-trace the image — shows a cyan preview to tune, then ⟳ Apply Trace'}
@@ -972,11 +999,11 @@ export default function App() {
             {!cadMode && enabledOpsCount > 0 ? `${calculatedCount}/${enabledOpsCount} ops` : ''}
           </span>
           <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
-          <button
-            title="Toggle 3D toolpath view"
+          {!cadMode && <button
+            title="Turn the board around in 3D and watch it being cut"
             style={{ ...S.tbBtn, ...(view3d ? S.tbBtnActive : {}) }}
             onClick={() => setView3d(v => !v)}
-          >◈ 3D</button>
+          >◈ 3D</button>}
         </div>
       </div>
 
@@ -1109,9 +1136,9 @@ export default function App() {
           <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <LayersPanel />
           </div>
-          <CADToolsPanel />
+          {cadMode && <CADToolsPanel />}
         </div>
-        <div style={S.canvas}>{view3d ? <ThreeCanvas /> : <CAMCanvas tracePreview={tracePreview} />}</div>
+        <div style={S.canvas}>{view3d && !cadMode ? <ThreeCanvas /> : <CAMCanvas tracePreview={tracePreview} />}</div>
         <div style={S.rightPanel}>
           <div style={S.tabBar}>
             {cadMode && <div style={S.tab(activePanelTab === 'props')} onClick={() => dispatch({ type: 'SET_PANEL_TAB', payload: 'props' })}>Props</div>}
@@ -1121,7 +1148,7 @@ export default function App() {
             ))}
           </div>
           {selectedEntityIds.length > 0 && activePanelTab === 'operations' && (
-            <div style={S.selInfo}>{selectedEntityIds.length} entities selected (Ctrl+click to add)</div>
+            <div style={S.selInfo}>{selectedEntityIds.length} selected · click adds or removes{cadMode ? '' : ' · Shift+click = one piece'}</div>
           )}
           <div style={{ flex:1, overflow:'hidden', display:'flex', flexDirection:'column' }}>
             {activePanelTab === 'props'      && <CADPropertiesPanel />}

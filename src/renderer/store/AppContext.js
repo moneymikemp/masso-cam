@@ -433,6 +433,7 @@ function reducer(state, action) {
     }
     case 'DELETE_ENTITIES': {
       const ids = new Set(action.payload);
+      if (!ids.size) return state;
       return {
         ...state,
         entities: state.entities.filter(e => !ids.has(e.id)),
@@ -470,9 +471,16 @@ function reducer(state, action) {
     // Drawing tools
     case 'SET_ACTIVE_TOOL': return { ...state, activeTool: action.payload };
     case 'TOGGLE_GRID_SNAP':  return { ...state, gridSnap: !state.gridSnap };
-    case 'TOGGLE_CAD_MODE':   return { ...state, cadMode: !state.cadMode, plasmaMode: false };
     case 'PLASMA_MATERIALS_SAVED': return { ...state, plasmaMaterialsVersion: (state.plasmaMaterialsVersion || 0) + 1 };
-    case 'SET_SCREEN':        return { ...state, cadMode: action.payload === 'cad', plasmaMode: action.payload === 'plasma' };
+    case 'SET_SCREEN': {
+      const cad = action.payload === 'cad';
+      return {
+        ...state, cadMode: cad, plasmaMode: action.payload === 'plasma',
+        // Drawing tools and Props belong to CAD: put them away on the way out.
+        activeTool: cad ? state.activeTool : 'select',
+        activePanelTab: !cad && state.activePanelTab === 'props' ? 'operations' : state.activePanelTab,
+      };
+    }
     case 'SET_REF_IMAGE':     return { ...state, refImage: action.payload };
     case 'UPDATE_REF_IMAGE':  return { ...state, refImage: state.refImage ? { ...state.refImage, ...action.payload } : null };
     case 'SET_PREVIEW_ENTITIES': return { ...state, previewEntities: action.payload || [] };

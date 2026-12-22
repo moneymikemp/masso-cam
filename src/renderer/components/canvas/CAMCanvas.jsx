@@ -1045,6 +1045,7 @@ export default function CAMCanvas({ tracePreview = null }) {
 
   const { viewport, entities, layers, operations: allOperations, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, bounds, stockConfig, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, postConfig, activeTool, gridSnap, refImage, previewEntities, zSliderPos, activeWorkspaceId, nestSheets } = state;
   const plasmaScreen = !!state.plasmaMode && !state.cadMode;
+  const cadMode = !!state.cadMode; // the drawing can only be changed on the CAD tab
   const operations = allOperations.filter(op => !op.workspaceId || op.workspaceId === activeWorkspaceId);
   const isInch = appUnits(state) === 'inch';
 
@@ -1507,7 +1508,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       drawEntity(ctx, drawn);
 
       // Grip handles on selected entities (select tool only)
-      if (isSelected && activeTool === 'select') {
+      if (isSelected && cadMode && activeTool === 'select') {
         const grips = getEntityGrips(drawn);
         const sz = 7;
         for (const grip of grips) {
@@ -2337,7 +2338,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     drawSnapIndicator(ctx, cur, snapType);
   }
 
-  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, state.plasmaTable]);
+  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, cadMode, state.plasmaTable]);
 
   // Mouse events
   const onMouseDown = useCallback((e) => {
@@ -2460,7 +2461,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     }
 
     // ── Grip drag ─────────────────────────────────────────────────────────
-    if (e.button === 0 && activeTool === 'select' && selectedEntityIds.length > 0) {
+    if (cadMode && e.button === 0 && activeTool === 'select' && selectedEntityIds.length > 0) {
       const snapR = 10 / viewport.zoom;
       for (const entity of entities) {
         if (!selectedEntityIds.includes(entity.id)) continue;
@@ -2492,7 +2493,15 @@ export default function CAMCanvas({ tracePreview = null }) {
     // ── Normal entity selection / move drag ───────────────────────────────
     if (e.button === 0) {
       const hit = findEntityAt(world, 10 / viewport.zoom);
-      if (hit) {
+      if (hit && !cadMode) {
+        // CAM / PLASMA: a click takes the whole outline in or out of the
+        // selection. Shift+click: just that piece. (2nd half of a double-click: nothing.)
+        if (e.detail < 2) {
+          const ids = e.shiftKey ? [hit.id] : findConnectedEntities(hit, entities, layers);
+          const all = ids.every(id => selectedEntityIds.includes(id));
+          dispatch({ type: 'SELECT_ENTITIES', payload: all ? selectedEntityIds.filter(id => !ids.includes(id)) : [...new Set([...selectedEntityIds, ...ids])] });
+        }
+      } else if (hit) {
         if (selectedEntityIds.includes(hit.id) && selectedEntityIds.length > 0 && !e.ctrlKey && !e.shiftKey) {
           // Click on already-selected entity → start move drag
           startDrag(e, 'move', {});
@@ -2504,7 +2513,7 @@ export default function CAMCanvas({ tracePreview = null }) {
         dispatch({ type: 'SELECT_ENTITIES', payload: [] });
       }
     }
-  }, [viewport, c2w, dispatch, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, operations, selectedEntityIds, activeTool]);
+  }, [viewport, c2w, dispatch, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, operations, selectedEntityIds, activeTool, entities, layers, cadMode]);
 
   const onMouseMove = useCallback((e) => {
     const canvas = canvasRef.current;
@@ -2542,7 +2551,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     dispatch({ type: 'HOVER_ENTITY', payload: hit?.id || null });
 
     // Near-grip check — drives cursor style
-    if (activeTool === 'select' && selectedEntityIds.length > 0) {
+    if (cadMode && activeTool === 'select' && selectedEntityIds.length > 0) {
       const snapR = 10 / viewport.zoom;
       let near = false;
       outer: for (const ent of entities) {
@@ -2555,7 +2564,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     } else if (nearGrip) {
       setNearGrip(false);
     }
-  }, [isPanning, panStart, viewport, c2w, dispatch, operations]);
+  }, [isPanning, panStart, viewport, c2w, dispatch, operations, entities, selectedEntityIds, activeTool, nearGrip, cadMode]);
 
   const onMouseUp = useCallback(() => {
     setIsPanning(false);
@@ -2569,6 +2578,8 @@ export default function CAMCanvas({ tracePreview = null }) {
       return;
     }
 
+    if (!cadMode) return; // one click already took the whole outline
+
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
     const world = c2w(e.clientX - rect.left, e.clientY - rect.top);
@@ -2576,11 +2587,11 @@ export default function CAMCanvas({ tracePreview = null }) {
     if (!hit || !['line', 'arc', 'polyline'].includes(hit.type)) return;
 
     const connectedIds = findConnectedEntities(hit, entities, layers);
-    dispatch({ type: 'SELECT_ENTITIES', payload: connectedIds });
+    dispatch({ type: 'SELECT_ENTITIES', payload: [...new Set([...selectedEntityIds, ...connectedIds])] });
     if (connectedIds.length > 1) {
       showStatus(`Selected ${connectedIds.length} connected entities`);
     }
-  }, [viewport, c2w, entities, layers, dispatch]);
+  }, [viewport, c2w, entities, layers, dispatch, selectedEntityIds, cadMode]);
 
   // Composite snap: entity snap first, then grid, then raw
   onDrawMoveRef.current = (cx, cy, shiftHeld) => {
@@ -3169,6 +3180,8 @@ export default function CAMCanvas({ tracePreview = null }) {
         return;
       }
       if (e.key === 'Delete' && selectedEntityIds.length > 0) {
+        e.preventDefault(); // or the Edit menu's Delete runs as well
+        if (!cadMode) { showStatus('Switch to the CAD tab to delete drawing geometry'); return; }
         dispatch({ type: 'DELETE_ENTITIES', payload: selectedEntityIds });
         return;
       }
@@ -3184,7 +3197,13 @@ export default function CAMCanvas({ tracePreview = null }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput]);
+  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput, cadMode]);
+
+  // Leaving CAD drops whatever edit was half done.
+  useEffect(() => {
+    if (cadMode) return;
+    setContextMenu(null); setTransformInput(null); setCmdModeSync(null); setCoordInput(null); setNearGrip(false);
+  }, [cadMode]); // eslint-disable-line
 
   // ── Context menu actions ─────────────────────────────────────────────────────
 
@@ -3418,7 +3437,7 @@ export default function CAMCanvas({ tracePreview = null }) {
         onDoubleClick={onDoubleClick}
         onContextMenu={e => {
           e.preventDefault();
-          if (tabPlacementActive || dogboneSelectionActive || textPlacementActive) return;
+          if (!cadMode || tabPlacementActive || dogboneSelectionActive || textPlacementActive) return;
           const canvas = canvasRef.current;
           const rect = canvas.getBoundingClientRect();
           const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
@@ -3683,7 +3702,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       })()}
 
       {/* ── Entity transform overlay ─────────────────────────────────────────── */}
-      {overlayScreen && selectedEntityIds.length > 0 && !tabPlacementActive && !dogboneSelectionActive && !textPlacementActive && (() => {
+      {cadMode && overlayScreen && selectedEntityIds.length > 0 && !tabPlacementActive && !dogboneSelectionActive && !textPlacementActive && (() => {
         const { left, top, width, height, cx, cy } = overlayScreen;
         const handleSize = 10;
         const hs = handleSize / 2;
@@ -3886,13 +3905,14 @@ function getEndpoints(entity) {
 // BFS walk: starting from startEntity, follow endpoint connections (within 0.01 mm)
 // through all visible line/arc/polyline entities and return the complete set of IDs.
 function findConnectedEntities(startEntity, allEntities, allLayers) {
+  if (startEntity.closed) return [startEntity.id]; // already a whole outline
   const SNAP = 0.01;
   function ptDist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 
   // Pre-compute endpoints for every chainable, visible entity.
   const candidates = allEntities
     .filter(e => {
-      if (!['line', 'arc', 'polyline'].includes(e.type)) return false;
+      if (!['line', 'arc', 'polyline'].includes(e.type) || e.closed) return false;
       const layer = allLayers[e.layer];
       return !(layer && !layer.visible);
     })

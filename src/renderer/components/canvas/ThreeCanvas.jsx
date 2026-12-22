@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useCallback, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useCallback, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader';
-import { useApp } from '../../store/AppContext';
+import { useApp, stockLowerLeft } from '../../store/AppContext';
 import { generateSTLRaster } from '../../cam/toolpath';
-import { createHeightMapWorker } from './createHeightMapWorker';
+import { previewPasses } from '../../cam/cutSim';
+import { buildWood, cutSteps, bitGeometry } from './woodMesh';
 
 // Coordinate mapping: world (X right, Y forward, Z up) → Three.js (X right, Y up, Z toward viewer)
 function wx(x) { return x; }
@@ -277,68 +278,6 @@ function interpolatePosition(dist, waypoints) {
   };
 }
 
-// Build flat array of feed-move segments for the height-map worker.
-// 7 floats per segment: [fx, fy, fz, tx, ty, tz, toolR]
-function buildHeightMapSegments(operations) {
-  const raw = [];
-  for (const op of operations) {
-    if (!op.enabled || !op.toolpath) continue;
-    const toolR = (op.params?.toolDiameter || 6.35) / 2;
-    const moveLists = op.toolpath.subToolpaths?.length
-      ? op.toolpath.subToolpaths.map(st => st.moves)
-      : [op.toolpath.moves];
-    for (const moves of moveLists) {
-      if (!moves?.length) continue;
-      let px = 0, py = 0, pz = 0;
-      for (const m of moves) {
-        const x = m.x ?? px, y = m.y ?? py, z = m.z ?? pz;
-        if (m.type === 'feed' && Math.hypot(x - px, y - py, z - pz) > 0.001)
-          raw.push(px, py, pz, x, y, z, toolR);
-        px = x; py = y; pz = z;
-      }
-    }
-  }
-  return new Float64Array(raw);
-}
-
-// Build a Three.js Mesh from a height-map result received from the worker.
-function buildHeightMesh({ heights, gridW, gridH, minX, maxX, minY, maxY }) {
-  const vertCount = gridW * gridH;
-  const positions = new Float32Array(vertCount * 3);
-  for (let j = 0; j < gridH; j++) {
-    for (let i = 0; i < gridW; i++) {
-      const idx = j * gridW + i;
-      const p3  = idx * 3;
-      positions[p3]     = wx(minX + (i / (gridW - 1)) * (maxX - minX));
-      positions[p3 + 1] = wy(heights[idx]);
-      positions[p3 + 2] = wz(minY + (j / (gridH - 1)) * (maxY - minY));
-    }
-  }
-  const idxArr = new Uint32Array((gridW - 1) * (gridH - 1) * 6);
-  let q = 0;
-  for (let j = 0; j < gridH - 1; j++) {
-    for (let i = 0; i < gridW - 1; i++) {
-      const a = j * gridW + i, b = a + 1, c = a + gridW, d = c + 1;
-      idxArr[q++] = a; idxArr[q++] = b; idxArr[q++] = c;
-      idxArr[q++] = b; idxArr[q++] = d; idxArr[q++] = c;
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
-  geo.computeVertexNormals();
-  const mat = new THREE.MeshPhongMaterial({
-    color: 0xc8a46e,
-    shininess: 15,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.userData.heightmap = true;
-  return mesh;
-}
-
 // ── Component ────────────────────────────────────────────────────────────────
 
 const BTN = {
@@ -350,7 +289,11 @@ const BTN_ACTIVE = { ...BTN, background: '#1a1a48', borderColor: '#5555cc', colo
 export default function ThreeCanvas() {
   const { state, dispatch } = useApp();
   const { operations: allOperations, stockConfig, showToolpaths, showRapids, zSliderPos, entities, activeWorkspaceId } = state;
-  const operations = allOperations.filter(op => !op.workspaceId || op.workspaceId === activeWorkspaceId);
+  // Memoised: a new array each render would restart playback on every click.
+  const operations = useMemo(() => allOperations.filter(op => (op.workspaceId ?? 'default') === activeWorkspaceId), [allOperations, activeWorkspaceId]);
+  const passes = useMemo(() => previewPasses(operations, state.tools || []), [operations, state.tools]);
+  const [view, setView] = useState('wood'); // 'wood' | 'paths'
+  const wood = view === 'wood' && passes.length > 0;
 
   const mountRef    = useRef(null);
   const rendererRef = useRef(null);
@@ -359,6 +302,9 @@ export default function ThreeCanvas() {
   const controlsRef = useRef(null);
   const frameRef    = useRef(null);
   const fittedRef   = useRef(false);
+  const boundsRef   = useRef(null);
+  const needRef     = useRef(true); // redraw on the next frame
+  useEffect(() => { needRef.current = true; });
 
   // Simulation — all mutable state lives in a ref so the RAF loop never has stale closures
   const waypointsRef = useRef({ waypoints: [], totalDist: 0 });
@@ -369,9 +315,7 @@ export default function ThreeCanvas() {
   const progressFillRef  = useRef(null); // fill div — updated directly from RAF
   const progressLabelRef = useRef(null); // text label — updated directly from RAF
   const isDraggingRef    = useRef(false);
-  const workerRef        = useRef(null);
-  const heightMeshRef    = useRef(null);
-  const renderingRef     = useRef(false);
+  const woodRef          = useRef(null); // { ...buildWood(), i, at, snaps } — carved up to step i, distance at
   const stlMeshRef       = useRef(null);
   const stlInputRef      = useRef(null);
   const stlHeightmapRef  = useRef(null);
@@ -379,7 +323,8 @@ export default function ThreeCanvas() {
   // React state only for UI re-renders
   const [simPlaying,  setSimPlaying]  = useState(false);
   const [simSpeed,    setSimSpeed]    = useState(500); // mm/s
-  const [rendering,   setRendering]   = useState(false);
+  const [cutting,     setCutting]     = useState(false);
+  const [passNow,     setPassNow]     = useState(-1);
   const [hasToolpath, setHasToolpath] = useState(false);
   const [hasSTL,      setHasSTL]      = useState(false);
 
@@ -394,7 +339,7 @@ export default function ThreeCanvas() {
     const cz = wz((bounds.minY + bounds.maxY) / 2);
     const size = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ, bounds.maxY - bounds.minY, 10);
     controls.target.set(cx, cy, cz);
-    camera.position.set(cx + size * 0.9, cy + size * 0.7, cz + size * 0.9);
+    camera.position.set(cx + size * 0.22, cy + size * 1.15, cz + size * 1.0);
     controls.update();
   }, []);
 
@@ -424,58 +369,26 @@ export default function ThreeCanvas() {
     controls.screenSpacePanning = true;
     controlsRef.current = controls;
 
-    scene.add(new THREE.GridHelper(1000, 50, COLORS.grid1, COLORS.grid2));
+    const floor = new THREE.GridHelper(1000, 50, COLORS.grid1, COLORS.grid2);
+    floor.userData.floor = true;
+    scene.add(floor);
     scene.add(new THREE.AxesHelper(25));
     scene.add(new THREE.AmbientLight(0xffffff, 0.5));
     const dir = new THREE.DirectionalLight(0xffffff, 0.7);
     dir.position.set(200, 400, 200);
     scene.add(dir);
 
-    // Tool visualisation — flat end-mill shape (cylinder + highlighted tip)
+    // The bit; its shape follows the pass being cut
     const toolViz = new THREE.Group();
-    const shankMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(3, 3, 35, 16),
-      new THREE.MeshPhongMaterial({ color: 0xc8c8c8, emissive: 0x111111, shininess: 120 }),
+    const bit = new THREE.Mesh(
+      new THREE.CylinderGeometry(3, 3, 35, 16).translate(0, 17.5, 0),
+      new THREE.MeshPhongMaterial({ color: 0xb8c4d0, emissive: 0x181c22, shininess: 90, side: THREE.DoubleSide }),
     );
-    shankMesh.position.y = 17.5; // shift so bottom face sits at group origin (the tip)
-    const tipMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(3, 3, 2, 16),
-      new THREE.MeshPhongMaterial({ color: 0xffcc44, emissive: 0x442200, shininess: 80 }),
-    );
-    tipMesh.position.y = 1;
-    toolViz.add(shankMesh);
-    toolViz.add(tipMesh);
+    toolViz.add(bit);
+    toolViz.userData.bit = bit;
     toolViz.visible = false;
     scene.add(toolViz);
     toolSphereRef.current = toolViz;
-
-    // Height-map worker — one per component lifetime, reused across renders
-    let hmWorker = null;
-    try {
-      hmWorker = createHeightMapWorker();
-      console.log('[heightmap] worker created', hmWorker);
-      hmWorker.onerror = (err) => {
-        console.error('[heightmap] worker error', err);
-        renderingRef.current = false;
-        setRendering(false);
-      };
-      hmWorker.onmessage = (e) => {
-        console.log('[heightmap] worker responded, building mesh');
-        const sc = sceneRef.current;
-        if (sc) {
-          const old = sc.children.find(c => c.userData.heightmap);
-          if (old) { sc.remove(old); old.geometry.dispose(); old.material.dispose(); }
-          const mesh = buildHeightMesh(e.data);
-          sc.add(mesh);
-          heightMeshRef.current = mesh;
-        }
-        renderingRef.current = false;
-        setRendering(false);
-      };
-      workerRef.current = hmWorker;
-    } catch (err) {
-      console.error('[heightmap] worker creation failed', err);
-    }
 
     lastTimeRef.current = performance.now();
 
@@ -514,8 +427,53 @@ export default function ThreeCanvas() {
         }
       }
 
-      controls.update();
-      renderer.render(scene, camera);
+      // Cut the wood up to where the bit is, a few milliseconds at a time.
+      const wd = woodRef.current;
+      if (wd && (wd.at !== sim.dist)) {
+        if (sim.dist < wd.at) {
+          let best = null;
+          for (const sn of wd.snaps) if (sn.at <= sim.dist && (!best || sn.at > best.at)) best = sn;
+          if (best) { wd.sim.restore(best.data); wd.i = best.i; wd.at = best.at; }
+          else { wd.sim.depth.fill(0); wd.sim.hit.fill(0); wd.sim.hits.length = 0; wd.i = 0; wd.at = 0; }
+        }
+        const t0 = performance.now(), budget = sim.playing ? 14 : Math.min(120, Math.max(14, dt * 700));
+        needRef.current = true;
+        while (wd.i < waypoints.length && wd.at < sim.dist && performance.now() - t0 < budget) {
+          const s = waypoints[wd.i], from = s.cumDist - s.segDist;
+          const p = (wd.at - from) / s.segDist, q = Math.min(1, (sim.dist - from) / s.segDist);
+          const pt = k => ({ x: s.fx + (s.tx - s.fx) * k, y: s.fy + (s.ty - s.fy) * k, z: s.fz + (s.tz - s.fz) * k });
+          wd.sim.carve(pt(Math.max(0, p)), pt(q), wd.passes[s.pass].cutter, s.rapid);
+          if (q < 1) { wd.at = sim.dist; break; }
+          wd.i++; wd.at = s.cumDist;
+          if (wd.ends.includes(wd.at) && wd.snaps.length < 12 && !wd.snaps.some(n => n.at === wd.at)) wd.snaps.push({ at: wd.at, i: wd.i, data: wd.sim.snapshot() });
+        }
+        if (wd.i >= waypoints.length) wd.at = Math.max(wd.at, sim.dist);
+        wd.refresh();
+        const behind = wd.at < sim.dist;
+        if (behind !== wd.behind) { wd.behind = behind; setCutting(behind); }
+      }
+      // Which pass the bit is in, and that pass's bit.
+      if (waypoints.length) {
+        const ends = waypointsRef.current.ends;
+        const k = ends ? Math.min(ends.length - 1, ends.findIndex(e => sim.dist <= e + 1e-6)) : -1;
+        if (k !== waypointsRef.current.now) {
+          waypointsRef.current.now = k;
+          setPassNow(k);
+          const cutter = waypointsRef.current.passes?.[k]?.cutter;
+          if (cutter && toolSphereRef.current) {
+            const bit = toolSphereRef.current.userData.bit;
+            bit.geometry.dispose();
+            bit.geometry = bitGeometry(cutter);
+          }
+        }
+        if (toolSphereRef.current && sim.dist >= totalDist && woodRef.current) toolSphereRef.current.visible = false;
+      }
+
+      // Draw only when something moved.
+      if (controls.update() || sim.playing || needRef.current) {
+        needRef.current = false;
+        renderer.render(scene, camera);
+      }
     };
     animate();
 
@@ -525,6 +483,7 @@ export default function ThreeCanvas() {
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
+      needRef.current = true;
     });
     ro.observe(mount);
 
@@ -534,7 +493,8 @@ export default function ThreeCanvas() {
       controls.dispose();
       renderer.dispose();
       if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
-      if (hmWorker) hmWorker.terminate();
+      woodRef.current?.dispose();
+      woodRef.current = null;
       sceneRef.current = cameraRef.current = controlsRef.current = rendererRef.current = null;
       fittedRef.current = false;
     };
@@ -556,41 +516,49 @@ export default function ThreeCanvas() {
       });
     }
 
-    let firstBounds = null;
-    const stockResult = buildStockMesh(stockConfig);
-    if (stockResult) { scene.add(stockResult.group); firstBounds = stockResult.bounds; }
+    if (woodRef.current) { scene.remove(woodRef.current.group); woodRef.current.dispose(); woodRef.current = null; }
 
-    const entityLines = buildEntityLines(entities, stockConfig.topZ ?? 0);
-    if (entityLines) scene.add(entityLines);
-
-    if (showToolpaths) {
-      buildToolpathLines(operations, showRapids, zSliderPos).forEach(l => scene.add(l));
+    let firstBounds = null, block = null;
+    if (wood) {
+      const { width, length, thickness } = stockConfig;
+      const ll = stockLowerLeft(stockConfig);
+      const board = width > 0 && length > 0 ? { x0: ll.x, y0: ll.y, x1: ll.x + width, y1: ll.y + length } : null;
+      const topZ = Math.max(...operations.filter(o => o.enabled).map(o => o.params?.topZ ?? 0));
+      block = buildWood(passes, topZ, board, thickness) || (board && buildWood(passes, topZ, null, thickness)); // cuts are off the stock
+    }
+    if (block) {
+      scene.add(block.group);
+      firstBounds = block.bounds;
+    } else {
+      const stockResult = buildStockMesh(stockConfig);
+      if (stockResult) { scene.add(stockResult.group); firstBounds = stockResult.bounds; }
+      const entityLines = buildEntityLines(entities, stockConfig.topZ ?? 0);
+      if (entityLines) scene.add(entityLines);
+      if (showToolpaths) buildToolpathLines(operations, showRapids, zSliderPos).forEach(l => scene.add(l));
     }
 
-    // Rebuild waypoints and reset simulation position
-    const wps = buildWaypoints(operations);
-    waypointsRef.current = wps;
-    setHasToolpath(wps.totalDist > 0);
-
-    // Stale height mesh — invalidated by any operations/stock change
-    const staleHM = scene.children.find(c => c.userData.heightmap);
-    if (staleHM) {
-      scene.remove(staleHM);
-      staleHM.geometry.dispose();
-      staleHM.material.dispose();
-      heightMeshRef.current = null;
-    }
-
-    simRef.current.dist    = 0;
+    // Steps to play. The wood view opens on the finished cut.
+    const steps = passes.length ? { ...cutSteps(passes), passes } : buildWaypoints(operations);
+    waypointsRef.current = steps;
+    setHasToolpath(steps.totalDist > 0);
+    if (block) woodRef.current = { ...block, passes, ends: steps.ends, i: 0, at: 0, snaps: [], behind: false };
+    simRef.current.dist    = block ? steps.totalDist : 0;
     simRef.current.playing = false;
     setSimPlaying(false);
     if (toolSphereRef.current) toolSphereRef.current.visible = false;
 
-    if (!fittedRef.current && firstBounds) {
-      fittedRef.current = true;
+    boundsRef.current = firstBounds;
+    // The grid sits under the board, not through it.
+    const floor = scene.children.find(c => c.userData.floor);
+    if (floor) floor.position.y = block ? block.bounds.minZ - 0.5 : 0;
+
+    // Reframe for a different board; keep the view otherwise.
+    const size = firstBounds && [firstBounds.minX, firstBounds.maxX, firstBounds.minY, firstBounds.maxY].map(Math.round).join();
+    if (firstBounds && fittedRef.current !== size) {
+      fittedRef.current = size;
       fitCamera(firstBounds);
     }
-  }, [operations, stockConfig, showToolpaths, showRapids, zSliderPos, entities, activeWorkspaceId, fitCamera]);
+  }, [operations, passes, wood, stockConfig, wood ? 0 : showToolpaths, wood ? 0 : showRapids, wood ? 0 : zSliderPos, wood ? 0 : entities, fitCamera]); // eslint-disable-line
 
   // Simulation controls
   const handlePlayPause = () => {
@@ -606,6 +574,7 @@ export default function ThreeCanvas() {
   const handleReset = () => {
     simRef.current.dist    = 0;
     simRef.current.playing = false;
+    needRef.current = true;
     setSimPlaying(false);
     if (toolSphereRef.current) {
       const { waypoints } = waypointsRef.current;
@@ -626,6 +595,7 @@ export default function ThreeCanvas() {
     const { waypoints, totalDist } = waypointsRef.current;
     if (!totalDist) return;
     simRef.current.dist = pct * totalDist;
+    needRef.current = true;
     const pos = interpolatePosition(simRef.current.dist, waypoints);
     if (pos && toolSphereRef.current) {
       toolSphereRef.current.position.set(wx(pos.x), wy(pos.z), wz(pos.y));
@@ -699,6 +669,7 @@ export default function ThreeCanvas() {
       }
       scene.add(mesh);
       stlMeshRef.current = mesh;
+      needRef.current = true;
       setHasSTL(true);
     };
     reader.readAsArrayBuffer(file);
@@ -875,42 +846,8 @@ export default function ThreeCanvas() {
   }, [stockConfig, dispatch, computeSTLHeightmap]);
 
   const handleFit = () => {
-    fittedRef.current = false;
-    const r = buildStockMesh(stockConfig);
-    if (r) fitCamera(r.bounds);
+    if (boundsRef.current) fitCamera(boundsRef.current);
   };
-
-  const computeHeightMap = useCallback(() => {
-    console.log('[heightmap] computeHeightMap called, workerRef=', workerRef.current, 'renderingRef=', renderingRef.current);
-    if (renderingRef.current || !workerRef.current) {
-      console.log('[heightmap] early exit — rendering or no worker');
-      return;
-    }
-    const { width, length, thickness, topZ, datum,
-            stockOriginX: ox = 0, stockOriginY: oy = 0 } = stockConfig;
-    console.log('[heightmap] stock:', { width, length, thickness, topZ, datum });
-    if (!width || !length || !thickness) {
-      console.log('[heightmap] early exit — stock not configured');
-      return;
-    }
-    const xFrac = datum[1] === 'l' ? 0 : datum[1] === 'c' ? 0.5 : 1;
-    const yFrac = datum[0] === 'b' ? 0 : datum[0] === 'm' ? 0.5 : 1;
-    const minX = ox - xFrac * width, maxX = minX + width;
-    const minY = oy - yFrac * length, maxY = minY + length;
-    const segs = buildHeightMapSegments(operations);
-    console.log('[heightmap] segs count:', segs.length / 7, 'bounds:', { minX, maxX, minY, maxY, topZ });
-    if (!segs.length) {
-      console.log('[heightmap] early exit — no feed segments');
-      return;
-    }
-    console.log('[heightmap] posting to worker…');
-    renderingRef.current = true;
-    setRendering(true);
-    workerRef.current.postMessage(
-      { segs, minX, maxX, minY, maxY, topZ, gridW: 512, gridH: 512 },
-      [segs.buffer],
-    );
-  }, [operations, stockConfig]);
 
   const speedLabel = simSpeed >= 1000 ? `${(simSpeed / 1000).toFixed(1)}m/s` : `${simSpeed}mm/s`;
 
@@ -923,6 +860,12 @@ export default function ThreeCanvas() {
 
       {/* HUD — top right */}
       <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
+        {passes.length > 0 && (
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button onClick={() => setView('wood')} style={wood ? BTN_ACTIVE : BTN} title="The board as the bits leave it">▦ Wood</button>
+            <button onClick={() => setView('paths')} style={!wood ? BTN_ACTIVE : BTN} title="Toolpath lines">⬡ Toolpaths</button>
+          </div>
+        )}
         <button onClick={handleFit} style={BTN} title="Fit view to stock">⊡ Fit</button>
         <button onClick={handleLoadSTL} style={BTN} title="Load STL model (centered on stock)">⬆ Load STL</button>
         <button
@@ -937,12 +880,6 @@ export default function ThreeCanvas() {
           disabled={!hasSTL}
           title="Generate 3D raster toolpath from STL heightmap"
         >▦ Raster TP</button>
-        <button
-          onClick={computeHeightMap}
-          style={rendering ? BTN_ACTIVE : BTN}
-          disabled={!hasToolpath || rendering}
-          title="Compute material removal simulation"
-        >{rendering ? '⟳ Computing…' : '◼ Render 3D'}</button>
 
         {/* Simulation controls */}
         <div style={{ background: 'rgba(8,8,28,0.92)', border: '1px solid #2a2a50', borderRadius: 4, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -953,7 +890,8 @@ export default function ThreeCanvas() {
               title={simPlaying ? 'Pause simulation' : 'Play simulation'}
               disabled={!hasToolpath}
             >{simPlaying ? '⏸ Pause' : '▶ Play'}</button>
-            <button onClick={handleReset} style={BTN} title="Reset to start" disabled={!hasToolpath}>⏹</button>
+            <button onClick={handleReset} style={BTN} title="Back to the start" disabled={!hasToolpath}>⏮</button>
+            {wood && <button onClick={() => { const s = simRef.current; s.playing = false; setSimPlaying(false); s.dist = waypointsRef.current.totalDist; }} style={BTN} title="Finished cut">⏭</button>}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <span style={{ fontSize: 9, color: '#555577', width: 36 }}>Speed</span>
@@ -965,6 +903,12 @@ export default function ThreeCanvas() {
             />
             <span style={{ fontSize: 9, color: '#8888aa', width: 40, textAlign: 'right' }}>{speedLabel}</span>
           </div>
+
+          {passes.length > 0 && (
+            <div style={{ fontSize: 10, color: '#9999cc', maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {cutting && !simPlaying ? 'Cutting…' : passNow >= 0 && passes[passNow] ? `${passNow + 1}. ${passes[passNow].name}` : ''}
+            </div>
+          )}
 
           {/* Scrubable progress bar */}
           {hasToolpath && (
@@ -991,7 +935,7 @@ export default function ThreeCanvas() {
       </div>
 
       {/* Legend — bottom left */}
-      <div style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(8,8,24,0.75)', border: '1px solid #1a1a38', borderRadius: 4, padding: '5px 8px', fontSize: 10, color: '#666688', lineHeight: 1.8, maxHeight: '40vh', overflowY: 'auto' }}>
+      {!wood && <div style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(8,8,24,0.75)', border: '1px solid #1a1a38', borderRadius: 4, padding: '5px 8px', fontSize: 10, color: '#666688', lineHeight: 1.8, maxHeight: '40vh', overflowY: 'auto' }}>
         {operations.filter(op => op.enabled && op.toolpath).map((op, i) => {
           const hex = '#' + OP_PALETTE[i % OP_PALETTE.length].toString(16).padStart(6, '0');
           return (
@@ -1005,9 +949,9 @@ export default function ThreeCanvas() {
           <div><span style={{ color: '#cc6622' }}>■</span> Plunge</div>
           <div><span style={{ color: '#2a3a5a' }}>■</span> Rapid</div>
         </div>
-      </div>
+      </div>}
 
-      <div style={{ position: 'absolute', bottom: 8, right: 8, fontSize: 9, color: '#333355' }}>
+      <div style={{ position: 'absolute', bottom: 8, right: 8, fontSize: 10, color: '#7777aa' }}>
         Left drag: orbit · Right drag: pan · Scroll: zoom
       </div>
     </div>
