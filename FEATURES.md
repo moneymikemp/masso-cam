@@ -636,3 +636,9 @@ Type a **Project name** (right of the workspace tabs), or save the project and i
 | **Toolchanger installed** (Machine settings) | `Star Board.nc`, with `T# M6` before each bit | `Star Board Inlay 1.nc`, `Star Board Inlay 2.nc` |
 
 Cuts follow the operation list. Cuts with the same bit are only grouped when nothing cut in between overlaps them. With a toolchanger, every bit must come from the Tool Library and have its own number, or the file is not written.
+
+## Inlay cutting order
+
+Taper Contour first, then Taper Cleanup (same bit), Bulk Endmill, Detail Endmill. The tapered walls are cut while there is solid wood behind them; clearing first lets small parts break off. The tapered bit eases in from a corner, or slopes down along the wall where there is no corner.
+
+Every bit has a **Passes** number (1 = full depth at once). The wizard starts with proven feeds: tapered bit 15 in/min at 20,000 rpm, 1/4" 30 in/min at 15,000, 1/8" 20 in/min at 18,000, 2 mm 10 in/min at 20,000.

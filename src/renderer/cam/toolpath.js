@@ -4,7 +4,7 @@ import { offsetPolyline, generateRasterPasses, polygonArea, isClockwise, stripCl
 import { circleToPoints, arcToPoints, polylineToPoints } from '../dxf/parser.js';
 import { generatePlasma, chainPieces } from './plasmaToolpath.js';
 import { vcarveLoops, buildCenterline, trimGraph, routeGraph } from './vcarveEngine.js';
-import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids } from './clearing.js';
+import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids, thin } from './clearing.js';
 
 // â”€â”€ Entry point â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -1101,10 +1101,11 @@ function generateCornerLift(op, entities, context = {}) {
 //                 proud before it is pressed home
 //   saw gap     = extra plug height left above the board for sawing it off
 //
-// Passes: Bulk and Detail end mills clear the floor and stay off the tapered
-// wall. Taper Cleanup clears only the floor those end mills could not reach.
-// Taper Contour cuts the walls, rising into every sharp corner: one trip at full
-// depth unless it is given a depth per pass.
+// Passes, in cutting order. Taper Contour goes first, while there is still solid
+// wood behind every wall: cut it after clearing and small parts break off. It
+// rises into every sharp corner. Taper Cleanup (same bit) takes only the floor
+// the end mills can't reach. Then the Bulk and Detail end mills clear the rest,
+// staying off the tapered wall. Depth per pass 0 = full depth in one pass.
 //
 // `angle` in the pass settings is the INCLUDED angle (twice the per-side one).
 
@@ -1208,7 +1209,8 @@ function generateTapered(op, entities, context, boss) {
     }
     const reachable = intersectRegion(sweptRegion(centers, r), floor);
     const passes = ringPasses(done.length ? centersNear(centers, insetRegion(subtractRegion(reachable, done), 0.02), r) : centers, r * 2 * 0.45, p.climb);
-    const step = pass.depthPerPass || pass.diameter || dia;
+    const step = (pass.depthPerPass ?? (pass.diameter || dia)) || depth;
+    if (Math.min(step, depth) > r * 2 * 5) warnings.push(`${name}: ${(Math.min(step, depth) / 25.4).toFixed(3)}in in one pass is ${(Math.min(step, depth) / r / 2).toFixed(1)} times the width of this bit. Set a smaller Depth/Pass if it is too much for it.`);
     emitPasses(moves, passes, centers, { levels: buildZPasses(topZ, depth, step), topZ, safeZ, feed: pass.feed || prevDia, plunge: pass.plunge || 300, toolR: r, entry: pass.leadInStyle === 'helical' ? 'helical' : pass.leadInStyle || 'plunge', helixR: pass.leadInArcRadius || r * 0.5 });
     if (!moves.length && covered.length) return; // the bigger tool got it all
     if (!moves.length) { warnings.push(`${name}: nothing to cut (too narrow for ⌀${(r * 2).toFixed(2)}mm, or already cleared)`); return; }
@@ -1221,10 +1223,32 @@ function generateTapered(op, entities, context, boss) {
   // The tapered bit's own path: walls at full depth, rising into corners.
   const cuts = taperPaths(loops, { boss, depth, lineDepth, bit });
   const bitDesc = pass => `Taper bit tip dia ${pass.tipDia ?? 0.5}mm, ${+((pass.angle || 10) / 2).toFixed(2)} deg per side`;
-  const run = (moves, pts, pass) => {
+  // `from` = depth already cut. The bit is in solid wood here, so it eases in: from
+  // the shallow end of a corner if the path has one, else sloping down along the wall.
+  const run = (moves, pts, pass, from = 0) => {
+    const loop = pts.length > 3 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1e-6;
+    const deep = Math.max(...pts.map(q => q.d)), slow = pass.plunge || 300, fast = pass.feed || 1000;
+    if (loop) {
+      let k = 0;
+      pts.forEach((q, n) => { if (q.d < pts[k].d) k = n; });
+      if (pts[k].d < from + (deep - from) * 0.25) pts = [...pts.slice(k, -1), ...pts.slice(0, k), pts[k]];
+      else if (deep - pts[0].d < 1e-6) {
+        const need = (deep - from) / Math.tan(10 * Math.PI / 180), lead = [];
+        let gone = 0;
+        for (let n = 0; gone < need && n < 100000; n = (n + 1) % (pts.length - 1)) {
+          const a = pts[n], b = pts[n + 1], l = Math.hypot(b.x - a.x, b.y - a.y), t = Math.min(1, (need - gone) / (l || 1));
+          if (!lead.length) lead.push({ x: a.x, y: a.y, d: from });
+          gone += l * t;
+          lead.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, d: Math.min(b.d, from + (deep - from) * gone / need), slow: true });
+          // At depth: go all the way round from here.
+          if (gone >= need - 1e-9) lead.push(...(t < 1 ? [b] : []), ...pts.slice(n + 2), ...pts.slice(1, n + 1), ...(t < 1 ? [{ ...lead[lead.length - 1], slow: false }] : [pts[n + 1]]));
+        }
+        pts = lead;
+      }
+    } else if (pts[pts.length - 1].d < pts[0].d - 1e-6) pts = [...pts].reverse();
     moves.push({ type: 'rapid', x: pts[0].x, y: pts[0].y, z: safeZ });
-    moves.push({ type: 'feed', x: pts[0].x, y: pts[0].y, z: topZ - pts[0].d, f: pass.plunge || 300 });
-    for (let i = 1; i < pts.length; i++) moves.push({ type: 'feed', x: pts[i].x, y: pts[i].y, z: topZ - pts[i].d, f: pass.feed || 1000 });
+    moves.push({ type: 'feed', x: pts[0].x, y: pts[0].y, z: topZ - pts[0].d, f: slow });
+    for (let n = 1; n < pts.length; n++) moves.push({ type: 'feed', x: pts[n].x, y: pts[n].y, z: topZ - pts[n].d, f: pts[n].slow || pts[n].d > pts[n - 1].d + 1e-6 ? slow : fast });
     const l = pts[pts.length - 1];
     moves.push({ type: 'rapid', x: l.x, y: l.y, z: safeZ });
   };
@@ -1261,14 +1285,14 @@ function generateTapered(op, entities, context, boss) {
     // The contour's own trip clears a strip along the wall.
     if (tc.enabled !== false) need = intersectRegion(need, centersFor(foot + bit.tEff + bit.tipR * 0.9));
     need = insetRegion(insetRegion(need, 0.03), -0.03); // drop hairline slivers
-    emitPasses(moves, ringPasses(centersNear(centers, need, flat), flat, p.climb), centers, { levels: steps(tk.depthPerPass || 3.175).map(d => topZ - d), topZ, safeZ, feed: tk.feed || 1000, plunge: tk.plunge || 300, toolR: Math.max(flat, 0.3), entry: 'ramp', ramp: 5 });
+    emitPasses(moves, ringPasses(centersNear(centers, need, flat), flat, p.climb).map(q => ({ ...q, pts: thin(q.pts, 0.01) })), centers, { levels: steps(tk.depthPerPass ?? 3.175).map(d => topZ - d), topZ, safeZ, feed: tk.feed || 1000, plunge: tk.plunge || 300, toolR: Math.max(flat, 0.3), entry: 'ramp', ramp: 5 });
     if (moves.length) subToolpaths.push({ name: 'Taper Cleanup', color: '#ffcc44', toolKey: tk.toolId ?? 'taper', toolDesc: bitDesc(tk), rpm: tk.rpm || 24000, moves });
     else warnings.push('Taper Cleanup: nothing left to clean up, so it was skipped.');
   }
   if (tc.enabled !== false) {
     const moves = [];
     let done = 0;
-    for (const d of steps(tc.depthPerPass)) { for (const c of cuts) for (const r of atLevel(c, d, done)) run(moves, r, tc); done = d; }
+    for (const d of steps(tc.depthPerPass)) { for (const c of cuts) for (const r of atLevel(c, d, done)) run(moves, r, tc, done); done = d; }
     subToolpaths.push({ name: 'Taper Contour', color: '#ff8844', toolKey: tc.toolId ?? 'taper', toolDesc: bitDesc(tc), rpm: tc.rpm || 24000, moves });
   }
 
@@ -1280,6 +1304,8 @@ function generateTapered(op, entities, context, boss) {
     if (thin > minWidth * minWidth) warnings.push(`Parts of this design are narrower than ${minWidth.toFixed(2)}mm, where this bit can't reach full depth. The plug may bottom out there.`);
   }
   if (boss && p.boundaryEnabled && p.boundaryOffset > 0) boundaryCut(subToolpaths, shapes, { p, be, de, depth, topZ, safeZ });
+  const order = ['Taper Contour', 'Taper Cleanup', 'Bulk Endmill', 'Detail Endmill', 'Boundary Cut'];
+  subToolpaths.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
   return { moves: subToolpaths.flatMap(s => s.moves), subToolpaths, warnings };
 }
 
@@ -1361,7 +1387,26 @@ function taperPaths(loops, { boss, depth, lineDepth, bit }) {
     if (hit) hit.ring.splice(hit.i + 1, 0, ...ends[0], ...[...ends[0]].reverse(), { ...hit.ring[hit.i] });
     else loose.push(line);
   }
-  return [...rings.map(r => [...r, r[0]]), ...loose];
+  return [...rings.map(r => [...r, r[0]]), ...loose].map(l => thin3(l, 0.004));
+}
+
+// Drops points within tol (mm, depth included) of the path without them, so the
+// controller isn't fed thousands of hair-length moves.
+function thin3(pts, tol) {
+  if (pts.length < 3) return pts;
+  const keep = new Set([0, pts.length - 1]), stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop(), a = pts[i], b = pts[j];
+    const ux = b.x - a.x, uy = b.y - a.y, uz = b.d - a.d, l2 = ux * ux + uy * uy + uz * uz;
+    let w = tol, k = -1;
+    for (let n = i + 1; n < j; n++) {
+      const q = pts[n], t = l2 > 0 ? Math.max(0, Math.min(1, ((q.x - a.x) * ux + (q.y - a.y) * uy + (q.d - a.d) * uz) / l2)) : 0;
+      const e = Math.hypot(q.x - a.x - t * ux, q.y - a.y - t * uy, q.d - a.d - t * uz);
+      if (e > w) { w = e; k = n; }
+    }
+    if (k > 0) { keep.add(k); stack.push([i, k], [k, j]); }
+  }
+  return pts.filter((_, n) => keep.has(n));
 }
 
 
@@ -1371,7 +1416,7 @@ function buildZPasses(topZ, totalDepth, depthPerPass) {
   const passes = [];
   const bottom = topZ - Math.abs(totalDepth);
   let z = topZ - Math.abs(depthPerPass);
-  while (z > bottom) {
+  while (z > bottom + 1e-4) { // depth / 3 three times over is not a fourth pass
     passes.push(z);
     z -= Math.abs(depthPerPass);
   }

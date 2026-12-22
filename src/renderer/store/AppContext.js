@@ -774,23 +774,24 @@ export function getDefaultParams(type) {
     case 'vcarve5':    return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, clearFlats: true, flatStepover: 0.5 };
     case 'cornerlift': return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, cornerAngle: 110 };
     case 'thread':        return { safeZ: 25, topZ: 0, feedRate: 400, plungeRate: 200, totalDepth: 15, toolDiameter: 6.35, pitch: 1.25, internal: true, direction: 'right', spindleRpm: 1000 };
+    // Mike's proven inlay feeds (mm/min): one full-depth pass per bit.
     case 'taperedpocket': return {
       topZ: 0, safeZ: 10, pocketDepth: 5, mirrorX: false,
       passes: {
-        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
-        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
-        detailEndmill: { enabled: true, toolId: null, diameter: 1.5875, rpm: 18000, feed: 800,  plunge: 300, wallStock: 0.254 },
-        bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35,  rpm: 18000, feed: 1500, plunge: 500, wallStock: 0.254 },
+        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 20000, feed: 381, plunge: 337.82, depthPerPass: 0 },
+        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 20000, feed: 381, plunge: 337.82, depthPerPass: 0 },
+        detailEndmill: { enabled: true, toolId: null, diameter: 2, rpm: 20000, feed: 254, plunge: 88.9, depthPerPass: 0, wallStock: 0.254 },
+        bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35, rpm: 15000, feed: 762, plunge: 337.82, depthPerPass: 0, leadInStyle: 'helical', wallStock: 0.254 },
       },
     };
     case 'taperedplug': return {
       topZ: 0, safeZ: 10, pocketDepth: 5, mirror: 'x',
       fitTolerance: 0.127,
       passes: {
-        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
-        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
-        detailEndmill: { enabled: true, toolId: null, diameter: 1.5875, rpm: 18000, feed: 800,  plunge: 300, wallStock: 0.254 },
-        bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35,  rpm: 18000, feed: 1500, plunge: 500, wallStock: 0.254 },
+        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 20000, feed: 381, plunge: 337.82, depthPerPass: 0 },
+        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 20000, feed: 381, plunge: 337.82, depthPerPass: 0 },
+        detailEndmill: { enabled: true, toolId: null, diameter: 3.175, rpm: 18000, feed: 508, plunge: 508, depthPerPass: 0, wallStock: 0.254 },
+        bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35, rpm: 15000, feed: 762, plunge: 337.82, depthPerPass: 0, leadInStyle: 'helical', wallStock: 0.254 },
       },
     };
     case 'stlraster': return { safeZ: 5, feedRate: 1500, plungeRate: 500, spindleRpm: 18000, toolDiameter: 6.35, stepover: 2, zOffset: 0, direction: 'x', finishEnabled: true, finishToolId: null, finishToolDiameter: null, roughEnabled: false, roughStepover: 6, roughAllowance: 1, roughFeedRate: 2000 };

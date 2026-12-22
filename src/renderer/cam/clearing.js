@@ -89,7 +89,7 @@ function containsTest(region) {
 // A pass is { pts, closed }. Closed passes don't repeat their first point.
 
 // Drops points of a loop that are within tol of the line without them.
-function thin(pts, tol) {
+export function thin(pts, tol) {
   const n = pts.length;
   if (n < 5) return pts;
   let far = 0, fd = 0;

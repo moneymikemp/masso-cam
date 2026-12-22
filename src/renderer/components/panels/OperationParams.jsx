@@ -808,7 +808,9 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Max Depth/Pass" unit={distUnit} tip="Deepest the bit goes in one trip around the walls. 0 = the whole depth in one pass.">
               <NumInput value={toDisp(tc.depthPerPass ?? 0)} onChange={v => setPass('taperContour', 'depthPerPass', toMM(v))} min={0} step={dStep} />
             </Field>
-            <div style={{ fontSize: 9, color: '#7777aa', margin: '-2px 0 5px' }}>{tc.depthPerPass > 0 && tc.depthPerPass < Math.abs(p.pocketDepth || 5) ? `${Math.ceil(Math.abs(p.pocketDepth || 5) / tc.depthPerPass - 1e-6)} passes` : 'One pass at full depth'}</div>
+            <Field label="Num Passes" tip="1 = the whole depth at once.">
+              <NumInput value={Math.max(1, Math.ceil(Math.abs(p.pocketDepth || 5) / ((tc.depthPerPass ?? 0) || Infinity) - 1e-6))} onChange={v => { const n = Math.max(1, Math.round(v)); setPass('taperContour', 'depthPerPass', n > 1 ? Math.abs(p.pocketDepth || 5) / n : 0); }} min={1} step={1} />
+            </Field>
           </>}
 
           {/* ─ Pass 2: Taper Cleanup ─ */}
@@ -837,8 +839,11 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Plunge Rate" unit={feedUnit} tip="Z-axis entry speed for the cleanup pass.">
               <NumInput value={toDisp(tk.plunge ?? 300)} onChange={v => setPass('taperCleanup', 'plunge', toMM(v))} step={fStep} />
             </Field>
-            <Field label="Depth/Pass" unit={distUnit} tip="How deep the bit goes per trip while clearing the spots the end mills couldn't reach.">
-              <NumInput value={toDisp(tk.depthPerPass ?? 3.175)} onChange={v => setPass('taperCleanup', 'depthPerPass', toMM(v))} min={isInch ? 0.005 : 0.1} step={dStep} />
+            <Field label="Depth/Pass" unit={distUnit} tip="How deep the bit goes per trip while clearing the spots the end mills can't reach. 0 = one pass.">
+              <NumInput value={toDisp(tk.depthPerPass ?? 3.175)} onChange={v => setPass('taperCleanup', 'depthPerPass', toMM(v))} min={0} step={dStep} />
+            </Field>
+            <Field label="Num Passes" tip="1 = the whole depth at once.">
+              <NumInput value={Math.max(1, Math.ceil(Math.abs(p.pocketDepth || 5) / ((tk.depthPerPass ?? 3.175) || Infinity) - 1e-6))} onChange={v => { const n = Math.max(1, Math.round(v)); setPass('taperCleanup', 'depthPerPass', n > 1 ? Math.abs(p.pocketDepth || 5) / n : 0); }} min={1} step={1} />
             </Field>
             <Field label="Stock to Leave" unit={distUnit} tip="How far cleanup stays off the finished wall. The contour pass takes that last bit.">
               <NumInput value={toDisp(tk.wallStock ?? 0.127)} onChange={v => setPass('taperCleanup', 'wallStock', toMM(v))} min={0} step={isInch ? 0.001 : 0.02} />
@@ -871,11 +876,11 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Plunge Rate" unit={feedUnit} tip="Z-axis entry speed for the detail pass.">
               <NumInput value={toDisp(de.plunge ?? 300)} onChange={v => setPass('detailEndmill', 'plunge', toMM(v))} step={fStep} />
             </Field>
-            <Field label="Depth/Pass" unit={distUnit} tip="Maximum depth per cutting pass for the detail end mill. Typical: 0.5–1× tool diameter.">
-              <NumInput value={toDisp(de.depthPerPass ?? (de.diameter || 1.5875))} onChange={v => setPass('detailEndmill', 'depthPerPass', toMM(v))} min={isInch ? 0.001 : 0.1} step={dStep} />
+            <Field label="Depth/Pass" unit={distUnit} tip="Maximum depth per cutting pass for the detail end mill. 0 = the whole depth in one pass.">
+              <NumInput value={toDisp(de.depthPerPass ?? (de.diameter || 1.5875))} onChange={v => setPass('detailEndmill', 'depthPerPass', toMM(v))} min={0} step={dStep} />
             </Field>
             <Field label="Num Passes" tip="Calculated as Pocket Depth ÷ Depth/Pass. Edit to adjust depth per pass proportionally.">
-              <NumInput value={Math.max(1, Math.ceil((p.pocketDepth ?? 5) / (de.depthPerPass ?? (de.diameter || 1.5875))))} onChange={v => { const n = Math.max(1, Math.round(v)); setPass('detailEndmill', 'depthPerPass', (p.pocketDepth ?? 5) / n); }} min={1} step={1} />
+              <NumInput value={Math.max(1, Math.ceil((p.pocketDepth ?? 5) / ((de.depthPerPass ?? (de.diameter || 1.5875)) || Infinity) - 1e-6))} onChange={v => { const n = Math.max(1, Math.round(v)); setPass('detailEndmill', 'depthPerPass', n > 1 ? (p.pocketDepth ?? 5) / n : 0); }} min={1} step={1} />
             </Field>
             <Field label="Wall Stock" unit={distUnit} tip="Material left on the pocket wall for this pass. 0 = cut to final size.">
               <NumInput value={toDisp(de.wallStock ?? 0.254)} onChange={v => setPass('detailEndmill', 'wallStock', toMM(v))} min={0} step={isInch ? 0.001 : 0.02} />
@@ -915,11 +920,11 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Plunge Rate" unit={feedUnit} tip="Z-axis entry speed for the bulk pass.">
               <NumInput value={toDisp(be.plunge ?? 500)} onChange={v => setPass('bulkEndmill', 'plunge', toMM(v))} step={fStep} />
             </Field>
-            <Field label="Depth/Pass" unit={distUnit} tip="Maximum depth per cutting pass for the bulk end mill. Typical: 0.5–1× tool diameter.">
-              <NumInput value={toDisp(be.depthPerPass ?? (be.diameter || 6.35))} onChange={v => setPass('bulkEndmill', 'depthPerPass', toMM(v))} min={isInch ? 0.001 : 0.1} step={dStep} />
+            <Field label="Depth/Pass" unit={distUnit} tip="Maximum depth per cutting pass for the bulk end mill. 0 = the whole depth in one pass.">
+              <NumInput value={toDisp(be.depthPerPass ?? (be.diameter || 6.35))} onChange={v => setPass('bulkEndmill', 'depthPerPass', toMM(v))} min={0} step={dStep} />
             </Field>
             <Field label="Num Passes" tip="Calculated as Pocket Depth ÷ Depth/Pass. Edit to adjust depth per pass proportionally.">
-              <NumInput value={Math.max(1, Math.ceil((p.pocketDepth ?? 5) / (be.depthPerPass ?? (be.diameter || 6.35))))} onChange={v => { const n = Math.max(1, Math.round(v)); setPass('bulkEndmill', 'depthPerPass', (p.pocketDepth ?? 5) / n); }} min={1} step={1} />
+              <NumInput value={Math.max(1, Math.ceil((p.pocketDepth ?? 5) / ((be.depthPerPass ?? (be.diameter || 6.35)) || Infinity) - 1e-6))} onChange={v => { const n = Math.max(1, Math.round(v)); setPass('bulkEndmill', 'depthPerPass', n > 1 ? (p.pocketDepth ?? 5) / n : 0); }} min={1} step={1} />
             </Field>
             <Field label="Wall Stock" unit={distUnit} tip="Material left on the pocket wall for the bulk pass. Leave stock here for the detail pass to clean up. Typical: 0.2–0.5 mm.">
               <NumInput value={toDisp(be.wallStock ?? 0.254)} onChange={v => setPass('bulkEndmill', 'wallStock', toMM(v))} min={0} step={isInch ? 0.001 : 0.02} />

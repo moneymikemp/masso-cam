@@ -5,12 +5,12 @@ const MM = 25.4;
 // Keys from wiz state that belong in a saved preset (excludes per-job fields: jobName, entityIds)
 const PRESET_KEYS = [
   'taperToolId','angle','tipDia','taperRpm','taperFeed','taperPlunge',
-  'detailEnabled','detailToolId','detailDiameter','detailRpm','detailFeed','detailPlunge','detailWallStock',
-  'bulkEnabled','bulkToolId','bulkDiameter','bulkRpm','bulkFeed','bulkPlunge','bulkWallStock',
-  'plugDetailEnabled','plugDetailToolId','plugDetailDiameter','plugDetailRpm','plugDetailFeed','plugDetailPlunge','plugDetailWallStock',
-  'plugBulkEnabled','plugBulkToolId','plugBulkDiameter','plugBulkRpm','plugBulkFeed','plugBulkPlunge','plugBulkWallStock',
+  'detailEnabled','detailToolId','detailDiameter','detailRpm','detailFeed','detailPlunge','detailWallStock','detailPasses',
+  'bulkEnabled','bulkToolId','bulkDiameter','bulkRpm','bulkFeed','bulkPlunge','bulkWallStock','bulkPasses',
+  'plugDetailEnabled','plugDetailToolId','plugDetailDiameter','plugDetailRpm','plugDetailFeed','plugDetailPlunge','plugDetailWallStock','plugDetailPasses',
+  'plugBulkEnabled','plugBulkToolId','plugBulkDiameter','plugBulkRpm','plugBulkFeed','plugBulkPlunge','plugBulkWallStock','plugBulkPasses',
   'pocketDepth','pocketTopZ','pocketSafeZ','pocketStockW','pocketStockH',
-  'squeeze','taperDia','glueGap','sawGap','ballTip','taperDepthPerPass','contourDepthPerPass','cleanupWallStock','mirror',
+  'squeeze','taperDia','glueGap','sawGap','ballTip','cleanupPasses','contourPasses','cleanupWallStock','mirror',
 ];
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
@@ -154,26 +154,28 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
     angle:            10.18,         // included: a 5.09° per side tapered ball nose
     tipDia:           0.5,           // R0.25 mm
     ballTip:          true,
-    taperDepthPerPass: 0.125 * MM,
-    contourDepthPerPass: 0,          // 0 = walls in one full-depth pass
+    cleanupPasses: 1,
+    contourPasses:    1,             // full depth in one trip
     cleanupWallStock: 0.005 * MM,
-    taperRpm:         24000,
-    taperFeed:        1000,
-    taperPlunge:      300,
+    taperRpm:         20000,
+    taperFeed:        15 * MM,
+    taperPlunge:      13.3 * MM,
     detailEnabled:    true,
     detailToolId:     null,
-    detailDiameter:   1.5875,
-    detailRpm:        18000,
-    detailFeed:       800,
-    detailPlunge:     300,
+    detailDiameter:   2,
+    detailRpm:        20000,
+    detailFeed:       10 * MM,
+    detailPlunge:     3.5 * MM,
     detailWallStock:  0.254,
+    detailPasses: 1,
     bulkEnabled:      true,
     bulkToolId:       null,
     bulkDiameter:     6.35,
-    bulkRpm:          18000,
-    bulkFeed:         1500,
-    bulkPlunge:       500,
+    bulkRpm:          15000,
+    bulkFeed:         30 * MM,
+    bulkPlunge:       13.3 * MM,
     bulkWallStock:    0.254,
+    bulkPasses: 1,
     squeeze:          0.005 * MM,   // mm per side the plug is bigger than the pocket when home
     taperDia:         0.125 * MM,   // widest cutting diameter of the tapered bit
     glueGap:          0.02 * MM,    // mm — clearance at bottom of pocket for glue
@@ -181,18 +183,20 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
     mirror:           'x',           // 'x' | 'y' | 'none'
     plugDetailEnabled:    true,
     plugDetailToolId:     null,
-    plugDetailDiameter:   1.5875,
+    plugDetailDiameter:   3.175,
     plugDetailRpm:        18000,
-    plugDetailFeed:       800,
-    plugDetailPlunge:     300,
+    plugDetailFeed:       20 * MM,
+    plugDetailPlunge:     20 * MM,
     plugDetailWallStock:  0.254,
+    plugDetailPasses: 1,
     plugBulkEnabled:      true,
     plugBulkToolId:       null,
     plugBulkDiameter:     6.35,
-    plugBulkRpm:          18000,
-    plugBulkFeed:         1500,
-    plugBulkPlunge:       500,
+    plugBulkRpm:          15000,
+    plugBulkFeed:         30 * MM,
+    plugBulkPlunge:       13.3 * MM,
     plugBulkWallStock:    0.254,
+    plugBulkPasses: 1,
   }));
 
   const [presets, setPresets]               = useState([]);
@@ -291,24 +295,28 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
   const fitColor     = { tight:'#ff4444', ideal:'#44cc88', getting_tight:'#ffaa33', loose:'#ff4444' }[fitQuality];
   const fitLabel     = { tight:'Too Tight', ideal:'Ideal', getting_tight:'Getting Tight', loose:'Too Loose' }[fitQuality];
 
-  const taperPasses = {
-    taperContour: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: wiz.contourDepthPerPass || 0, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
-    taperCleanup: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: wiz.taperDepthPerPass, wallStock: wiz.cleanupWallStock, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
-  };
+  // Passes → depth per pass; 0 = all of it at once.
+  const perPass = depth => n => (n > 1 ? depth / n : 0);
+  const taperPasses = per => ({
+    taperContour: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: per(wiz.contourPasses), rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
+    taperCleanup: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: per(wiz.cleanupPasses), wallStock: wiz.cleanupWallStock, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
+  });
 
   function buildPocketPasses() {
+    const per = perPass(wiz.pocketDepth);
     return {
-      ...taperPasses,
-      detailEndmill: { enabled: wiz.detailEnabled,     toolId: wiz.detailToolId,    diameter: wiz.detailDiameter,    rpm: wiz.detailRpm,    feed: wiz.detailFeed,    plunge: wiz.detailPlunge,    wallStock: wiz.detailWallStock },
-      bulkEndmill:   { enabled: wiz.bulkEnabled,       toolId: wiz.bulkToolId,      diameter: wiz.bulkDiameter,      rpm: wiz.bulkRpm,      feed: wiz.bulkFeed,      plunge: wiz.bulkPlunge,      wallStock: wiz.bulkWallStock },
+      ...taperPasses(per),
+      detailEndmill: { enabled: wiz.detailEnabled,     toolId: wiz.detailToolId,    diameter: wiz.detailDiameter,    rpm: wiz.detailRpm,    feed: wiz.detailFeed,    plunge: wiz.detailPlunge,    wallStock: wiz.detailWallStock, depthPerPass: per(wiz.detailPasses) },
+      bulkEndmill:   { enabled: wiz.bulkEnabled,       toolId: wiz.bulkToolId,      diameter: wiz.bulkDiameter,      rpm: wiz.bulkRpm,      feed: wiz.bulkFeed,      plunge: wiz.bulkPlunge,      wallStock: wiz.bulkWallStock, depthPerPass: per(wiz.bulkPasses), leadInStyle: 'helical' },
     };
   }
 
   function buildPlugPasses() {
+    const per = perPass(plugDepth);
     return {
-      ...taperPasses,
-      detailEndmill: { enabled: wiz.plugDetailEnabled, toolId: wiz.plugDetailToolId, diameter: wiz.plugDetailDiameter, rpm: wiz.plugDetailRpm, feed: wiz.plugDetailFeed, plunge: wiz.plugDetailPlunge, wallStock: wiz.plugDetailWallStock },
-      bulkEndmill:   { enabled: wiz.plugBulkEnabled,   toolId: wiz.plugBulkToolId,   diameter: wiz.plugBulkDiameter,   rpm: wiz.plugBulkRpm,   feed: wiz.plugBulkFeed,   plunge: wiz.plugBulkPlunge,   wallStock: wiz.plugBulkWallStock },
+      ...taperPasses(per),
+      detailEndmill: { enabled: wiz.plugDetailEnabled, toolId: wiz.plugDetailToolId, diameter: wiz.plugDetailDiameter, rpm: wiz.plugDetailRpm, feed: wiz.plugDetailFeed, plunge: wiz.plugDetailPlunge, wallStock: wiz.plugDetailWallStock, depthPerPass: per(wiz.plugDetailPasses) },
+      bulkEndmill:   { enabled: wiz.plugBulkEnabled,   toolId: wiz.plugBulkToolId,   diameter: wiz.plugBulkDiameter,   rpm: wiz.plugBulkRpm,   feed: wiz.plugBulkFeed,   plunge: wiz.plugBulkPlunge,   wallStock: wiz.plugBulkWallStock, depthPerPass: per(wiz.plugBulkPasses), leadInStyle: 'helical' },
     };
   }
 
@@ -505,15 +513,14 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
           <F label="Plunge Rate" unit={fUnit}>
             <Num value={d(wiz.taperPlunge)} onChange={v => set('taperPlunge', m(v))} step={fStep} min={1} />
           </F>
-          <F label="Contour Depth / Pass" unit={dUnit}>
-            <Num value={d(wiz.contourDepthPerPass ?? 0)} onChange={v => set('contourDepthPerPass', m(v))} min={0} step={dStep} />
-            <span style={{ fontSize:10, color:'#555577', whiteSpace:'nowrap' }}>0 = one pass</span>
+          <F label="Contour Passes">
+            <Num value={wiz.contourPasses ?? 1} onChange={v => set('contourPasses', Math.max(1, Math.round(v) || 1))} min={1} step={1} />
           </F>
           <F label="Cleanup Stock to Leave" unit={dUnit}>
             <Num value={d(wiz.cleanupWallStock ?? 0.127)} onChange={v => set('cleanupWallStock', m(v))} min={0} step={isInch ? 0.001 : 0.02} />
           </F>
-          <F label="Cleanup Depth / Pass" unit={dUnit}>
-            <Num value={d(wiz.taperDepthPerPass)} onChange={v => set('taperDepthPerPass', m(v))} min={0} step={dStep} />
+          <F label="Cleanup Passes">
+            <Num value={wiz.cleanupPasses ?? 1} onChange={v => set('cleanupPasses', Math.max(1, Math.round(v) || 1))} min={1} step={1} />
           </F>
           <F label="Ball Tip">
             <input type="checkbox" checked={wiz.ballTip !== false} onChange={e => set('ballTip', e.target.checked)}
@@ -544,6 +551,9 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             <F label="Plunge Rate" unit={fUnit}>
               <Num value={d(wiz.detailPlunge)} onChange={v => set('detailPlunge', m(v))} step={fStep} min={1} />
             </F>
+            <F label="Passes">
+              <Num value={wiz.detailPasses ?? 1} onChange={v => set('detailPasses', Math.max(1, Math.round(v) || 1))} min={1} step={1} />
+            </F>
           </div>
         </>}
 
@@ -569,6 +579,9 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             </F>
             <F label="Plunge Rate" unit={fUnit}>
               <Num value={d(wiz.bulkPlunge)} onChange={v => set('bulkPlunge', m(v))} step={fStep} min={1} />
+            </F>
+            <F label="Passes">
+              <Num value={wiz.bulkPasses ?? 1} onChange={v => set('bulkPasses', Math.max(1, Math.round(v) || 1))} min={1} step={1} />
             </F>
           </div>
         </>}
@@ -613,6 +626,9 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             <F label="Plunge Rate" unit={fUnit}>
               <Num value={d(wiz.plugDetailPlunge)} onChange={v => set('plugDetailPlunge', m(v))} step={fStep} min={1} />
             </F>
+            <F label="Passes">
+              <Num value={wiz.plugDetailPasses ?? 1} onChange={v => set('plugDetailPasses', Math.max(1, Math.round(v) || 1))} min={1} step={1} />
+            </F>
           </div>
         </>}
 
@@ -638,6 +654,9 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             </F>
             <F label="Plunge Rate" unit={fUnit}>
               <Num value={d(wiz.plugBulkPlunge)} onChange={v => set('plugBulkPlunge', m(v))} step={fStep} min={1} />
+            </F>
+            <F label="Passes">
+              <Num value={wiz.plugBulkPasses ?? 1} onChange={v => set('plugBulkPasses', Math.max(1, Math.round(v) || 1))} min={1} step={1} />
             </F>
           </div>
         </>}
@@ -760,13 +779,13 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
   function renderStep4() {
     const pocketPassList = [
       'Taper Contour', 'Taper Cleanup',
-      wiz.detailEnabled     && 'Detail Endmill',
       wiz.bulkEnabled       && 'Bulk Endmill',
+      wiz.detailEnabled     && 'Detail Endmill',
     ].filter(Boolean);
     const plugPassList = [
       'Taper Contour', 'Taper Cleanup',
-      wiz.plugDetailEnabled && 'Detail Endmill',
       wiz.plugBulkEnabled   && 'Bulk Endmill',
+      wiz.plugDetailEnabled && 'Detail Endmill',
     ].filter(Boolean);
     const mirrorLabels = { x:'Mirror X', y:'Mirror Y', none:'None' };
 
