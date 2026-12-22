@@ -211,6 +211,23 @@ app.on('window-all-closed', () => {
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
+// Yes/no questions. Chromium's own confirm() leaves text boxes unable to take
+// focus on Windows afterwards (long-standing Electron bug), so ask with a
+// native dialog and hand the keyboard back to the page.
+ipcMain.on('confirm-sync', (event, message) => {
+  let ok = false;
+  try {
+    ok = dialog.showMessageBoxSync(mainWindow, {
+      type: 'question', title: 'DMDCAM', message: String(message),
+      buttons: ['OK', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
+    }) === 0;
+    mainWindow.focus();
+    mainWindow.webContents.focus();
+  } finally {
+    event.returnValue = ok;
+  }
+});
+
 ipcMain.handle('dialog-open-image', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Import Reference Image',

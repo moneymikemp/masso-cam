@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electron', {
+  // Replaces window.confirm (see main.js 'confirm-sync')
+  confirm: (message) => ipcRenderer.sendSync('confirm-sync', message),
+
   // File dialogs
   openDxf:   () => ipcRenderer.invoke('dialog-open-dxf'),
   openSvg:   () => ipcRenderer.invoke('dialog-open-svg'),
