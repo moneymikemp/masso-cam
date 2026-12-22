@@ -330,6 +330,7 @@ export default function ToolLibraryModal({ onClose }) {
   const [collapsed,     setCollapsed]    = useState({});
   const [msg,           setMsg]          = useState({ text:'', isErr:false });
   const [pendingImport, setPendingImport] = useState(null);
+  const [categoryName,  setCategoryName]  = useState(null); // text while naming a new category, else null
   // pendingImport = { tools: [...], label: string, count: number }
 
   useEffect(() => { loadTools(); }, []);
@@ -486,10 +487,12 @@ export default function ToolLibraryModal({ onClose }) {
     }
 
     setPendingImport({ tools: toolsToImport, label, count: toolsToImport.length });
+    setCategoryName(null);
   }
 
-  async function doImport(mode) {
+  async function doImport(mode, categoryName) {
     if (!pendingImport) return;
+    if (mode === 'newcategory' && !categoryName?.trim()) return;
     const { tools: incoming, label, count } = pendingImport;
     setPendingImport(null);
 
@@ -513,9 +516,7 @@ export default function ToolLibraryModal({ onClose }) {
       });
 
     } else if (mode === 'newcategory') {
-      const defaultName = label.replace(/\s*\(.*\)/, '').trim() + ' Import';
-      const catName = window.prompt('Category name for imported tools:', defaultName);
-      if (!catName) return;
+      const catName = categoryName;
       const tagged = incoming.map(t => ({ ...t, userCategory: catName.trim() }));
       for (const t of tagged) await window.electron.saveTool(t);
       await refreshAndDispatch();
@@ -582,10 +583,20 @@ export default function ToolLibraryModal({ onClose }) {
                   <span style={S.modeBtnLabel('#cc8888')}>Replace</span>
                   <span style={S.modeBtnDesc}>Delete the entire current library and replace it with the imported tools.</span>
                 </button>
-                <button style={S.modeBtn('#88aacc')} onClick={() => doImport('newcategory')}>
+                <button style={S.modeBtn('#88aacc')} onClick={() => setCategoryName(pendingImport.label.replace(/\s*\(.*\)/, '').trim() + ' Import')}>
                   <span style={S.modeBtnLabel('#88aacc')}>Import as New Category</span>
-                  <span style={S.modeBtnDesc}>Add all imported tools under a named category group (e.g. "Fusion 360 Import"). You'll be prompted for the name.</span>
+                  <span style={S.modeBtnDesc}>Add all imported tools under a named category group (e.g. "Fusion 360 Import"). You choose the name.</span>
                 </button>
+                {categoryName !== null && (
+                  <div style={{ display:'flex', gap:6 }}>
+                    <input autoFocus style={{ ...S.search, flex:1 }} value={categoryName} placeholder="Category name"
+                      onFocus={e => e.target.select()}
+                      onChange={e => setCategoryName(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') doImport('newcategory', categoryName); }} />
+                    <button style={{ ...S.btn, ...S.btnPrim }} disabled={!categoryName.trim()}
+                      onClick={() => doImport('newcategory', categoryName)}>Import</button>
+                  </div>
+                )}
               </div>
               <button style={S.confirmCancel} onClick={() => setPendingImport(null)}>Cancel</button>
             </div>
