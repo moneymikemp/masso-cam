@@ -23,11 +23,7 @@ const OP_TYPES = [
   { type: 'thread',       label: 'Thread',        icon: '⌀', desc: 'Thread milling (helical)' },
   { type: 'taperedpocket', label: 'Tapered Pocket', icon: '◈', desc: 'V-bit profile + endmill cleanup — pocket half' },
   { type: 'taperedplug',   label: 'Tapered Plug',   icon: '◇', desc: 'V-bit profile + endmill cleanup — plug half, fit raised' },
-  { type: 'vcarve',        label: 'V-Carve',        icon: '◆', desc: 'Variable-depth V-bit carving for closed shapes' },
-  { type: 'vcarve2',       label: 'V-Carve 2 (Exp)', icon: '◆', desc: 'Experimental: directional Z filter + rib suppression' },
-  { type: 'vcarve3',       label: 'V-Carve 3 (Exp)', icon: '◆', desc: 'Experimental: wall-contact trace via inscribed-circle radius, islands as walls' },
-  { type: 'vcarve4',       label: 'V-Carve 4 (Exp)', icon: '◆', desc: 'Experimental: true Voronoi medial-axis skeleton — single centerline, no wall approximation' },
-  { type: 'vcarve5',       label: 'V-Carve 5', icon: '◆', desc: 'Single-pass V-carve: exact centerline, sharp corners, wide areas cut flat' },
+  { type: 'vcarve5',       label: 'V-Carve', icon: '◆', desc: 'Single-pass V-carve: exact centerline, sharp corners, wide areas cut flat' },
   { type: 'cornerlift',    label: 'Corner Lift (Diag)', icon: '▲', desc: 'Diagnostic: bisector walk from sharp corners — validate V-carve terminal geometry' },
   { type: 'dogbone',       label: 'Dogbone Fillets', icon: '⊕', desc: 'Drill internal corners for square-fit pockets' },
   { type: 'text',          label: 'Text Engraving',  icon: 'T',  desc: 'Engrave, outline, or pocket lettering' },
@@ -258,7 +254,7 @@ export default function OperationsPanel() {
                 ← Assign {selectedEntityIds.length} selected
               </button>
             )}
-            {(selectedOp.type === 'vcarve' || selectedOp.type === 'vcarve2' || selectedOp.type === 'vcarve3' || selectedOp.type === 'vcarve4' || selectedOp.type === 'vcarve5' || selectedOp.type === 'cornerlift') && (
+            {(selectedOp.type === 'vcarve5' || selectedOp.type === 'cornerlift') && (
               <button
                 style={{ ...S.calcBtn, background: showSkeleton ? '#2a1a5a' : '#2a2a5a', color: showSkeleton ? '#cc44ff' : '#8888ff', borderColor: showSkeleton ? '#9933ff' : '#3a3aaa' }}
                 onClick={() => toggleSkeleton(selectedOp)}

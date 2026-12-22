@@ -1,4 +1,4 @@
-// V-Carve engine (V-Carve 5)
+// V-Carve engine
 //
 // One pass, no step-downs: the V-bit rides the centerline of each stroke and Z
 // follows the local width, so the bit always just touches both walls. It rises
@@ -19,8 +19,8 @@
 //  5. Where the shape is wider than the bit can reach, the bit follows the wall
 //     at full depth instead of the centerline, and the flat middle is cleared.
 //
-// Everything is double precision in mm. (The JSPoly library used by the older
-// V-Carve versions rounds its input to whole numbers, i.e. to the nearest mm.)
+// Everything is double precision in mm. (Don't go back to JSPoly for this: it
+// rounds its input to whole numbers, i.e. to the nearest mm.)
 
 import Delaunator from 'delaunator';
 import ClipperLib from 'clipper-lib';

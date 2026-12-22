@@ -581,7 +581,12 @@ function reducer(state, action) {
         ? p.workspaces
         : [{ id: 'default', name: 'Default', color: '#5555cc' }];
       const workspaces = rawWorkspaces.map(w => ({ wcsX: 0, wcsY: 0, wcsZ: 0, ...w }));
-      const operations = (p.operations || []).map(op => ({ workspaceId: 'default', ...op }));
+      // Older projects may use the retired V-Carve 1-4. They become the current
+      // V-Carve with the same bit and depth, and need recalculating.
+      const operations = (p.operations || []).map(op => ({
+        workspaceId: 'default', ...op,
+        ...(/^vcarve[234]?$/.test(op.type) ? { type: 'vcarve5', toolpath: null } : {}),
+      }));
       return {
         ...state,
         entities:      p.entities || [],
@@ -652,13 +657,6 @@ export function AppProvider({ children }) {
     });
   }, []);
 
-  // TEMP DEBUG — exposes live state for console inspection during vcarve2 debugging.
-  // Remove once the "e" terminal fragmentation bug is fixed.
-  useEffect(() => {
-    window.__DMDCAM_STATE__ = state;
-    window.__DMDCAM_DISPATCH__ = dispatch;
-  });
-
   const getProject = useCallback(() => ({
     entities: state.entities,
     layers: state.layers,
@@ -727,11 +725,7 @@ export function getDefaultParams(type) {
     case 'trace':    return { safeZ: 25, topZ: 0, feedRate: 800, plungeRate: 300, depth: 0.5 };
     case 'slot':     return { ...base, toolDiameter: 6.35, rampEntry: true, rampAngle: 3 };
     case 'chamfer':  return { toolDiameter: 6.35, chamferAngle: 45, chamferWidth: 1.0, topZ: 0, safeZ: 25, feedRate: 800, plungeRate: 300, spindleRpm: 18000, stockToLeave: 0 };
-    case 'vcarve':   return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, flatDepth: 0 };
-    case 'vcarve2':    return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, flatDepth: 0, stepDown: 0 };
-    case 'vcarve3':    return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, sharpCornerAngle: 180 };
     case 'vcarve5':    return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, clearFlats: true, flatStepover: 0.5 };
-    case 'vcarve4':    return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, smoothness: 50 };
     case 'cornerlift': return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, cornerAngle: 110 };
     case 'thread':        return { safeZ: 25, topZ: 0, feedRate: 400, plungeRate: 200, totalDepth: 15, toolDiameter: 6.35, pitch: 1.25, internal: true, direction: 'right', spindleRpm: 1000 };
     case 'taperedpocket': return {
