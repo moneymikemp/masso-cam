@@ -3,6 +3,7 @@
 import { offsetPolyline, roundedOffsetPolyline, generatePocketOffsets, generateRestMachiningPasses, generateRasterPasses, polygonArea, isClockwise, clipPolygonToRegion, stripClose, pointInPolygon, differencePolygons, unionPolygons, intersectPolygons } from './offset.js';
 import { circleToPoints, arcToPoints, polylineToPoints } from '../dxf/parser.js';
 import { generatePlasma, chainPieces } from './plasmaToolpath.js';
+import { vcarveLoops, buildCenterline } from './vcarveEngine.js';
 // jspoly loaded as a global via public/index.html <script> tag (webpack can't bundle it â€” it has internal requires).
 // In browser context the IIFE sets window.JSPoly (uppercase); module.exports.jspoly only exists in Node.
 const _jspoly = window.JSPoly;
@@ -187,6 +188,16 @@ export function computeVCarveMedialAxis(op, entities) {
   const selected = getSelectedEntities(entities, op.selectedIds);
   if (!selected.length) return { polylines: [] };
 
+  if (op.type === 'vcarve5') {
+    const { nodes } = buildCenterline(vcarveOutlines(selected).loops);
+    const seen = new Set(), polylines = [];
+    for (const n of nodes) {
+      seen.add(n);
+      for (const m of n.adj) if (!seen.has(m)) polylines.push([{ x: n.x, y: n.y }, { x: m.x, y: m.y }]);
+    }
+    return { polylines };
+  }
+
   const graphs = buildMedialAxisGraph(selected);
   const polylines = [];
   const ptKey = v => `${v.x.toFixed(4)},${v.y.toFixed(4)}`;
@@ -229,6 +240,7 @@ export function generateToolpath(operation, entities, context = {}) {
     case 'vcarve2':       return generateVCarve2(operation, entities, context);
     case 'vcarve3':       return generateVCarve3(operation, entities, context);
     case 'vcarve4':       return generateVCarve4(operation, entities, context);
+    case 'vcarve5':       return generateVCarve5(operation, entities);
     case 'cornerlift':    return generateCornerLift(operation, entities, context);
     case 'dogbone':       return generateDogbone(operation, entities);
     case 'text':          return generateText(operation, entities);
@@ -2405,6 +2417,44 @@ function generateVCarve4(op, entities, context = {}) {
   }
   if (moves.length === 0) warnings.push('V-Carve 4: no toolpath generated — check selection and parameters');
   return { moves, warnings };
+}
+
+// ── V-Carve 5 ───────────────────────────────────────────────────────────────
+// Geometry in, engine does the rest: see vcarveEngine.js.
+
+// Every closed outline in the selection. Loose lines and arcs are joined into
+// as many loops as they make (exploded DXF text), and curves are kept fine.
+function vcarveOutlines(selected) {
+  const TOL = 0.002; // mm — how far a flattened curve may sit off the true one
+  const steps = (r, sweep) => Math.max(8, Math.ceil(sweep / (2 * Math.acos(1 - Math.min(0.5, TOL / Math.max(r, 1e-6))))));
+  const loops = [], pieces = [];
+  for (const e of selected) {
+    let pts;
+    if (e.type === 'circle') pts = circleToPoints(e.center, e.radius, steps(e.radius, 2 * Math.PI));
+    else if (e.type === 'arc') {
+      let sweep = e.endAngle - e.startAngle;
+      if (sweep <= 0) sweep += 2 * Math.PI;
+      pts = arcToPoints(e.center, e.radius, e.startAngle, e.endAngle, steps(e.radius, sweep));
+    } else pts = entityToProfile(e);
+    if (!pts || pts.length < 2) continue;
+    if (isEntityClosed(e)) loops.push(pts); else pieces.push({ pts, ids: [e.id] });
+  }
+  let open = 0;
+  for (const c of chainPieces(pieces)) {
+    if (c.closed) loops.push(c.profile);
+    else if (c.profile.some(q => Math.hypot(q.x - c.profile[0].x, q.y - c.profile[0].y) > 0.25)) open++; // ignore specks
+  }
+  return { loops, open };
+}
+
+function generateVCarve5(op, entities) {
+  if (!op.selectedIds?.length) return { moves: [], warnings: ['Select entities before calculating V-Carve 5'] };
+  const selected = getSelectedEntities(entities, op.selectedIds);
+  if (!selected.length) return { moves: [], warnings: ['No entities found for selected IDs'] };
+  const { loops, open } = vcarveOutlines(selected);
+  const result = vcarveLoops(loops, op.params);
+  if (open) result.warnings.push(`V-Carve: skipped ${open} open shape${open > 1 ? 's' : ''}. V-carving needs closed outlines.`);
+  return result;
 }
 
 // ── Corner Lift diagnostic ──────────────────────────────────────────────────

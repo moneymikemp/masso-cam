@@ -1007,8 +1007,8 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         </>;
       })()}
 
-      {/* ── V-Carve / V-Carve 2 / V-Carve 3 / V-Carve 4 ── */}
-      {(op.type === 'vcarve' || op.type === 'vcarve2' || op.type === 'vcarve3' || op.type === 'vcarve4') && <>
+      {/* ── V-Carve / V-Carve 2 / V-Carve 3 / V-Carve 4 / V-Carve 5 ── */}
+      {(op.type === 'vcarve' || op.type === 'vcarve2' || op.type === 'vcarve3' || op.type === 'vcarve4' || op.type === 'vcarve5') && <>
         {toolSelect}
         <div style={S.section}>V-Bit Geometry</div>
         <Field label="Half Angle" unit="°" tip="Half the included angle of the V-bit. A 60° V-bit has a 30° half angle. Determines how deep the tool cuts for a given groove width.">
@@ -1024,12 +1024,14 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         <Field label="Max Depth" unit={distUnit} tip="Maximum V-carve depth. Wide features that would need a deeper cut are flat-cleared to this depth instead of plunging past it.">
           <NumInput value={toDisp(p.maxDepth ?? 15)} onChange={v => set('maxDepth', toMM(v))} min={isInch ? 0.004 : 0.1} step={dStep} />
         </Field>
+        {op.type !== 'vcarve5' && <>
         <Field label="Flat Depth" unit={distUnit} tip="Minimum depth cut at all shape edges. 0 = exact V intersection at the boundary. A non-zero value raises the floor at the edges slightly, creating a small flat at the shape outline.">
           <NumInput value={toDisp(p.flatDepth ?? 0)} onChange={v => set('flatDepth', toMM(v))} min={0} step={dStep} />
         </Field>
         <div style={{ fontSize: 9, color: '#555577', paddingBottom: 3, lineHeight: 1.4 }}>
           Flat depth = min cut at shape edges (0 = pointed intersection at boundary).
         </div>
+        </>}
         <Field label="Top of Stock" unit={distUnit} tip="Z position of the workpiece surface. Usually 0.">
           <NumInput value={toDisp(p.topZ ?? 0)} onChange={v => set('topZ', toMM(v))} step={isInch ? 0.02 : 0.5} />
         </Field>
@@ -1071,6 +1073,17 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           <div style={{ fontSize: 9, color: '#555577', paddingBottom: 3, lineHeight: 1.4 }}>
             Experimental: walks the true Voronoi medial-axis skeleton (same engine as Show Skeleton) as a single centerline, instead of offsetting each contour independently. Islands act as real walls automatically. Corner tips always extend to a true point regardless of this setting. Very wide sections (wider than the tool can reach at Max Depth) are cut at max reach along the centerline rather than following the wall — may need a separate clearing pass.
           </div>
+        </>}
+        {op.type === 'vcarve5' && <>
+          <div style={S.section}>Wide Areas</div>
+          <Field label="Clear Flat Areas" tip="Where the shape is too wide for the bit to reach both walls at Max Depth, clear the flat middle with the V-bit. Turn off if you will pocket it with an end mill.">
+            <input type="checkbox" checked={p.clearFlats ?? true} onChange={e => set('clearFlats', e.target.checked)} />
+          </Field>
+          {(p.clearFlats ?? true) && (
+            <Field label="Flat Stepover" unit={distUnit} tip="Spacing between passes on the flat floor. Smaller leaves a smoother floor. A V-bit leaves small ridges; the warning shows how high.">
+              <NumInput value={toDisp(p.flatStepover ?? 0.5)} onChange={v => set('flatStepover', toMM(v))} min={isInch ? 0.002 : 0.05} step={isInch ? 0.005 : 0.1} />
+            </Field>
+          )}
         </>}
       </>}
 

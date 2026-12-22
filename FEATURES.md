@@ -396,6 +396,7 @@ Variable-depth V-bit carving for text and artistic shapes.
 | Tip diameter | Flat-bottom tip diameter (0 for a true pointed V-bit) |
 | Max depth | Maximum carving depth limit |
 | Flat depth | Minimum cut depth at wide edges (prevents zero-depth passes) |
+| V-Carve 5 | Single-pass carve on the exact centerline with sharp corners; areas wider than the bit can reach are cut flat at max depth |
 | Medial axis preview | Toggle magenta skeleton overlay on canvas showing the computed centerline skeleton |
 | Calculate button | Run medial axis computation and show skeleton before generating toolpath |
 
