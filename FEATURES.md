@@ -625,3 +625,14 @@ Toggle between modes using the **✏ CAD / ⚙ CAM** button (top left of the too
 ---
 
 *DMDCAM is developed by Mike Parnell. Built with Electron and React.*
+
+## Exported file names
+
+Type a **Project name** (right of the workspace tabs), or save the project and its file name is used.
+
+| Machine | Board | Inlay plugs |
+|---|---|---|
+| No toolchanger | `Star Board 1.nc`, `Star Board 2.nc` (one per bit, in cutting order) | `Star Board Inlay 1-1.nc`, `Star Board Inlay 2-1.nc` (plug, then file) |
+| **Toolchanger installed** (Machine settings) | `Star Board.nc`, with `T# M6` before each bit | `Star Board Inlay 1.nc`, `Star Board Inlay 2.nc` |
+
+Cuts follow the operation list. Cuts with the same bit are only grouped when nothing cut in between overlaps them. With a toolchanger, every bit must come from the Tool Library and have its own number, or the file is not written.

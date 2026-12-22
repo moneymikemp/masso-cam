@@ -348,6 +348,13 @@ export default function MachineProfilesModal({ onClose }) {
                       </div>
                     </React.Fragment>
                   ))}
+                  {editProfile.postProcessor !== 'grbl' && <>
+                    <span style={S.label}>Toolchanger installed</span>
+                    <div style={S.checkRow}>
+                      <input type="checkbox" checked={!!editProfile.settings?.toolChanger} onChange={e => setSettingField('toolChanger', e.target.checked)} />
+                      <span style={S.note}>{editProfile.settings?.toolChanger ? 'One file per board, with a tool change (T# M6) before each bit. Check the tool numbers below.' : 'A separate file for each bit.'}</span>
+                    </div>
+                  </>}
                 </div>
 
                 {/* Dynamic settings */}

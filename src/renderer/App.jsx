@@ -14,7 +14,7 @@ import { parseDxf, getBounds, circleToPoints, arcToPoints, polylineToPoints } fr
 import { parseSvg } from './svg/parser';
 import { exportSvg as generateSvg } from './svg/exporter';
 import { exportDxf as generateDxf } from './dxf/exporter';
-import { generateGcode, generateGcodeByTool } from './gcode/postprocessor';
+import { planExport, safeName } from './gcode/exportPlan';
 import { generateForPP, POST_PROCESSORS, plasmaTable } from './gcode/postProcessors';
 import { materialTagLine, loadPlasmaMaterials, loadPlasmaMachine, cutSettingsFor } from './plasma/plasmaMaterials';
 import PlasmaMaterialsModal from './components/modals/PlasmaMaterialsModal';
@@ -177,6 +177,8 @@ export default function App() {
   const MM_PER_INCH = 25.4;
   const [modal, setModal] = useState(null); // 'profiles' | 'tool-library' | 'about' | 'inlay-wizard'
   const [view3d, setView3d] = useState(false);
+  const [exportProblems, setExportProblems] = useState(null); // why one toolchanger program can't be written
+  const [exported, setExported] = useState(null);             // [{ name, bit }] after a multi-file export
   const [showArrayModal, setShowArrayModal] = useState(false);
   const [offsetModal, setOffsetModal] = useState(null); // null | { distance: '', direction: 'both' }
   const [wcsPopover, setWcsPopover] = useState(null); // workspace id whose settings are open
@@ -568,104 +570,72 @@ export default function App() {
     return { ...state.postConfig, wcs: st.wcs, stockOriginX: st.stockOriginX ?? 0, stockOriginY: st.stockOriginY ?? 0 };
   }
 
-  // The G-code tab shows the workspace you are in, zeroed as its file will be.
+  // Everything the export needs: each workspace is a board with its own zero.
+  // Toolchanger and tool numbers belong to the machine, not the project.
+  function exportBoards(only) {
+    return (workspaces || []).map(ws => {
+      const ops = operations.filter(op => op.type !== 'plasma' && op.enabled && op.toolpath?.moves?.length > 0 && (op.workspaceId ?? 'default') === ws.id);
+      const ox = ws.wcsX || 0, oy = ws.wcsY || 0, oz = ws.wcsZ || 0;
+      return {
+        id: ws.id, name: ws.name, ops: applyWCSOffset(ops, ws),
+        cfg: { ...postFor(ws), toolNumbers: machine?.toolNumbers || state.postConfig.toolNumbers || {} },
+        notes: ox || oy || oz ? [`WCS offset X${ox.toFixed(4)} Y${oy.toFixed(4)} Z${oz.toFixed(4)} mm: zero the machine at that point of the drawing`] : [],
+      };
+    }).filter(b => b.ops.length > 0 && (!only || b.id === only));
+  }
+  const machine = state.machineProfiles.find(p => p.id === state.activeProfileId);
+  const toolChanger = !!machine?.settings?.toolChanger && state.postConfig.postProcessor !== 'grbl';
+  // The name typed at the top, or else the project file's.
+  const jobName = safeName(state.projectName) || safeName((state.projectPath || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, ''));
+
+  // The G-code tab shows the workspace you are in, as its files will be.
   function previewGcode() {
-    const ws = workspaces.find(w => w.id === activeWorkspaceId) || {};
-    const ops = operations.filter(op => op.type !== 'plasma' && op.enabled && op.toolpath?.moves?.length > 0 && (op.workspaceId ?? 'default') === activeWorkspaceId);
-    if (!ops.length) { dispatch({ type: 'SET_STATUS', payload: 'No calculated operations in this workspace' }); return; }
-    dispatch({ type: 'SET_GCODE', payload: generateGcode(applyWCSOffset(ops, ws), postFor(ws)) });
+    const boards = exportBoards(activeWorkspaceId);
+    if (!boards.length) { dispatch({ type: 'SET_STATUS', payload: 'No calculated operations in this workspace' }); return; }
+    const plan = planExport(exportBoards(), state.tools || [], toolChanger);
+    if (plan.problems.length) { setExportProblems(plan.problems); return; }
+    const mine = plan.files.filter(f => f.board === boards[0].id);
+    dispatch({ type: 'SET_GCODE', payload: mine.map(f => (mine.length > 1 ? `(======== ${(jobName || 'toolpath') + f.suffix}.nc ========)\n` : '') + f.gcode).join('\n\n') });
   }
 
-  const exportGcode = useCallback(async () => {
+  async function exportGcode(separate = false) {
     // Router/mill operations only — Plasma Cuts are posted from the PLASMA screen.
-    const enabled = operations.filter(op => op.type !== 'plasma' && op.enabled && op.toolpath?.moves?.length > 0);
-    if (enabled.length === 0) {
+    const boards = exportBoards();
+    if (!boards.length) {
       dispatch({ type: 'SET_STATUS', payload: 'Calculate operations first' });
       dispatch({ type: 'SET_PANEL_TAB', payload: 'gcode' });
       return;
     }
-    const toolsList = state.tools || [];
-    const slugify = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/, '');
-
-    // Group enabled ops by workspace, preserving workspace order.
-    const wsGroups = (workspaces || []).map(ws => ({
-      ws,
-      name: ws.name,
-      slug: slugify(ws.name),
-      ops: enabled.filter(op => (op.workspaceId ?? 'default') === ws.id),
-    })).filter(g => g.ops.length > 0);
-
-    // Fall back to ungrouped if no workspace info (old projects).
-    const isMultiWorkspace = wsGroups.length > 1;
-
-    const wcsHeader = (ws) => {
-      const ox = ws.wcsX || 0, oy = ws.wcsY || 0, oz = ws.wcsZ || 0;
-      if (!ox && !oy && !oz) return '';
-      return `; WCS Offset: X${ox.toFixed(4)} Y${oy.toFixed(4)} Z${oz.toFixed(4)}\n; Zero your machine at that canvas position before running this file.\n`;
-    };
-
-    // Build the complete list of {seg, suffix, gcode} to save.
-    let fileList;
-    if (isMultiWorkspace) {
-      fileList = [];
-      for (const { ws, slug, ops } of wsGroups) {
-        const adjusted = applyWCSOffset(ops, ws);
-        const groups = generateGcodeByTool(adjusted, toolsList, postFor(ws));
-        const hdr = wcsHeader(ws);
-        for (const g of groups) fileList.push({ seg: slug, suffix: g.suffix, gcode: hdr + g.gcode });
-      }
-    } else {
-      const { ws, ops } = wsGroups[0] ?? { ws: { wcsX: 0, wcsY: 0, wcsZ: 0 }, ops: enabled };
-      const adjusted = applyWCSOffset(ops, ws);
-      const groups = generateGcodeByTool(adjusted, toolsList, postFor(ws));
-      const hdr = wcsHeader(ws);
-      fileList = groups.map(g => ({ seg: '', suffix: g.suffix, gcode: hdr + g.gcode }));
-    }
-
-    const isMulti = fileList.length > 1 || isMultiWorkspace;
+    const plan = planExport(boards, state.tools || [], toolChanger && separate !== true);
+    if (plan.problems.length) { setExportProblems(plan.problems); return; }
+    setExportProblems(null);
     dispatch({ type: 'SET_PANEL_TAB', payload: 'gcode' });
+    if (plan.files.length === 1) dispatch({ type: 'SET_GCODE', payload: plan.files[0].gcode });
 
-    if (!isMulti) {
-      // Single file — update panel preview, then save directly.
-      dispatch({ type: 'SET_GCODE', payload: fileList[0].gcode });
-      if (window.electron) {
-        const path = await window.electron.saveGcode('toolpath.nc');
-        if (path) {
-          await window.electron.writeFile(path, fileList[0].gcode);
-          dispatch({ type: 'SET_STATUS', payload: `Exported: ${path.split(/[\\/]/).pop()}` });
-        }
-      }
-      return;
-    }
-
-    // Multi-file — ask for base filename once, derive all paths from it.
-    let base;
+    // One save window; the name chosen there is what every file starts with.
+    let base = jobName || 'toolpath', ext = 'nc';
     if (window.electron) {
-      const chosenPath = await window.electron.saveGcodeInlay(isMultiWorkspace ? 'inlay.nc' : 'toolpath.nc');
-      if (!chosenPath) return;
-      base = chosenPath.replace(/\.[^.\\/]+$/, '');
-    } else {
-      base = isMultiWorkspace ? 'inlay' : 'toolpath';
+      const chosen = await (plan.files.length > 1 ? window.electron.saveGcodeInlay : window.electron.saveGcode)(`${base}.nc`);
+      if (!chosen) return;
+      ext = chosen.match(/\.([^.\\/]+)$/)?.[1] || 'nc';
+      base = chosen.replace(/\.[^.\\/]+$/, '');
     }
-
     const saved = [];
-    for (const { seg, suffix, gcode } of fileList) {
-      const segPart  = seg ? `_${seg}` : '';
-      const filename = `${base}${segPart}${suffix}.nc`;
-      if (window.electron) {
-        await window.electron.writeFile(filename, gcode);
-      } else {
-        const blob = new Blob([gcode], { type: 'text/plain' });
+    for (const { suffix, gcode, bit } of plan.files) {
+      const filename = `${base}${suffix}.${ext}`;
+      if (window.electron) await window.electron.writeFile(filename, gcode);
+      else {
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `${base.split(/[\\/]/).pop()}${segPart}${suffix}.nc`;
+        a.href = URL.createObjectURL(new Blob([gcode], { type: 'text/plain' }));
+        a.download = filename;
         a.click();
         URL.revokeObjectURL(a.href);
       }
-      saved.push(filename.split(/[\\/]/).pop());
+      saved.push({ name: filename.split(/[\\/]/).pop(), bit });
     }
-    dispatch({ type: 'SET_STATUS', payload: `Exported: ${saved.join(', ')}` });
-  }, [operations, workspaces, activeWorkspaceId, state.postConfig, state.stockConfig, state.tools, dispatch]); // eslint-disable-line
+    dispatch({ type: 'SET_STATUS', payload: `Exported: ${saved.map(f => f.name).join(', ')}` });
+    if (saved.length > 1) setExported(saved);
+  }
 
   const importRefImage = useCallback(async () => {
     let dataUrl;
@@ -757,7 +727,7 @@ export default function App() {
     const data = JSON.stringify(getProject(), null, 2);
     if (window.electron) {
       let path = saveAs ? null : state.projectPath;
-      if (!path) path = await window.electron.saveProject(state.projectPath);
+      if (!path) path = await window.electron.saveProject(state.projectPath || (safeName(state.projectName) ? `${safeName(state.projectName)}.dmdcam` : null));
       if (path) { await window.electron.writeFile(path, data); dispatch({ type: 'SET_PROJECT_PATH', payload: path }); dispatch({ type: 'SET_DIRTY', payload: false }); dispatch({ type: 'SET_STATUS', payload: `Saved: ${path}` }); }
     }
   }, [getProject, state.projectPath, dispatch]);
@@ -851,6 +821,32 @@ export default function App() {
       {modal === 'nest' && <PartListModal partList={state.partList} entities={entities} selectedEntityIds={selectedEntityIds} activeWorkspaceId={activeWorkspaceId} stockConfig={state.stockConfig} table={state.plasmaTable} isInch={isInch} dispatch={dispatch} onClose={() => setModal(null)} />}
       {modal === 'plasma-machine' && <PlasmaMachineModal isInch={isInch} onClose={() => setModal(null)} onSaved={() => { loadPlasmaOrigin(); dispatch({ type: 'SET_STATUS', payload: 'Plasma machine saved' }); }} />}
       {modal === 'plasma-materials' && <PlasmaMaterialsModal isInch={isInch} onClose={() => setModal(null)} onSaved={() => dispatch({ type: 'PLASMA_MATERIALS_SAVED' })} />}
+      {exportProblems && (
+        <div style={MS.overlay} onClick={() => setExportProblems(null)}>
+          <div style={{ ...MS.box, minWidth:380, maxWidth:520 }} onClick={e => e.stopPropagation()}>
+            <div style={MS.title}>Toolchanger file not written</div>
+            <div style={{ fontSize:12, color:'#aaaacc', lineHeight:1.6, marginBottom:8 }}>One file with tool changes needs every bit to come from the Tool Library with its own tool number. Otherwise the machine could load the wrong bit.</div>
+            <ul style={{ margin:'0 0 12px 18px', fontSize:12, color:'#ffaa77', lineHeight:1.7 }}>{exportProblems.map(p => <li key={p}>{p}</li>)}</ul>
+            <div style={{ fontSize:11, color:'#7777aa', marginBottom:12 }}>Tool numbers are set in Machine, under Tool Number Assignments.</div>
+            <div style={{ display:'flex', gap:8, justifyContent:'flex-end' }}>
+              <button style={S.tbBtn} onClick={() => exportGcode(true)}>Export one file per bit instead</button>
+              <button style={{ ...S.tbBtn, ...S.tbBtnActive }} onClick={() => setExportProblems(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {exported && (
+        <div style={MS.overlay} onClick={() => setExported(null)}>
+          <div style={{ ...MS.box, minWidth:380, maxWidth:620 }} onClick={e => e.stopPropagation()}>
+            <div style={MS.title}>{exported.length} files saved</div>
+            <div style={{ fontSize:12, color:'#8888aa', marginBottom:8 }}>For each board, run its files in number order.</div>
+            <table style={{ fontSize:12, color:'#ccccee', borderCollapse:'collapse', marginBottom:12 }}><tbody>
+              {exported.map(f => <tr key={f.name}><td style={{ padding:'3px 18px 3px 0' }}>{f.name}</td><td style={{ padding:'3px 0', color:'#99cc88' }}>{f.bit}</td></tr>)}
+            </tbody></table>
+            <div style={{ textAlign:'right' }}><button style={{ ...S.tbBtn, ...S.tbBtnActive }} onClick={() => setExported(null)}>Close</button></div>
+          </div>
+        </div>
+      )}
       {modal === 'about' && <AboutModal onClose={() => setModal(null)} />}
       {modal === 'tool-library' && <ToolLibraryModal onClose={() => setModal(null)} />}
       {showArrayModal && selectedEntityIds.length > 0 && (
@@ -1000,7 +996,7 @@ export default function App() {
             <button style={S.tbBtn} onClick={importSvg} title="Import SVG (Ctrl+Shift+V)">🖋 Import SVG</button>
             <button style={S.tbBtn} onClick={exportDxfFile} title="Export all entities as DXF (Ctrl+Shift+D)">⬡ Export DXF</button>
             <button style={S.tbBtn} onClick={exportSvgFile} title="Export all entities as SVG (Ctrl+Shift+E)">⬡ Export SVG</button>
-            <button style={S.tbBtn} onClick={exportGcode}>💾 G-code</button>
+            <button style={S.tbBtn} onClick={() => exportGcode()}>💾 G-code</button>
             <button style={{ ...S.tbBtn, borderColor:'#3a4a2a', color:'#99cc88' }} onClick={() => setModal('inlay-wizard')}>⬡ Inlay</button>
             <button style={{ ...S.tbBtn, borderColor:'#6a5530', color:'#e0b878' }} onClick={() => setModal('cut-preview')} title="See the wood after each pass, check for rapids through material, and test how an inlay fits">◉ Cut Preview</button>
             <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
@@ -1070,6 +1066,13 @@ export default function App() {
             onClick={() => dispatch({ type:'ADD_WORKSPACE', payload:{ name:`Workspace ${(workspaces||[]).length + 1}`, color:'#5555cc' } })}>
             +
           </button>
+          <div style={{ flex:1 }} />
+          <label style={{ display:'flex', alignItems:'center', gap:6, fontSize:10, color:'#7777aa', padding:'0 10px 4px', whiteSpace:'nowrap' }} title="Used for the names of the project file and the .nc files">
+            Project name
+            <input type="text" maxLength={60} value={state.projectName} placeholder={jobName || 'e.g. Star Board'}
+              onChange={e => dispatch({ type:'SET_PROJECT_NAME', payload:e.target.value })}
+              style={{ width:190, background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'2px 6px', fontSize:11 }} />
+          </label>
         </div>
 
         {/* WCS settings popover */}
@@ -1177,7 +1180,7 @@ export default function App() {
             {activePanelTab === 'tools'      && !onPlasma && <ToolLibraryPanel />}
             {activePanelTab === 'tools'      && onPlasma && <OperationsPanel />}
             {activePanelTab === 'stock'      && <StockPanel />}
-            {activePanelTab === 'gcode'      && <GcodePanel onPlasmaExport={exportPlasmaGcode} onGenerate={previewGcode} onExport={exportGcode} />}
+            {activePanelTab === 'gcode'      && <GcodePanel onPlasmaExport={exportPlasmaGcode} onGenerate={previewGcode} onExport={() => exportGcode()} />}
           </div>
         </div>
       </div>

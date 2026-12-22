@@ -55,7 +55,7 @@ function applySharedNonDepth(targetParams, shared) {
 const initialState = {
   // Project
   projectPath: null,
-  projectName: 'Untitled',
+  projectName: '', // typed by the user; names the .dmdcam and .nc files
   dirty: false,
 
   // DXF geometry
@@ -615,6 +615,7 @@ function reducer(state, action) {
 
     // Project
     case 'SET_PROJECT_PATH': return { ...state, projectPath: action.payload };
+    case 'SET_PROJECT_NAME': return { ...state, projectName: action.payload, dirty: true };
     case 'SET_DIRTY':        return { ...state, dirty: action.payload };
     case 'LOAD_PROJECT': {
       const p = action.payload;
@@ -645,6 +646,7 @@ function reducer(state, action) {
         gcodeOutput:   '',
         selectedEntityIds: [],
         selectedOperationId: null,
+        projectName: p.projectName || '',
         projectPath: null, // a new project has no file yet; opening one sets it next
         entityHistory: [],
         entityFuture: [],
@@ -701,6 +703,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const getProject = useCallback(() => ({
+    projectName: state.projectName,
     entities: state.entities,
     layers: state.layers,
     bounds: state.bounds,
