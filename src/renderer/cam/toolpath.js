@@ -1,8 +1,9 @@
 ﻿// CAM Toolpath Engine - all 2.5D operations
 
 import { offsetPolyline, generateRasterPasses, polygonArea, isClockwise, stripClose, pointInPolygon } from './offset.js';
-import { circleToPoints, arcToPoints, polylineToPoints } from '../dxf/parser.js';
+import { circleToPoints, chordsFor, arcToPoints, polylineToPoints } from '../dxf/parser.js';
 import { generatePlasma, chainPieces } from './plasmaToolpath.js';
+import { dropCopies, dropOverlaps } from './duplicates.js';
 import { vcarveLoops, buildCenterline, trimGraph, routeGraph } from './vcarveEngine.js';
 import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids, thin } from './clearing.js';
 
@@ -1441,15 +1442,16 @@ function buildHelicalEntry(center, radius, topZ, targetZ, plungeRate) {
 export function entityToProfile(entity) {
   if (!entity) return null;
   switch (entity.type) {
-    case 'circle':   return circleToPoints(entity.center, entity.radius, 72);
-    case 'arc':      return arcToPoints(entity.center, entity.radius, entity.startAngle, entity.endAngle, 36);
+    case 'circle':   return circleToPoints(entity.center, entity.radius, Math.max(72, chordsFor(entity.radius, Math.PI * 2)));
+    case 'arc':      return arcToPoints(entity.center, entity.radius, entity.startAngle, entity.endAngle, Math.max(36, chordsFor(entity.radius, ((entity.endAngle - entity.startAngle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) || Math.PI * 2)));
     case 'polyline': return polylineToPoints(entity.vertices, entity.closed);
     case 'line':     return [entity.start, entity.end];
     case 'ellipse': {
       const { center, rx, ry, rotation = 0 } = entity;
       const cos = Math.cos(rotation), sin = Math.sin(rotation);
-      return Array.from({ length: 64 }, (_, i) => {
-        const t = (i / 64) * 2 * Math.PI;
+      const n = Math.max(64, chordsFor(Math.max(rx, ry) ** 2 / Math.max(0.01, Math.min(rx, ry)), Math.PI * 2));
+      return Array.from({ length: n }, (_, i) => {
+        const t = (i / n) * 2 * Math.PI;
         const lx = rx * Math.cos(t), ly = ry * Math.sin(t);
         return { x: center.x + lx * cos - ly * sin, y: center.y + lx * sin + ly * cos };
       });
@@ -1471,26 +1473,37 @@ function isEntityClosed(entity) {
 // into loops. A selection also takes in everything inside a selected closed
 // shape — its holes, and parts nested in them — so selecting a part's
 // outline cuts the whole part. Nothing selected = the whole drawing.
+// Copies are ignored (see duplicates.js); `copies` says how many.
 function plasmaShapes(entities, ids) {
-  const toShapes = ents => {
-    const shapes = [];
-    const pieces = [];
-    for (const e of ents) {
-      const pts = entityToProfile(e);
-      if (!pts || pts.length < 2) continue;
-      if (isEntityClosed(e)) shapes.push({ profile: pts, closed: true, ids: [e.id], leadAt: e.leadAt });
-      else pieces.push({ pts, ids: [e.id], leadAt: e.leadAt });
-    }
-    // A chained outline takes the leadAt of any of its pieces.
-    const chains = chainPieces(pieces).map(c => ({ ...c, leadAt: pieces.find(p => p.leadAt && c.ids.includes(p.ids[0]))?.leadAt }));
-    return [...shapes, ...chains];
-  };
-  const all = toShapes(entities);
-  if (!ids || ids.length === 0) return all;
-  const selected = toShapes(entities.filter(e => ids.includes(e.id)));
+  const { shapes: all, copies } = joinedShapes(entities);
+  if (!ids || ids.length === 0) return Object.assign(all, { copies });
+  // An outline drawn twice counts as picked if either copy is.
+  const want = new Set(ids), hit = s => s.ids.some(id => want.has(id));
+  const pickedEntities = entities.filter(e => want.has(e.id));
+  const whole = all.filter(s => s.closed && hit(s));
+  const covered = new Set(whole.flatMap(s => s.ids));
+  const rest = joinedShapes(pickedEntities.filter(e => !covered.has(e.id))).shapes;
+  const selected = [...whole, ...rest], taken = new Set(selected.flatMap(s => s.ids));
   const loops = selected.filter(s => s.closed);
-  const inside = all.filter(s => !s.ids.every(id => ids.includes(id)) && loops.some(l => pointInPolygon(s.profile[0], l.profile)));
-  return [...selected, ...inside];
+  const inside = all.filter(s => !s.ids.some(id => taken.has(id)) && loops.some(l => pointInPolygon(s.profile[0], l.profile)));
+  return Object.assign([...selected, ...inside], { copies });
+}
+
+// Closed entities as they are, loose lines and arcs joined end to end, copies dropped.
+function joinedShapes(entities) {
+  const items = [];
+  for (const e of entities) {
+    const pts = entityToProfile(e);
+    if (!pts || pts.length < 2) continue;
+    const closed = isEntityClosed(e), a = pts[0], b = pts[pts.length - 1];
+    items.push({ pts: closed && Math.hypot(a.x - b.x, a.y - b.y) > 1e-9 ? [...pts, { ...a }] : pts, closed, ids: [e.id], leadAt: e.leadAt });
+  }
+  const once = dropCopies(items);
+  const pieces = once.kept.filter(i => !i.closed);
+  const chains = chainPieces(pieces).map(c => ({ pts: c.profile, closed: c.closed, ids: c.ids, leadAt: pieces.find(p => p.leadAt && c.ids.includes(p.ids[0]))?.leadAt }));
+  const twice = dropCopies([...once.kept.filter(i => i.closed), ...chains]);
+  const last = dropOverlaps(twice.kept.map(({ pts, ...s }) => ({ ...s, profile: pts })));
+  return { shapes: last.kept, copies: once.dropped + twice.dropped + last.dropped };
 }
 
 // Parts for nesting: each outermost closed shape in the drawing is a part,
@@ -1499,15 +1512,7 @@ function plasmaShapes(entities, ids) {
 // an outline takes the whole part). Shapes outside every outline are left
 // out (`loose` counts them).
 export function nestPartsFromEntities(entities, ids) {
-  const shapes = [];
-  const pieces = [];
-  for (const e of entities) {
-    const pts = entityToProfile(e);
-    if (!pts || pts.length < 2) continue;
-    if (isEntityClosed(e)) shapes.push({ profile: pts, closed: true, ids: [e.id] });
-    else pieces.push({ pts, ids: [e.id] });
-  }
-  shapes.push(...chainPieces(pieces));
+  const { shapes } = joinedShapes(entities);
   const closed = shapes.filter(s => s.closed).map(s => ({ ...s, loop: stripClose([...s.profile]) })).filter(s => s.loop.length >= 3);
   const outlines = closed.filter(c => !closed.some(o => o !== c && pointInPolygon(c.loop[0], o.loop)));
   const parts = outlines.map(o => ({ outline: o.loop, ids: [...o.ids], outlineIds: o.ids, area: polygonArea(o.loop) }));

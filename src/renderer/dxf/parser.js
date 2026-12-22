@@ -440,6 +440,11 @@ export function entitiesToSegments(entities) {
   return segments;
 }
 
+/** Chords needed for an arc of `span` radians to stay within tol mm of round. */
+export function chordsFor(radius, span, tol = 0.01) {
+  return radius > tol ? Math.min(3000, Math.ceil(span / (2 * Math.acos(1 - tol / radius)))) : 1;
+}
+
 export function circleToPoints(center, radius, count = 64) {
   const pts = [];
   for (let i = 0; i <= count; i++) {
@@ -548,7 +553,7 @@ function bulgeToPts(p1, p2, bulge) {
   const cy   = midY + sign * d * perpY;
   const startAngle = Math.atan2(p1.y - cy, p1.x - cx);
   const endAngle   = Math.atan2(p2.y - cy, p2.x - cx);
-  const segs = Math.max(4, Math.ceil(angle * 8));
+  const segs = Math.max(4, Math.ceil(angle * 8), chordsFor(r, angle));
   // Positive bulge (CCW): arcToPoints sweeps CCW from startAngle (p1) to endAngle (p2).
   //   → result[0] ≈ p1, result[last] ≈ p2  ✓
   //

@@ -466,7 +466,10 @@ export default function App() {
     const pp = POST_PROCESSORS[machine.postProcessor] || POST_PROCESSORS.dmdPlasma;
     const saved = machine.settings[pp.id] || {};
     const table = plasmaTable(machine);
-    const looseZero = plasmaZero(state.stockConfig, table.origin);
+    // The zero is the corner of the stock the cuts were drawn on, whichever tab is open.
+    const looseOp = ops.find(op => !op.params?.sheet) || ops[0];
+    const looseZero = plasmaZero(looseOp.workspaceId ? workspaceStock(state, looseOp.workspaceId) : state.stockConfig, table.origin);
+    const fileBase = safeName(state.projectName) || safeName((state.projectPath || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '')) || 'plasma';
     // A program that needs more X or Y travel than the table has (from its X0 Y0, which it starts and ends at).
     const len = v => (isInch ? `${(v / 25.4).toFixed(2)}"` : `${Math.round(v)} mm`);
     const overTravel = (list, zero, label) => {
@@ -501,6 +504,9 @@ export default function App() {
       plasmaMaterialName: mixed ? null : first.materialName,
     };
     const posted = ops.map(op => ({ ...op, _cut: cutSettingsFor(materials, op.params) }));
+    // The program sets the plasma cutter only if the material has amps.
+    const noAmps = pp.id === 'commandCnc' && cfg.rs485 ? [...new Set(posted.filter(op => !(op._cut.amps > 0)).map(op => op.params?.materialName || 'this material'))] : [];
+    const ampsNote = noAmps.length ? ` — ⚠ no amps set for ${noAmps.join(', ')}: set the cutter by hand, or add them in Materials` : '';
 
     // Part List sheets: one program per sheet, each with its own corner (⚙ Machine's origin) as 0,0.
     const sheetOps = posted.filter(op => op.params?.sheet);
@@ -534,7 +540,7 @@ export default function App() {
       if (warns.length) dispatch({ type: 'SET_STATUS', payload: `⚠ Bigger than the table — ${warns.join('; ')}` });
       if (!tooBig(warns)) return;
       if (save && window.electron) {
-        const base = await window.electron.saveGcodeInlay(`plasma.${cfg.fileExt || 'nc'}`);
+        const base = await window.electron.saveGcodeInlay(`${fileBase}.${cfg.fileExt || 'nc'}`);
         if (base) {
           const m = base.match(/^(.*?)(\.[^.\\/]+)?$/);
           const ext = m[2] || `.${cfg.fileExt || 'nc'}`;
@@ -543,7 +549,7 @@ export default function App() {
           // Name every file and its pierce count, so the right one gets loaded.
           const cuts = g => (g.match(/^M3\b/gm) || []).length;
           const list = programs.map(p => `${name}${p.suffix}${ext} (${cuts(p.gcode)} cuts)`).join(', ');
-          dispatch({ type: 'SET_STATUS', payload: `${warns.length ? '⚠ ' : ''}Exported ${programs.length} file${programs.length === 1 ? '' : 's'}: ${list}${loose.length ? ' — -loose has cuts that are not on a nested sheet' : ''}${warns.length ? ` — bigger than the table: ${warns.join('; ')}` : ''}` });
+          dispatch({ type: 'SET_STATUS', payload: `${warns.length ? '⚠ ' : ''}Exported ${programs.length} file${programs.length === 1 ? '' : 's'}: ${list}${loose.length ? ' — -loose has cuts that are not on a nested sheet' : ''}${warns.length ? ` — bigger than the table: ${warns.join('; ')}` : ''}${ampsNote}` });
         }
       }
       return;
@@ -556,13 +562,13 @@ export default function App() {
     if (warn) dispatch({ type: 'SET_STATUS', payload: `⚠ Bigger than the table — ${warn}` });
     if (!tooBig(warn ? [warn] : [])) return;
     if (save && window.electron) {
-      const path = await window.electron.saveGcode(`plasma.${cfg.fileExt || 'nc'}`);
+      const path = await window.electron.saveGcode(`${fileBase}.${cfg.fileExt || 'nc'}`);
       if (path) {
         await window.electron.writeFile(path, gcode);
-        dispatch({ type: 'SET_STATUS', payload: `${warn ? '⚠ ' : ''}Exported: ${path.split(/[\\/]/).pop()}${mixed ? ' — cuts have different kerfs, so no material tag was written' : ''}${warn ? ` — bigger than the table: ${warn}` : ''}` });
+        dispatch({ type: 'SET_STATUS', payload: `${warn ? '⚠ ' : ''}Exported: ${path.split(/[\\/]/).pop()}${mixed ? ' — cuts have different kerfs, so no material tag was written' : ''}${warn ? ` — bigger than the table: ${warn}` : ''}${ampsNote}` });
       }
     }
-  }, [operations, postConfig, isInch, state.stockConfig, dispatch]);
+  }, [operations, postConfig, isInch, state, dispatch]);
 
   // Post settings for one workspace: X0 Y0 is the datum of its own board.
   function postFor(ws) {

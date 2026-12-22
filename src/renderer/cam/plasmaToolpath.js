@@ -28,6 +28,7 @@
 
 import { offsetPolyline, isClockwise, pointInPolygon, stripClose, polygonArea } from './offset.js';
 import { narrowCenterlines, spliceSlots } from './narrowSlots.js';
+import { distToPath } from './duplicates.js';
 
 function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -116,6 +117,58 @@ function walkAlong(loop, length) {
  * straight in, square to the path. Shrunk until the pierce point is on the
  * scrap side of the cut; null if even a short one doesn't fit.
  */
+// A lead-in needs steel around it: no part under the pierce or its path, this one
+// or a neighbour, and room for the pierce to splash.
+const PIERCE_CLEAR = 1.5; // mm past the kerf
+
+function leadPath(lead) {
+  const { pierce, move } = lead;
+  if (move.type === 'feed') return [pierce, { x: (pierce.x + move.x) / 2, y: (pierce.y + move.y) / 2 }];
+  const c = { x: pierce.x + move.i, y: pierce.y + move.j }, r = Math.hypot(move.i, move.j), a = Math.atan2(-move.j, -move.i);
+  return [0, 0.25, 0.5, 0.75].map(t => ({ x: c.x + r * Math.cos(a + t * Math.PI / 2), y: c.y + r * Math.sin(a + t * Math.PI / 2) }));
+}
+
+// How far the lead-in stays from every other shape; negative = it is in a part.
+function leadRoom(lead, self, closed) {
+  let room = Infinity;
+  const path = leadPath(lead), p = path[0];
+  let inside = 0;
+  for (const o of closed) {
+    const b = o.box, reach = 40;
+    const far = path.every(q => q.x < b.minX - reach || q.x > b.maxX + reach || q.y < b.minY - reach || q.y > b.maxY + reach);
+    if (far) continue;
+    if (pointInPolygon(p, o.loop)) inside++;
+    if (o !== self) for (const q of path) room = Math.min(room, distToPath(q, o.ring));
+  }
+  return inside % 2 === 1 ? -1 : room;
+}
+
+/**
+ * Turns `loop` so it starts where the lead-in has room. Keeps the start it has if
+ * that works; otherwise the longest straight runs, then anywhere along the cut,
+ * then shorter leads. `clear` = false when nothing did.
+ */
+function placeLead(loop, self, closed, style, length, kerf) {
+  const need = kerf / 2 + PIERCE_CLEAR;
+  const room = (l, len) => { const lead = leadIn(l, self.isHole, style, len); return lead ? leadRoom(lead, self, closed) : -2; };
+  if (style === 'none' || room(loop, length) >= need) return { loop, length, clear: true };
+  const n = loop.length, seg = loop.map((p, i) => dist(p, loop[(i + 1) % n])), total = seg.reduce((a, b) => a + b, 0);
+  const at = (i, t) => { const a = loop[i], b = loop[(i + 1) % n]; return [{ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, ...loop.slice(i + 1), ...loop.slice(0, i + 1)]; };
+  const starts = [];
+  seg.map((l, i) => [l, i]).filter(([l]) => l > 2 * length).sort((a, b) => b[0] - a[0]).slice(0, 12).forEach(([, i]) => { for (const t of [0.5, 0.25, 0.75, 0.1, 0.9]) starts.push([i, t]); });
+  for (let k = 0; k < 36; k++) { let s = total * k / 36, i = 0; while (i < n - 1 && s > seg[i]) s -= seg[i++]; starts.push([i, seg[i] > 0 ? Math.min(0.98, s / seg[i]) : 0]); }
+  let best = { loop, length, r: room(loop, length) };
+  for (const len of [length, length / 2, length / 4]) {
+    for (const [i, t] of starts) {
+      const l = at(i, t), r = room(l, len);
+      if (r >= need) return { loop: l, length: len, clear: true };
+      if (r > best.r) best = { loop: l, length: len, r };
+    }
+  }
+  // Nothing has full room. A lead in the scrap is still better than none; one in a part is not.
+  return { loop: best.loop, length: best.r > kerf / 2 ? best.length : 0, clear: false };
+}
+
 function leadIn(loop, isHole, style, length) {
   const P = loop[0], Q = loop[1];
   const len = dist(P, Q);
@@ -200,6 +253,7 @@ export function generatePlasma(op, shapes) {
   // Closed shapes, CCW-normalised (the offset engine's convention), without a closing point.
   const closed = [];
   const open = [];
+  const nearlyClosed = [];
   for (const s of shapes) {
     if (!s.profile || s.profile.length < 2) continue;
     if (s.closed) {
@@ -209,6 +263,8 @@ export function generatePlasma(op, shapes) {
       closed.push({ loop, leadAt: s.leadAt });
     } else {
       open.push({ pts: s.profile });
+      const a = s.profile[0], b = s.profile[s.profile.length - 1], gap = dist(a, b), around = s.profile.reduce((t, q, i) => (i ? t + dist(q, s.profile[i - 1]) : 0), 0);
+      if (gap < 3 && around > gap * 10 && s.profile.length > 2) nearlyClosed.push(gap);
     }
   }
 
@@ -217,14 +273,21 @@ export function generatePlasma(op, shapes) {
     const probe = c.loop[0];
     c.depth = closed.filter(o => o !== c && pointInPolygon(probe, o.loop)).length;
     c.isHole = c.depth % 2 === 1;
+    c.ring = [...c.loop, c.loop[0]];
+    c.box = bounds(c.loop);
   }
 
   // Kerf offset and cut direction.
-  const cuts = [];
-  let splitHoles = 0, slotCount = 0;
+  const cuts = [], leadFor = new Map();
+  let splitHoles = 0, slotCount = 0, tight = 0;
   for (const c of closed) {
     // Start each loop first, so the narrow-slot spurs spliced in after never hold the lead-in.
-    const started = kerfPaths(c.loop, c.isHole, kerf).map(path => (c.leadAt && !c.isHole ? startNearest(path, c.leadAt) : startOnLongestSegment(path)));
+    const started = kerfPaths(c.loop, c.isHole, kerf).map(path => {
+      const spot = placeLead(c.leadAt && !c.isHole ? startNearest(path, c.leadAt) : startOnLongestSegment(path), c, closed, leadStyle, leadLen, kerf);
+      if (!spot.clear) tight++;
+      leadFor.set(spot.loop[0], spot.length); // slots spliced in later keep the first point
+      return spot.loop;
+    });
     const { loops, open: slotLines, slots } = kerf > 0
       ? spliceSlots(started, narrowCenterlines(c.loop, c.isHole, kerf), kerf)
       : { loops: started, open: [], slots: 0 };
@@ -276,8 +339,9 @@ export function generatePlasma(op, shapes) {
     }
     const loop = c.loop;
     contours.push([...loop]);
-    const lead = leadStyle === 'none' ? null : leadIn(loop, c.kind === 'hole', leadStyle, leadLen);
-    if (leadStyle !== 'none' && !lead) skippedLeads++;
+    const room = leadFor.get(loop[0]) ?? leadLen;
+    const lead = leadStyle === 'none' ? null : leadIn(loop, c.kind === 'hole', leadStyle, room);
+    if (leadStyle !== 'none' && !lead && room > 0) skippedLeads++;
     const start = lead ? lead.pierce : loop[0];
     moves.push({ type: 'rapid', x: start.x, y: start.y });
     moves.push({ type: 'torch_on' });
@@ -287,6 +351,9 @@ export function generatePlasma(op, shapes) {
     for (const pt of walkAlong(loop, overcut)) moves.push({ type: 'feed', x: pt.x, y: pt.y, f: feed });
     moves.push({ type: 'torch_off' });
   }
+  if (shapes.copies) warnings.push(`Ignored ${shapes.copies} duplicate line${shapes.copies === 1 ? '' : 's'} or shape${shapes.copies === 1 ? '' : 's'} drawn on top of another.`);
+  if (tight) warnings.push(`${tight} cut${tight === 1 ? '' : 's'} had no clear spot for the lead-in: a neighbouring part is too close. The pierce may mark it. Move the parts apart, or use Nest.`);
+  if (nearlyClosed.length) warnings.push(`${nearlyClosed.length} outline${nearlyClosed.length === 1 ? ' has' : 's have'} a gap (${(Math.max(...nearlyClosed) / 25.4).toFixed(3)}in at most), so ${nearlyClosed.length === 1 ? 'it is' : 'they are'} cut on the line with no kerf. Close the gap in the drawing.`);
   if (dots) warnings.push(`${dots} dot${dots === 1 ? '' : 's'} or zero-length line${dots === 1 ? '' : 's'} in the drawing — pierced in place (a drill mark); delete ${dots === 1 ? 'it' : 'them'} from the drawing if not wanted.`);
   if (skippedLeads) warnings.push(`${skippedLeads} cut${skippedLeads === 1 ? '' : 's'} too small for a lead-in — pierced on the path.`);
 

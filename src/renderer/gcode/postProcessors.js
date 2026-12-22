@@ -4,6 +4,7 @@
 // correct hook set based on cfg.postProcessor.
 
 import { applyPathRules } from './pathRules';
+import { fitArcs } from './fitArcs';
 
 // Text going inside a G-code ( ) comment: controllers reject a '(' or ')' in
 // a comment (LinuxCNC stops with "nested comment"), and some choke on
@@ -39,6 +40,7 @@ export function coreGenerate(operations, cfg, hooks) {
     return s;
   }
   function fmt(v)  { return (v * uf).toFixed(dec); }
+  function fmtC(v) { return (v * uf).toFixed(dec + 1); } // arc centers: one more digit keeps both ends on the same radius
   function fmtF(v) { return (v * uf).toFixed(cfg.units === 'inch' ? 2 : 0); }
 
   const sox = cfg.stockOriginX ?? 0;
@@ -89,8 +91,8 @@ export function coreGenerate(operations, cfg, hooks) {
           if (move.x !== undefined) p.push(`X${fmtX(move.x)}`);
           if (move.y !== undefined) p.push(`Y${fmtY(move.y)}`);
           if (move.z !== undefined) p.push(`Z${fmt(move.z)}`);
-          if (move.i !== undefined) p.push(`I${fmt(move.i)}`);
-          if (move.j !== undefined) p.push(`J${fmt(move.j)}`);
+          if (move.i !== undefined) p.push(`I${fmtC(move.i)}`);
+          if (move.j !== undefined) p.push(`J${fmtC(move.j)}`);
           if (move.f !== undefined) { p.push(`F${fmtF(move.f)}`); currentFeed = move.f; }
           emit(`${n()}${p.join(' ')}`); modalG = 'G2'; break;
         }
@@ -99,8 +101,8 @@ export function coreGenerate(operations, cfg, hooks) {
           if (move.x !== undefined) p.push(`X${fmtX(move.x)}`);
           if (move.y !== undefined) p.push(`Y${fmtY(move.y)}`);
           if (move.z !== undefined) p.push(`Z${fmt(move.z)}`);
-          if (move.i !== undefined) p.push(`I${fmt(move.i)}`);
-          if (move.j !== undefined) p.push(`J${fmt(move.j)}`);
+          if (move.i !== undefined) p.push(`I${fmtC(move.i)}`);
+          if (move.j !== undefined) p.push(`J${fmtC(move.j)}`);
           if (move.f !== undefined) { p.push(`F${fmtF(move.f)}`); currentFeed = move.f; }
           emit(`${n()}${p.join(' ')}`); modalG = 'G3'; break;
         }
@@ -176,7 +178,8 @@ export function coreGenerate(operations, cfg, hooks) {
         emitMoves(sub.moves);
       }
     } else {
-      emitMoves(hooks.prepareMoves ? hooks.prepareMoves(toolpath.moves, ctx) : toolpath.moves);
+      const ready = hooks.prepareMoves ? hooks.prepareMoves(toolpath.moves, ctx) : toolpath.moves;
+      emitMoves(op.type === 'plasma' ? fitArcs(ready) : ready);
     }
   }
 
@@ -576,6 +579,7 @@ const commandCncHooks = {
       if (cut.volts > 0) ls.push(c(`M68 E0 Q3${Math.round(cut.volts)}`, `Preset Volts set to ${Math.round(cut.volts)} Volts`), 'G4 P.1');
       else ls.push('(No Preset Volts)');
       if (cfg.rs485) {
+        if (!(cut.amps > 0)) ls.push('(WARNING: No amps for this material - set the cutter by hand)');
         if (cut.amps > 0) ls.push(c(`M68 E0 Q4${Math.round(cut.amps)}`, `Preset Amps set to ${Math.round(cut.amps)} Amps`), 'G4 P.1');
         if (cfg.airPressure > 0) ls.push(c(`M68 E0 Q8${Math.round(cfg.airPressure)}`, `Air pressure set to ${Math.round(cfg.airPressure)} PSI`), 'G4 P.1');
         else ls.push('(Default Air Pressure)');
