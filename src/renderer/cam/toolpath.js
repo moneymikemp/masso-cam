@@ -686,10 +686,10 @@ export function mirrorEntitiesX(entities) {
   // is stable and matches what the user sees as the shape's position on canvas.
   // Mirroring around bbox-center-Y also preserves minY/maxY exactly, so the
   // plug profile's Y extents are identical to the pocket's.
-  const minX = Math.min(...allPts.map(p => p.x));
-  const maxX = Math.max(...allPts.map(p => p.x));
-  const minY = Math.min(...allPts.map(p => p.y));
-  const maxY = Math.max(...allPts.map(p => p.y));
+  const minX = allPts.reduce((m, p) => Math.min(m, p.x), Infinity);
+  const maxX = allPts.reduce((m, p) => Math.max(m, p.x), -Infinity);
+  const minY = allPts.reduce((m, p) => Math.min(m, p.y), Infinity);
+  const maxY = allPts.reduce((m, p) => Math.max(m, p.y), -Infinity);
   const origCx = (minX + maxX) / 2;
   const origCy = (minY + maxY) / 2;
   console.log('[mirrorEntitiesX] bbox:', minX.toFixed(4), minY.toFixed(4), 'to', maxX.toFixed(4), maxY.toFixed(4),
@@ -701,12 +701,12 @@ export function mirrorEntitiesX(entities) {
 
   // Verify: bbox center of mirrored profiles should equal origCy exactly.
   const mirPts = mirrored.flat();
-  const mirMinY = Math.min(...mirPts.map(p => p.y));
-  const mirMaxY = Math.max(...mirPts.map(p => p.y));
+  const mirMinY = mirPts.reduce((m, p) => Math.min(m, p.y), Infinity);
+  const mirMaxY = mirPts.reduce((m, p) => Math.max(m, p.y), -Infinity);
   const mirCy   = (mirMinY + mirMaxY) / 2;
   const dy = origCy - mirCy;  // should be ~0
-  const mirMinX = Math.min(...mirPts.map(p => p.x));
-  const mirMaxX = Math.max(...mirPts.map(p => p.x));
+  const mirMinX = mirPts.reduce((m, p) => Math.min(m, p.x), Infinity);
+  const mirMaxX = mirPts.reduce((m, p) => Math.max(m, p.x), -Infinity);
   const mirCx   = (mirMinX + mirMaxX) / 2;
   const dx = origCx - mirCx;  // should be ~0
   console.log('[mirrorEntitiesX] post-mirror bbox center:', mirCx.toFixed(4), mirCy.toFixed(4),
@@ -715,7 +715,7 @@ export function mirrorEntitiesX(entities) {
   return mirrored.map((pts, i) => ({
     id: `__mirror_${i}`,
     type: 'polyline',
-    vertices: pts.map(pt => ({ x: pt.x + dx, y: pt.y + dy })),
+    vertices: pts.map(pt => ({ x: pt.x + dx, y: pt.y + dy, bulge: 0 })),
     closed: true,
   }));
 }
@@ -728,26 +728,26 @@ export function mirrorEntitiesY(entities) {
   const cleanProfiles = profiles.map(p => stripClose([...p]));
   const allPts = cleanProfiles.flat();
   if (!allPts.length) return entities;
-  const minX = Math.min(...allPts.map(p => p.x));
-  const maxX = Math.max(...allPts.map(p => p.x));
-  const minY = Math.min(...allPts.map(p => p.y));
-  const maxY = Math.max(...allPts.map(p => p.y));
+  const minX = allPts.reduce((m, p) => Math.min(m, p.x), Infinity);
+  const maxX = allPts.reduce((m, p) => Math.max(m, p.x), -Infinity);
+  const minY = allPts.reduce((m, p) => Math.min(m, p.y), Infinity);
+  const maxY = allPts.reduce((m, p) => Math.max(m, p.y), -Infinity);
   const origCx = (minX + maxX) / 2;
   const origCy = (minY + maxY) / 2;
   const mirrored = cleanProfiles.map(pts =>
     pts.map(pt => ({ x: 2 * origCx - pt.x, y: pt.y }))
   );
   const mirPts = mirrored.flat();
-  const mirMinX = Math.min(...mirPts.map(p => p.x));
-  const mirMaxX = Math.max(...mirPts.map(p => p.x));
-  const mirMinY = Math.min(...mirPts.map(p => p.y));
-  const mirMaxY = Math.max(...mirPts.map(p => p.y));
+  const mirMinX = mirPts.reduce((m, p) => Math.min(m, p.x), Infinity);
+  const mirMaxX = mirPts.reduce((m, p) => Math.max(m, p.x), -Infinity);
+  const mirMinY = mirPts.reduce((m, p) => Math.min(m, p.y), Infinity);
+  const mirMaxY = mirPts.reduce((m, p) => Math.max(m, p.y), -Infinity);
   const dx = origCx - (mirMinX + mirMaxX) / 2;
   const dy = origCy - (mirMinY + mirMaxY) / 2;
   return mirrored.map((pts, i) => ({
     id: `__mirror_${i}`,
     type: 'polyline',
-    vertices: pts.map(pt => ({ x: pt.x + dx, y: pt.y + dy })),
+    vertices: pts.map(pt => ({ x: pt.x + dx, y: pt.y + dy, bulge: 0 })),
     closed: true,
   }));
 }
@@ -1122,6 +1122,17 @@ function generateTaperedPocket(op, entities, context = {}) {
 
 function generateTaperedPlug(op, entities, context = {}) {
   return generateTapered(op, entities, context, (op.params.cutSide ?? 'outside') === 'outside');
+}
+
+// Closed and open shapes an operation cuts, as drawn on its own stock (a plug's
+// are mirrored). For Cut Preview.
+export function previewOutlines(op, entities) {
+  if (op.type === 'text') return (op.params.textContoursRel || []).flat().map(c => [...c, c[0]].map(q => ({ x: q.x + (op.params.textX || 0), y: q.y + (op.params.textY || 0) })));
+  if (!op.selectedIds?.length) return [];
+  let selected = getSelectedEntities(entities, op.selectedIds);
+  if (op.type === 'taperedpocket' || op.type === 'taperedplug') selected = applyMirror(selected, op.params);
+  const { loops, openPaths } = closedOutlines(selected);
+  return [...loops.map(l => [...l, l[0]]), ...openPaths];
 }
 
 // The heights that decide how a plug fits. Shared with the settings panel.

@@ -402,6 +402,19 @@ Variable-depth V-bit carving for text and artistic shapes.
 
 ---
 
+## Cut Preview
+
+**◉ Cut Preview** on the CAM toolbar shows the wood after the calculated operations in the current workspace have been cut.
+
+| Feature | Description |
+|---|---|
+| Pass slider / Play | Step through the job, or click a pass to see the wood right after it |
+| Rapid check | Rapids that run through wood are shown in red, with a Show me button |
+| Depth readout | Hover to read the depth; zoom in for finer detail |
+| Inlay fit | Puts a simulated plug into its pocket: how far it drops in, how proud it stands before clamping, and where the seam is squeezed or open |
+
+---
+
 ## Dogbone Fillets
 
 Drills internal corners so square-edged parts fit flush in pockets.

@@ -4,3 +4,4 @@ export { polylineToPoints, circleToPoints, arcToPoints } from '../../src/rendere
 export { getDefaultParams } from '../../src/renderer/store/AppContext.js';
 export * as post from '../../src/renderer/gcode/postprocessor.js';
 export * as pps from '../../src/renderer/gcode/postProcessors.js';
+export * as cs from '../../src/renderer/cam/cutSim.js';

@@ -17,3 +17,6 @@ Face (its rapids are outside the stock) and Thread (it expects a drilled hole).
 
 Try another bit: `ANG=30 TIP=0 D=6.35 SQ=.127 node inlay.cjs` (included angle, tip
 diameter, pocket depth and squeeze per side, mm).
+
+`node preview.cjs` checks the in-app Cut Preview against this simulator and
+plants bad rapids to make sure it catches them.

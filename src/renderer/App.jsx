@@ -26,6 +26,7 @@ import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { traceImage, fitArcsToChain } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
 import CadTextPanel from './components/panels/CadTextPanel';
+import CutPreview from './components/modals/CutPreview';
 import ToolLibraryModal from './components/panels/ToolLibraryModal';
 import MachineProfilesModal from './components/panels/MachineProfilesModal';
 import CADToolsPanel from './components/panels/CADToolsPanel';
@@ -848,6 +849,7 @@ export default function App() {
         </div>
       )}
       {activeTool === 'text' && <CadTextPanel />}
+      {modal === 'cut-preview' && <CutPreview state={state} isInch={isInch} onClose={() => setModal(null)} />}
       {modal === 'inlay-wizard' && (
         <InlayWizard
           onClose={() => setModal(null)}
@@ -954,6 +956,7 @@ export default function App() {
             <button style={S.tbBtn} onClick={exportSvgFile} title="Export all entities as SVG (Ctrl+Shift+E)">⬡ Export SVG</button>
             <button style={S.tbBtn} onClick={exportGcode}>💾 G-code</button>
             <button style={{ ...S.tbBtn, borderColor:'#3a4a2a', color:'#99cc88' }} onClick={() => setModal('inlay-wizard')}>⬡ Inlay</button>
+            <button style={{ ...S.tbBtn, borderColor:'#6a5530', color:'#e0b878' }} onClick={() => setModal('cut-preview')} title="See the wood after each pass, check for rapids through material, and test how an inlay fits">◉ Cut Preview</button>
             <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
             <button style={{ ...S.tbBtn, ...(state.showToolpaths ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_TOOLPATHS' })}>⬡ Paths</button>
             <button style={{ ...S.tbBtn, ...(state.showRapids ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_RAPIDS' })}>↗ Rapids</button>
