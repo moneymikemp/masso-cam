@@ -113,7 +113,11 @@ function NumInput({ value, onChange, min, step = 0.1 }) {
 
 export default function StockPanel() {
   const { state, dispatch } = useApp();
-  const { stockConfig, entities, layers, operations, stlBounds } = state;
+  const { stockConfig, entities, layers, operations, stlBounds, workspaces, activeWorkspaceId } = state;
+  const workspace = workspaces.find(w => w.id === activeWorkspaceId);
+  // A plug is cut from its own piece of wood, with the design in the middle of it.
+  const plugOps = operations.filter(o => o.type === 'taperedplug' && (o.workspaceId ?? 'default') === activeWorkspaceId && o.selectedIds?.length);
+  const isPlug = plugOps.length > 0 && workspaces.length > 1;
   const isInch = appUnits(state) === 'inch';
   // PLASMA screen: the stock is the sheet, X0 Y0 is always its lower-left
   // corner, and the torch finds Z itself — so no Z, datum or WCS settings.
@@ -121,12 +125,30 @@ export default function StockPanel() {
   const originDatum = plasma ? 'bl' : stockConfig.datum;
 
   // Compute bounds from DXF entities (for moveToOrigin and DXF-based fitStockToPart).
-  const bounds = useMemo(() => entities.length > 0 ? getBounds(entities) : null, [entities]);
+  const bounds = useMemo(() => {
+    // Mirroring turns a design around its own centre, so it covers the same area.
+    const plugNames = operations.filter(o => o.type === 'taperedplug').map(o => o.name); // layers holding plug cut-out outlines
+    const mine = isPlug
+      ? entities.filter(e => plugOps.some(o => o.selectedIds.includes(e.id) || e.layer === o.name))
+      : entities.filter(e => !plugNames.includes(e.layer));
+    return mine.length > 0 ? getBounds(mine) : null;
+  }, [entities, operations, activeWorkspaceId]); // eslint-disable-line
   const hasDXF = bounds != null;
   // "Fit Stock to Part" also works when an STL is loaded (uses stored footprint dimensions).
   const hasGeometry = hasDXF || stlBounds != null;
 
   const set = (key, val) => dispatch({ type: 'SET_STOCK_CONFIG', payload: { [key]: val } });
+
+  // Width or length typed in. A plug's board stays centred on the design.
+  function setSize(size) {
+    const width = size.width ?? stockConfig.width, length = size.length ?? stockConfig.length;
+    const payload = { width, length };
+    if (isPlug && bounds) {
+      payload.stockOriginX = (bounds.minX + bounds.maxX) / 2 + (datumXFrac(stockConfig.datum) - 0.5) * width;
+      payload.stockOriginY = (bounds.minY + bounds.maxY) / 2 + (datumYFrac(stockConfig.datum) - 0.5) * length;
+    }
+    dispatch({ type: 'SET_STOCK_CONFIG', payload });
+  }
 
   function datumXFrac(d) { return d[1] === 'l' ? 0 : d[1] === 'c' ? 0.5 : 1; }
   function datumYFrac(d) { return d[0] === 'b' ? 0 : d[0] === 'm' ? 0.5 : 1; }
@@ -188,11 +210,12 @@ export default function StockPanel() {
     const refY = originDatum[0] === 'b' ? gMinY : originDatum[0] === 'm' ? gCY : gMaxY;
 
     const shifted   = applyShift(entities, -refX, -refY);
-    const newBounds = getBounds(shifted);
+    const newBounds = { minX: gMinX - refX, minY: gMinY - refY, maxX: gMaxX - refX, maxY: gMaxY - refY };
 
     // Entities have moved — toolpaths are now stale
     const clearedOps = operations.map(op => ({ ...op, toolpath: null }));
-    dispatch({ type: 'SET_DXF', payload: { entities: shifted, layers, bounds: newBounds } });
+    dispatch({ type: 'SET_DXF', payload: { entities: shifted, layers, bounds: getBounds(shifted) } });
+    dispatch({ type: 'SHIFT_OTHER_STOCKS', payload: { dx: -refX, dy: -refY } });
     dispatch({ type: 'REORDER_OPERATIONS', payload: clearedOps });
 
     const nW = newBounds.maxX - newBounds.minX;
@@ -333,6 +356,12 @@ export default function StockPanel() {
         <span style={S.headerTitle}>Stock</span>
       </div>
       <div style={S.body}>
+        {workspaces.length > 1 && (
+          <div style={{ ...S.infoBox, marginTop: 0, color: '#8888aa' }}>
+            Board for <b style={{ color: '#ccccff' }}>{workspace?.name}</b>. Each workspace has its own size and X0 Y0.
+            {isPlug && ' The design stays in the middle of this board.'}
+          </div>
+        )}
 
         <div style={S.section}>Setup</div>
         <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
@@ -345,24 +374,24 @@ export default function StockPanel() {
           </button>
           <button
             style={S.actionBtn(hasGeometry)}
-            onClick={moveToOrigin}
-            title={hasDXF
+            onClick={isPlug ? () => setSize({}) : moveToOrigin}
+            title={isPlug ? 'Put this board around the plug again, for example after moving the design' : hasDXF
               ? `Shift geometry so the ${DATUM_LABELS[stockConfig.datum].toLowerCase()} lands at X0 Y0`
               : `Place stock ${DATUM_LABELS[stockConfig.datum].toLowerCase()} at machine (0, 0)`}
           >
-            Move to Origin
+            {isPlug ? 'Center on Plug' : 'Move to Origin'}
           </button>
         </div>
 
         <div style={S.section}>Dimensions</div>
         <div style={S.row}>
           <span style={S.label}>Width (X)</span>
-          <NumInput value={toDisp(stockConfig.width)} onChange={v => set('width', toMM(v))} min={0} step={dStep} />
+          <NumInput value={toDisp(stockConfig.width)} onChange={v => setSize({ width: toMM(v) })} min={0} step={dStep} />
           <span style={S.unit}>{distUnit}</span>
         </div>
         <div style={S.row}>
           <span style={S.label}>Length (Y)</span>
-          <NumInput value={toDisp(stockConfig.length)} onChange={v => set('length', toMM(v))} min={0} step={dStep} />
+          <NumInput value={toDisp(stockConfig.length)} onChange={v => setSize({ length: toMM(v) })} min={0} step={dStep} />
           <span style={S.unit}>{distUnit}</span>
         </div>
         <div style={S.row}>

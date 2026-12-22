@@ -424,6 +424,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
                 <F label="Stock Height" unit={dUnit}>
                   <Num value={d(plug.stockH)} onChange={v => updatePlug(plug.id, 'stockH', m(v))} min={0} step={dStep} />
                 </F>
+                <div style={{ gridColumn:'1 / -1', fontSize:10, color:'#7777aa' }}>Leave at 0 to size it around the design. You can change it later in this plug's Stock tab.</div>
               </div>
               <div style={{ ...S.row, marginTop: 8 }}>
                 <input type="checkbox" style={{ marginRight: 6, cursor: 'pointer' }}

@@ -184,6 +184,15 @@ const initialState = {
   entityFuture: [],
 };
 
+// Each workspace has its own board (an inlay's plug is cut from other wood than
+// its pocket). state.stockConfig is the active workspace's; the rest wait in
+// workspace.stock.
+const keepStock = state => state.workspaces.map(w => (w.id === state.activeWorkspaceId ? { ...w, stock: state.stockConfig } : w));
+
+export function workspaceStock(state, id) {
+  return id === state.activeWorkspaceId ? state.stockConfig : state.workspaces.find(w => w.id === id)?.stock || state.stockConfig;
+}
+
 function reducer(state, action) {
   switch (action.type) {
 
@@ -225,10 +234,19 @@ function reducer(state, action) {
     // Workspaces
     case 'ADD_WORKSPACE': {
       const ws = { id: uuid(), name: 'Workspace', color: '#5555cc', wcsX: 0, wcsY: 0, wcsZ: 0, ...action.payload };
-      return { ...state, workspaces: [...state.workspaces, ws], activeWorkspaceId: ws.id };
+      const kept = keepStock(state);
+      ws.stock = { ...state.stockConfig, ...action.payload.stock };
+      return { ...state, workspaces: [...kept, ws], activeWorkspaceId: ws.id, stockConfig: ws.stock };
     }
     case 'SET_ACTIVE_WORKSPACE':
-      return { ...state, activeWorkspaceId: action.payload };
+      return { ...state, workspaces: keepStock(state), activeWorkspaceId: action.payload, stockConfig: workspaceStock(state, action.payload),
+        gcodeOutput: action.payload === state.activeWorkspaceId ? state.gcodeOutput : '' }; // the preview is one workspace's
+    // The drawing moved: every other workspace's board moves with it.
+    case 'SHIFT_OTHER_STOCKS': {
+      const { dx, dy } = action.payload;
+      return { ...state, workspaces: state.workspaces.map(w => (w.id === state.activeWorkspaceId || !w.stock ? w
+        : { ...w, stock: { ...w.stock, stockOriginX: (w.stock.stockOriginX ?? 0) + dx, stockOriginY: (w.stock.stockOriginY ?? 0) + dy } })) };
+    }
     case 'DELETE_WORKSPACE': {
       if (state.workspaces.length <= 1) return state;
       const remaining = state.workspaces.filter(w => w.id !== action.payload);
@@ -237,7 +255,7 @@ function reducer(state, action) {
         op.workspaceId === action.payload ? { ...op, workspaceId: fallbackId } : op
       );
       const newActiveId = state.activeWorkspaceId === action.payload ? fallbackId : state.activeWorkspaceId;
-      return { ...state, workspaces: remaining, activeWorkspaceId: newActiveId, operations };
+      return { ...state, workspaces: remaining, activeWorkspaceId: newActiveId, operations, stockConfig: workspaceStock(state, newActiveId) };
     }
     case 'UPDATE_WORKSPACE': {
       const workspaces = state.workspaces.map(w =>
@@ -492,7 +510,18 @@ function reducer(state, action) {
     case 'SET_POST_CONFIG':    return { ...state, postConfig: { ...state.postConfig, ...action.payload }, dirty: true };
     // Restore persisted user preferences without marking the project dirty.
     case 'APPLY_SAVED_PREFS': return { ...state, postConfig: { ...state.postConfig, ...action.payload } };
-    case 'SET_STOCK_CONFIG':   return { ...state, stockConfig: { ...state.stockConfig, ...action.payload }, dirty: true };
+    case 'SET_STOCK_CONFIG': {
+      const stockConfig = { ...state.stockConfig, ...action.payload };
+      const a = stockLowerLeft(state.stockConfig), b = stockLowerLeft(stockConfig);
+      const moved = Math.abs(a.x - b.x) > 1e-6 || Math.abs(a.y - b.y) > 1e-6 || stockConfig.width !== state.stockConfig.width || stockConfig.length !== state.stockConfig.length;
+      // Operations that clear out to the edge of the board need calculating again.
+      const operations = !moved ? state.operations : state.operations.map(op => {
+        if ((op.workspaceId ?? 'default') !== state.activeWorkspaceId) return op;
+        if (op.type === 'taperedplug') { const { stockW, stockH, ...params } = op.params; return { ...op, params, toolpath: null }; } // the Stock tab decides now
+        return (op.type === 'pocket' || op.type === 'adaptive') && op.params?.cutSide === 'outside' && !op.params.boundaryIds?.length ? { ...op, toolpath: null } : op;
+      });
+      return { ...state, stockConfig, operations, dirty: true };
+    }
 
     // Machine profiles
     case 'SET_MACHINE_PROFILES': {
@@ -592,7 +621,8 @@ function reducer(state, action) {
       const rawWorkspaces = p.workspaces?.length
         ? p.workspaces
         : [{ id: 'default', name: 'Default', color: '#5555cc' }];
-      const workspaces = rawWorkspaces.map(w => ({ wcsX: 0, wcsY: 0, wcsZ: 0, ...w }));
+      const stock = p.stockConfig || state.stockConfig; // older projects have one for all
+      const workspaces = rawWorkspaces.map(w => ({ wcsX: 0, wcsY: 0, wcsZ: 0, stock, ...w }));
       // Older projects may use the retired V-Carve 1-4. They become the current
       // V-Carve with the same bit and depth, and need recalculating.
       const operations = (p.operations || []).map(op => ({
@@ -609,7 +639,7 @@ function reducer(state, action) {
         activeWorkspaceId: workspaces[0].id,
         postConfig:    p.postConfig || state.postConfig,
         machineConfig: p.machineConfig || state.machineConfig,
-        stockConfig:   p.stockConfig || state.stockConfig,
+        stockConfig:   workspaces[0].stock,
         partList:      p.partList || [],
         nestSheets:    p.nestSheets || [],
         gcodeOutput:   '',
@@ -675,7 +705,7 @@ export function AppProvider({ children }) {
     layers: state.layers,
     bounds: state.bounds,
     operations: state.operations,
-    workspaces: state.workspaces,
+    workspaces: keepStock(state),
     postConfig: state.postConfig,
     machineConfig: state.machineConfig,
     stockConfig: state.stockConfig,

@@ -1,6 +1,6 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { v4 as uuid } from 'uuid';
-import { useApp, appUnits, plasmaZero, rectCorner } from './store/AppContext';
+import { useApp, appUnits, plasmaZero, rectCorner, workspaceStock } from './store/AppContext';
 import CAMCanvas from './components/canvas/CAMCanvas';
 import ThreeCanvas from './components/canvas/ThreeCanvas';
 import OperationsPanel from './components/panels/OperationsPanel';
@@ -562,6 +562,20 @@ export default function App() {
     }
   }, [operations, postConfig, isInch, state.stockConfig, dispatch]);
 
+  // Post settings for one workspace: X0 Y0 is the datum of its own board.
+  function postFor(ws) {
+    const st = workspaceStock(state, ws.id ?? activeWorkspaceId);
+    return { ...state.postConfig, wcs: st.wcs, stockOriginX: st.stockOriginX ?? 0, stockOriginY: st.stockOriginY ?? 0 };
+  }
+
+  // The G-code tab shows the workspace you are in, zeroed as its file will be.
+  function previewGcode() {
+    const ws = workspaces.find(w => w.id === activeWorkspaceId) || {};
+    const ops = operations.filter(op => op.type !== 'plasma' && op.enabled && op.toolpath?.moves?.length > 0 && (op.workspaceId ?? 'default') === activeWorkspaceId);
+    if (!ops.length) { dispatch({ type: 'SET_STATUS', payload: 'No calculated operations in this workspace' }); return; }
+    dispatch({ type: 'SET_GCODE', payload: generateGcode(applyWCSOffset(ops, ws), postFor(ws)) });
+  }
+
   const exportGcode = useCallback(async () => {
     // Router/mill operations only — Plasma Cuts are posted from the PLASMA screen.
     const enabled = operations.filter(op => op.type !== 'plasma' && op.enabled && op.toolpath?.moves?.length > 0);
@@ -570,13 +584,6 @@ export default function App() {
       dispatch({ type: 'SET_PANEL_TAB', payload: 'gcode' });
       return;
     }
-    const gcfg = {
-      ...state.postConfig,
-      wcs: state.stockConfig.wcs,
-      stockOriginX: state.stockConfig.stockOriginX ?? 0,
-      stockOriginY: state.stockConfig.stockOriginY ?? 0,
-    };
-
     const toolsList = state.tools || [];
     const slugify = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/, '');
 
@@ -603,14 +610,14 @@ export default function App() {
       fileList = [];
       for (const { ws, slug, ops } of wsGroups) {
         const adjusted = applyWCSOffset(ops, ws);
-        const groups = generateGcodeByTool(adjusted, toolsList, gcfg);
+        const groups = generateGcodeByTool(adjusted, toolsList, postFor(ws));
         const hdr = wcsHeader(ws);
         for (const g of groups) fileList.push({ seg: slug, suffix: g.suffix, gcode: hdr + g.gcode });
       }
     } else {
       const { ws, ops } = wsGroups[0] ?? { ws: { wcsX: 0, wcsY: 0, wcsZ: 0 }, ops: enabled };
       const adjusted = applyWCSOffset(ops, ws);
-      const groups = generateGcodeByTool(adjusted, toolsList, gcfg);
+      const groups = generateGcodeByTool(adjusted, toolsList, postFor(ws));
       const hdr = wcsHeader(ws);
       fileList = groups.map(g => ({ seg: '', suffix: g.suffix, gcode: hdr + g.gcode }));
     }
@@ -658,7 +665,7 @@ export default function App() {
       saved.push(filename.split(/[\\/]/).pop());
     }
     dispatch({ type: 'SET_STATUS', payload: `Exported: ${saved.join(', ')}` });
-  }, [operations, state.postConfig, state.stockConfig, state.tools, dispatch]);
+  }, [operations, workspaces, activeWorkspaceId, state.postConfig, state.stockConfig, state.tools, dispatch]); // eslint-disable-line
 
   const importRefImage = useCallback(async () => {
     let dataUrl;
@@ -757,14 +764,26 @@ export default function App() {
 
   function handleInlayGenerate(pocketOp, plugOps) {
     const pocketWsId = uuid();
-    dispatch({ type: 'ADD_WORKSPACE', payload: { id: pocketWsId, name: pocketOp.name, color: '#1a5a2a' } });
+    const { width, length, datum } = state.stockConfig;
+    // Board sizes typed in the wizard. 0 = not given: the pocket keeps the
+    // board in the Stock tab, a plug gets one with room to clear around it.
+    dispatch({ type: 'ADD_WORKSPACE', payload: { id: pocketWsId, name: pocketOp.name, color: '#1a5a2a',
+      stock: { width: pocketOp.params.stockW || width, length: pocketOp.params.stockH || length } } });
     dispatch({ type: 'ADD_OPERATION', payload: { ...pocketOp, workspaceId: pocketWsId } });
     let lastPlugWsId = pocketWsId;
     for (const plugOp of plugOps) {
       const plugWsId = uuid();
       lastPlugWsId = plugWsId;
-      dispatch({ type: 'ADD_WORKSPACE', payload: { id: plugWsId, name: plugOp.name, color: '#1a2a5a' } });
-      dispatch({ type: 'ADD_OPERATION', payload: { ...plugOp, workspaceId: plugWsId } });
+      const b = getBounds(entities.filter(e => plugOp.selectedIds.includes(e.id)));
+      const { stockW, stockH, ...plugParams } = plugOp.params;
+      const room = 2 * Math.max(19.05, plugParams.boundaryEnabled ? (plugParams.boundaryOffset || 0) + 12.7 : 0);
+      const pw = stockW || b.maxX - b.minX + room, pl = stockH || b.maxY - b.minY + room;
+      const fx = datum[1] === 'l' ? 0 : datum[1] === 'c' ? 0.5 : 1, fy = datum[0] === 'b' ? 0 : datum[0] === 'm' ? 0.5 : 1;
+      dispatch({ type: 'ADD_WORKSPACE', payload: { id: plugWsId, name: plugOp.name, color: '#1a2a5a', stock: {
+        width: pw, length: pl, topZ: plugParams.topZ ?? 0, stockOffset: 0,
+        stockOriginX: (b.minX + b.maxX) / 2 + (fx - 0.5) * pw, stockOriginY: (b.minY + b.maxY) / 2 + (fy - 0.5) * pl,
+      } } });
+      dispatch({ type: 'ADD_OPERATION', payload: { ...plugOp, params: plugParams, workspaceId: plugWsId } });
 
       // Create boundary contour as a real CAD entity so it's visible immediately.
       // Apply the same mirroring the toolpath uses so the entity matches the plug's
@@ -1158,7 +1177,7 @@ export default function App() {
             {activePanelTab === 'tools'      && !onPlasma && <ToolLibraryPanel />}
             {activePanelTab === 'tools'      && onPlasma && <OperationsPanel />}
             {activePanelTab === 'stock'      && <StockPanel />}
-            {activePanelTab === 'gcode'      && <GcodePanel onPlasmaExport={exportPlasmaGcode} />}
+            {activePanelTab === 'gcode'      && <GcodePanel onPlasmaExport={exportPlasmaGcode} onGenerate={previewGcode} onExport={exportGcode} />}
           </div>
         </div>
       </div>

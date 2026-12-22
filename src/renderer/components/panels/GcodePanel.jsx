@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../store/AppContext';
-import { generateGcode, generateGcodeByTool, estimateCycleTime, formatTime } from '../../gcode/postprocessor';
+import { estimateCycleTime, formatTime } from '../../gcode/postprocessor';
 
 const S = {
   panel: { height: '100%', display: 'flex', flexDirection: 'column', background: '#0d0d1a', color: '#ccc' },
@@ -23,106 +23,20 @@ const S = {
 
 // onPlasmaExport: on the PLASMA screen, Generate and Export post the Plasma
 // Cuts with the plasma post (App's 💾 Plasma G-code) instead of the router post.
-export default function GcodePanel({ onPlasmaExport }) {
+export default function GcodePanel({ onPlasmaExport, onGenerate, onExport }) {
   const { state, dispatch } = useApp();
-  const { operations, tools, postConfig, stockConfig, gcodeOutput, plasmaMode, cadMode } = state;
+  const { operations, postConfig, gcodeOutput, plasmaMode, cadMode } = state;
   const plasma = plasmaMode && !cadMode && !!onPlasmaExport;
   const [showPost, setShowPost] = useState(false);
 
   function generate() {
     if (plasma) { onPlasmaExport({ save: false }); return; }
-    // Router/mill operations only — Plasma Cuts are posted from the PLASMA screen.
-    const enabled = operations.filter(op => op.type !== 'plasma' && op.enabled && op.toolpath?.moves?.length > 0);
-    if (enabled.length === 0) {
-      dispatch({ type: 'SET_STATUS', payload: 'No calculated operations to export' });
-      return;
-    }
-    const gcode = generateGcode(enabled, {
-      ...postConfig,
-      wcs: stockConfig.wcs,
-      stockOriginX: stockConfig.stockOriginX ?? 0,
-      stockOriginY: stockConfig.stockOriginY ?? 0,
-    });
-    dispatch({ type: 'SET_GCODE', payload: gcode });
-  }
-
-  function downloadBlob(content, filename) {
-    const blob = new Blob([content], { type: 'text/plain' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    onGenerate();
   }
 
   async function exportGcode() {
     if (plasma) { onPlasmaExport(); return; }
-    if (!gcodeOutput) { generate(); return; }
-
-    const enabledOps = operations.filter(op => op.type !== 'plasma' && op.enabled && op.toolpath?.moves?.length > 0);
-    const gcfg = {
-      ...postConfig,
-      wcs: stockConfig.wcs,
-      stockOriginX: stockConfig.stockOriginX ?? 0,
-      stockOriginY: stockConfig.stockOriginY ?? 0,
-    };
-
-    const pocketOps = enabledOps.filter(op => op.type === 'taperedpocket');
-    const plugOps   = enabledOps.filter(op => op.type === 'taperedplug');
-    const isInlay   = pocketOps.length > 0 && plugOps.length > 0;
-
-    // Build the complete list of {seg, suffix, gcode} to save.
-    // seg = '' | 'pocket' | 'plug';  suffix = '' | '_T1' | '_T2' ...
-    let fileList;
-    if (isInlay) {
-      const pocketGroups = generateGcodeByTool(pocketOps, tools || [], gcfg);
-      const plugGroups   = generateGcodeByTool(plugOps,   tools || [], gcfg);
-      fileList = [
-        ...pocketGroups.map(g => ({ seg: 'pocket', suffix: g.suffix, gcode: g.gcode })),
-        ...plugGroups.map(g =>   ({ seg: 'plug',   suffix: g.suffix, gcode: g.gcode })),
-      ];
-    } else {
-      const groups = generateGcodeByTool(enabledOps, tools || [], gcfg);
-      fileList = groups.map(g => ({ seg: '', suffix: g.suffix, gcode: g.gcode }));
-    }
-
-    const isMulti = fileList.length > 1 || isInlay;
-
-    if (!isMulti) {
-      // Single file — save directly to the user-chosen path.
-      if (window.electron) {
-        const path = await window.electron.saveGcode('toolpath.nc');
-        if (!path) return;
-        await window.electron.writeFile(path, fileList[0].gcode);
-        dispatch({ type: 'SET_STATUS', payload: `Exported: ${path.split(/[\\/]/).pop()}` });
-      } else {
-        downloadBlob(fileList[0].gcode, 'toolpath.nc');
-      }
-      return;
-    }
-
-    // Multi-file — ask for base filename once, derive all paths from it.
-    let base;
-    if (window.electron) {
-      const chosenPath = await window.electron.saveGcodeInlay(isInlay ? 'inlay.nc' : 'toolpath.nc');
-      if (!chosenPath) return;
-      base = chosenPath.replace(/\.[^.\\/]+$/, '');
-    } else {
-      base = isInlay ? 'inlay' : 'toolpath';
-    }
-
-    const saved = [];
-    for (const { seg, suffix, gcode } of fileList) {
-      const segPart  = seg ? `_${seg}` : '';
-      const filename = `${base}${segPart}${suffix}.nc`;
-      if (window.electron) {
-        await window.electron.writeFile(filename, gcode);
-      } else {
-        downloadBlob(gcode, `${base.split(/[\\/]/).pop()}${segPart}${suffix}.nc`);
-      }
-      saved.push(filename.split(/[\\/]/).pop());
-    }
-    dispatch({ type: 'SET_STATUS', payload: `Exported: ${saved.join(', ')}` });
+    onExport(); // one file per workspace and tool, same as 💾 G-code
   }
 
   function updatePost(key, val) {
@@ -130,7 +44,7 @@ export default function GcodePanel({ onPlasmaExport }) {
   }
 
   const lineCount = gcodeOutput ? gcodeOutput.split('\n').length : 0;
-  const enabledOps = operations.filter(o => o.enabled && o.toolpath?.moves?.length > 0);
+  const enabledOps = operations.filter(o => o.enabled && o.toolpath?.moves?.length > 0 && (plasma || (o.workspaceId ?? 'default') === state.activeWorkspaceId));
   const cycleTime = enabledOps.length > 0 ? estimateCycleTime(enabledOps) : 0;
   const totalMoves = enabledOps.reduce((s, o) => s + (o.toolpath?.moves?.length || 0), 0);
 
@@ -139,7 +53,7 @@ export default function GcodePanel({ onPlasmaExport }) {
       <div style={S.header}>
         <span style={S.title}>G-code</span>
         <button style={S.genBtn} onClick={generate}>⟳ Generate</button>
-        <button style={S.exportBtn} onClick={exportGcode} disabled={!gcodeOutput && !plasma}
+        <button style={S.exportBtn} onClick={exportGcode} disabled={!plasma && !operations.some(o => o.type !== 'plasma' && o.enabled && o.toolpath?.moves?.length)}
           title={plasma ? 'Plasma post from ⚙ Machine (one program per sheet)' : 'Router post'}>
           {plasma ? '↓ Export Plasma' : '↓ Export .nc'}
         </button>
