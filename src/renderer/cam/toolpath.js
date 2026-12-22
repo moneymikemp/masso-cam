@@ -1102,8 +1102,9 @@ function generateCornerLift(op, entities, context = {}) {
 //   saw gap     = extra plug height left above the board for sawing it off
 //
 // Passes: Bulk and Detail end mills clear the floor and stay off the tapered
-// wall. Taper Cleanup takes the wall and the narrow floor down in steps. Taper
-// Contour is one finishing trip at full depth, rising into every sharp corner.
+// wall. Taper Cleanup clears only the floor those end mills could not reach.
+// Taper Contour cuts the walls, rising into every sharp corner: one trip at full
+// depth unless it is given a depth per pass.
 //
 // `angle` in the pass settings is the INCLUDED angle (twice the per-side one).
 
@@ -1199,7 +1200,6 @@ function generateTapered(op, entities, context, boss) {
     if (pass.enabled === false) return;
     const r = (pass.diameter || dia) / 2, moves = [];
     const centers = centersFor(r + foot + (pass.wallStock ?? 0.254));
-    let passes = ringPasses(centers, r * 2 * 0.45, p.climb);
     // Only cut what an earlier tool left.
     let done = covered;
     if (pass.restMachining && pass.prevDiameter > 0 && !covered.length) {
@@ -1207,7 +1207,7 @@ function generateTapered(op, entities, context, boss) {
       done = sweptRegion(centersFor(pr + foot + 0.254), pr);
     }
     const reachable = intersectRegion(sweptRegion(centers, r), floor);
-    if (done.length) passes = passesNear(passes, insetRegion(subtractRegion(reachable, done), 0.02), r);
+    const passes = ringPasses(done.length ? centersNear(centers, insetRegion(subtractRegion(reachable, done), 0.02), r) : centers, r * 2 * 0.45, p.climb);
     const step = pass.depthPerPass || pass.diameter || dia;
     emitPasses(moves, passes, centers, { levels: buildZPasses(topZ, depth, step), topZ, safeZ, feed: pass.feed || prevDia, plunge: pass.plunge || 300, toolR: r, entry: pass.leadInStyle === 'helical' ? 'helical' : pass.leadInStyle || 'plunge', helixR: pass.leadInArcRadius || r * 0.5 });
     if (!moves.length && covered.length) return; // the bigger tool got it all
@@ -1240,27 +1240,35 @@ function generateTapered(op, entities, context, boss) {
     if (cur.length > 1 || (pts.length === 1 && cur.length)) runs.push(cur);
     return runs;
   };
-  const steps = pass => buildZPasses(0, depth, pass.depthPerPass || 3.175).map(z => -z);
+  const steps = step => buildZPasses(0, depth, step > 0 ? Math.max(step, 0.05) : depth).map(z => -z);
 
   if (tk.enabled !== false) {
-    const moves = [];
-    let done = 0;
-    for (const d of steps(tk).slice(0, -1)) { for (const c of cuts) for (const r of atLevel(c, d, done)) run(moves, r, tk); done = d; }
-    // Floor the end mills could not reach.
-    const flat = bit.tipR > 0 ? bit.tipR : 0.1;
-    const need = insetRegion(covered.length ? subtractRegion(floor, insetRegion(covered, 0.02)) : floor, flat * 0.9);
-    const centers = centersFor(bit.tEff + foot);
-    const passes = passesNear(ringPasses(centers, flat, p.climb).filter(q => q.level > 0), need, flat);
-    emitPasses(moves, passes, centers, { levels: steps(tk).map(d => topZ - d), topZ, safeZ, feed: tk.feed || 1000, plunge: tk.plunge || 300, toolR: Math.max(flat, 0.3), entry: 'ramp', ramp: 5 });
-    if (!covered.length) warnings.push('No end mill cleared the floor, so the tapered bit is doing all of it. That is slow and hard on the bit.');
+    const moves = [], tip = taperBit(tk), leave = Math.max(0, tk.wallStock ?? 0.127);
+    const flat = tip.tipR > 0 ? tip.tipR : 0.1; // floor width one trip really clears, each side
+    // With no end mill in this operation, go by the bit that did (or will do) the clearing.
+    const restDia = tk.prevDiameter ?? 1.5875;
+    let cleared = covered;
+    if (be.enabled === false && de.enabled === false) {
+      if (restDia > 0) {
+        cleared = sweptRegion(centersFor(restDia / 2 + foot + 0.254), restDia / 2);
+        warnings.push(`No end mill is turned on, so the open floor is not cut. Taper Cleanup only takes what a ${(restDia / 25.4).toFixed(4)}in (${restDia.toFixed(2)}mm) bit can't reach.`);
+      } else warnings.push('No end mill is turned on, so the tapered bit clears the whole floor. That is slow and hard on the bit.');
+    }
+    // Keep the bit's flank off the finished wall, even if it is a wider taper than the contour bit.
+    const wall = foot + leave + tip.tEff + Math.max(0, depth * (tip.tan - bit.tan));
+    const centers = centersFor(wall);
+    let need = intersectRegion(sweptRegion(centers, flat), cleared.length ? subtractRegion(floor, cleared) : floor);
+    // The contour's own trip clears a strip along the wall.
+    if (tc.enabled !== false) need = intersectRegion(need, centersFor(foot + bit.tEff + bit.tipR * 0.9));
+    need = insetRegion(insetRegion(need, 0.03), -0.03); // drop hairline slivers
+    emitPasses(moves, ringPasses(centersNear(centers, need, flat), flat, p.climb), centers, { levels: steps(tk.depthPerPass || 3.175).map(d => topZ - d), topZ, safeZ, feed: tk.feed || 1000, plunge: tk.plunge || 300, toolR: Math.max(flat, 0.3), entry: 'ramp', ramp: 5 });
     if (moves.length) subToolpaths.push({ name: 'Taper Cleanup', color: '#ffcc44', toolKey: tk.toolId ?? 'taper', toolDesc: bitDesc(tk), rpm: tk.rpm || 24000, moves });
+    else warnings.push('Taper Cleanup: nothing left to clean up, so it was skipped.');
   }
   if (tc.enabled !== false) {
     const moves = [];
-    if (tk.enabled === false) {
-      let done = 0;
-      for (const d of steps(tc)) { for (const c of cuts) for (const r of atLevel(c, d, done)) run(moves, r, tc); done = d; }
-    } else for (const c of cuts) run(moves, c, tc);
+    let done = 0;
+    for (const d of steps(tc.depthPerPass)) { for (const c of cuts) for (const r of atLevel(c, d, done)) run(moves, r, tc); done = d; }
     subToolpaths.push({ name: 'Taper Contour', color: '#ff8844', toolKey: tc.toolId ?? 'taper', toolDesc: bitDesc(tc), rpm: tc.rpm || 24000, moves });
   }
 
@@ -1274,6 +1282,10 @@ function generateTapered(op, entities, context, boss) {
   if (boss && p.boundaryEnabled && p.boundaryOffset > 0) boundaryCut(subToolpaths, shapes, { p, be, de, depth, topZ, safeZ });
   return { moves: subToolpaths.flatMap(s => s.moves), subToolpaths, warnings };
 }
+
+// Tool centers that can touch `need`. Rings are only worked out here: over a
+// whole plug blank they take minutes with a tip-sized stepover.
+const centersNear = (centers, need, r) => (need.length ? intersectRegion(centers, insetRegion(need, -r * 0.98)) : []);
 
 const toUnion = (a, b) => insetRegion(insetRegion([...a, ...b], -0.001), 0.001);
 

@@ -66,6 +66,7 @@ export default function OperationsPanel() {
   const operations = allOperations.filter(op => (op.workspaceId ?? 'default') === activeWorkspaceId && (op.type === 'plasma') === plasmaMode);
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(false);
+  const [busy, setBusy] = useState('');
 
   // Clear the skeleton overlay whenever the selected operation changes.
   useEffect(() => {
@@ -106,6 +107,20 @@ export default function OperationsPanel() {
     dispatch({ type: 'ADD_OPERATION', payload: { ...op, id: undefined, name: op.name + ' (copy)', toolpath: null } });
   }
 
+  // Shows "Calculating" first: big jobs take a few seconds and the window can't
+  // redraw meanwhile.
+  async function calculate(ops) {
+    if (busy) return;
+    try {
+      for (const [i, op] of ops.entries()) {
+        setBusy(ops.length > 1 ? `Calculating ${i + 1} of ${ops.length}…` : 'Calculating…');
+        await new Promise(r => setTimeout(r, 30));
+        try { calculateToolpath(op); }
+        catch (e) { console.error(e); dispatch({ type: 'SET_STATUS', payload: `${op.name} could not be calculated: ${e.message}` }); }
+      }
+    } finally { setBusy(''); }
+  }
+
   function calculateToolpath(op) {
     if (!op) return;
     const tool = tools.find(t => t.id === op.toolId);
@@ -142,9 +157,7 @@ export default function OperationsPanel() {
   }
 
   function calculateAll() {
-    for (const op of operations) {
-      if (op.enabled) calculateToolpath(op);
-    }
+    calculate(operations.filter(op => op.enabled));
   }
 
   function toggleSkeleton(op) {
@@ -200,7 +213,7 @@ export default function OperationsPanel() {
         <span style={S.headerTitle}>{plasmaMode ? 'Plasma Cuts' : 'Operations'}</span>
         <div style={{ display: 'flex', gap: 4 }}>
           {operations.length > 0 && (
-            <button style={{ ...S.calcBtn, fontSize: 9 }} onClick={calculateAll} title="Recalculate all">⟳ All</button>
+            <button style={{ ...S.calcBtn, fontSize: 9 }} onClick={calculateAll} disabled={!!busy} title="Recalculate all">{busy || '⟳ All'}</button>
           )}
           <button style={S.addBtn} onClick={() => (plasmaMode ? addOperation('plasma') : setShowAddMenu(true))} title={plasmaMode ? 'Add a Plasma Cut for the selected shapes' : 'Add operation'}>+</button>
         </div>
@@ -263,7 +276,7 @@ export default function OperationsPanel() {
                 {showSkeleton ? '◈ Hide Skeleton' : '◈ Show Skeleton'}
               </button>
             )}
-            <button style={S.calcBtn} onClick={() => calculateToolpath(selectedOp)}>⟳ Calculate</button>
+            <button style={S.calcBtn} disabled={!!busy} onClick={() => calculate([selectedOp])}>{busy || '⟳ Calculate'}</button>
           </div>
           {selectedOp.toolpath?.warnings?.length > 0 && (
             <div style={S.warnings}>

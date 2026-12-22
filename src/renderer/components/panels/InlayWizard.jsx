@@ -10,7 +10,7 @@ const PRESET_KEYS = [
   'plugDetailEnabled','plugDetailToolId','plugDetailDiameter','plugDetailRpm','plugDetailFeed','plugDetailPlunge','plugDetailWallStock',
   'plugBulkEnabled','plugBulkToolId','plugBulkDiameter','plugBulkRpm','plugBulkFeed','plugBulkPlunge','plugBulkWallStock',
   'pocketDepth','pocketTopZ','pocketSafeZ','pocketStockW','pocketStockH',
-  'squeeze','taperDia','glueGap','sawGap','ballTip','taperDepthPerPass','mirror',
+  'squeeze','taperDia','glueGap','sawGap','ballTip','taperDepthPerPass','contourDepthPerPass','cleanupWallStock','mirror',
 ];
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
@@ -155,6 +155,8 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
     tipDia:           0.5,           // R0.25 mm
     ballTip:          true,
     taperDepthPerPass: 0.125 * MM,
+    contourDepthPerPass: 0,          // 0 = walls in one full-depth pass
+    cleanupWallStock: 0.005 * MM,
     taperRpm:         24000,
     taperFeed:        1000,
     taperPlunge:      300,
@@ -290,8 +292,8 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
   const fitLabel     = { tight:'Too Tight', ideal:'Ideal', getting_tight:'Getting Tight', loose:'Too Loose' }[fitQuality];
 
   const taperPasses = {
-    taperContour: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
-    taperCleanup: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: wiz.taperDepthPerPass, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
+    taperContour: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: wiz.contourDepthPerPass || 0, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
+    taperCleanup: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: wiz.taperDepthPerPass, wallStock: wiz.cleanupWallStock, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
   };
 
   function buildPocketPasses() {
@@ -502,7 +504,14 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
           <F label="Plunge Rate" unit={fUnit}>
             <Num value={d(wiz.taperPlunge)} onChange={v => set('taperPlunge', m(v))} step={fStep} min={1} />
           </F>
-          <F label="Depth / Pass" unit={dUnit}>
+          <F label="Contour Depth / Pass" unit={dUnit}>
+            <Num value={d(wiz.contourDepthPerPass ?? 0)} onChange={v => set('contourDepthPerPass', m(v))} min={0} step={dStep} />
+            <span style={{ fontSize:10, color:'#555577', whiteSpace:'nowrap' }}>0 = one pass</span>
+          </F>
+          <F label="Cleanup Stock to Leave" unit={dUnit}>
+            <Num value={d(wiz.cleanupWallStock ?? 0.127)} onChange={v => set('cleanupWallStock', m(v))} min={0} step={isInch ? 0.001 : 0.02} />
+          </F>
+          <F label="Cleanup Depth / Pass" unit={dUnit}>
             <Num value={d(wiz.taperDepthPerPass)} onChange={v => set('taperDepthPerPass', m(v))} min={0} step={dStep} />
           </F>
           <F label="Ball Tip">

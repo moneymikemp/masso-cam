@@ -696,6 +696,14 @@ export function getBounds(entities) {
 
     } else if (e.type === 'polyline') {
       for (const v of e.vertices) addPt(v.x, v.y);
+      // Arc segments can bulge past their end points.
+      if (e.vertices.some(v => v.bulge)) for (const q of polylineToPoints(e.vertices, e.closed)) addPt(q.x, q.y);
+
+    } else if (e.type === 'ellipse') {
+      const c = Math.cos(e.rotation || 0), s = Math.sin(e.rotation || 0);
+      const hx = Math.hypot(e.rx * c, e.ry * s), hy = Math.hypot(e.rx * s, e.ry * c);
+      addPt(e.center.x - hx, e.center.y - hy);
+      addPt(e.center.x + hx, e.center.y + hy);
     }
   }
   if (!isFinite(minX)) return { minX: -100, minY: -100, maxX: 100, maxY: 100, width: 200, height: 200 };

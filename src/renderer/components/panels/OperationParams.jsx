@@ -805,11 +805,16 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Plunge Rate" unit={feedUnit} tip="Z-axis entry speed. Keep lower than feed rate. Typical: 25–40% of feed rate.">
               <NumInput value={toDisp(tc.plunge ?? 300)} onChange={v => setPass('taperContour', 'plunge', toMM(v))} step={fStep} />
             </Field>
+            <Field label="Max Depth/Pass" unit={distUnit} tip="Deepest the bit goes in one trip around the walls. 0 = the whole depth in one pass.">
+              <NumInput value={toDisp(tc.depthPerPass ?? 0)} onChange={v => setPass('taperContour', 'depthPerPass', toMM(v))} min={0} step={dStep} />
+            </Field>
+            <div style={{ fontSize: 9, color: '#7777aa', margin: '-2px 0 5px' }}>{tc.depthPerPass > 0 && tc.depthPerPass < Math.abs(p.pocketDepth || 5) ? `${Math.ceil(Math.abs(p.pocketDepth || 5) / tc.depthPerPass - 1e-6)} passes` : 'One pass at full depth'}</div>
           </>}
 
           {/* ─ Pass 2: Taper Cleanup ─ */}
           <PassHdr label="Taper Cleanup" passKey="taperCleanup" passObj={tk} />
           {tk.enabled !== false && <>
+            <div style={{ fontSize: 9, color: '#7777aa', margin: '0 0 5px', lineHeight: 1.5 }}>Clears only the floor the end mills can't reach.</div>
             <Field label="Tool" tip="Select a tapered or engraving bit for the cleanup pass.">
               <select style={S.select} value={tk.toolId || ''} onChange={e => selectTaperPass('taperCleanup', e)}>
                 <option value="">Manual settings...</option>
@@ -832,9 +837,17 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Plunge Rate" unit={feedUnit} tip="Z-axis entry speed for the cleanup pass.">
               <NumInput value={toDisp(tk.plunge ?? 300)} onChange={v => setPass('taperCleanup', 'plunge', toMM(v))} step={fStep} />
             </Field>
-            <Field label="Depth/Pass" unit={distUnit} tip="How deep the tapered bit goes per trip while roughing the wall and narrow floor. The contour pass then finishes at full depth.">
+            <Field label="Depth/Pass" unit={distUnit} tip="How deep the bit goes per trip while clearing the spots the end mills couldn't reach.">
               <NumInput value={toDisp(tk.depthPerPass ?? 3.175)} onChange={v => setPass('taperCleanup', 'depthPerPass', toMM(v))} min={isInch ? 0.005 : 0.1} step={dStep} />
             </Field>
+            <Field label="Stock to Leave" unit={distUnit} tip="How far cleanup stays off the finished wall. The contour pass takes that last bit.">
+              <NumInput value={toDisp(tk.wallStock ?? 0.127)} onChange={v => setPass('taperCleanup', 'wallStock', toMM(v))} min={0} step={isInch ? 0.001 : 0.02} />
+            </Field>
+            {de.enabled === false && be.enabled === false && (
+              <Field label="Smallest End Mill" unit={distUnit} tip="No end mill is turned on in this operation. Enter the smallest one that clears the floor elsewhere, and cleanup only takes what it can't reach. 0 = clear the whole floor with this bit (slow).">
+                <NumInput value={toDisp(tk.prevDiameter ?? 1.5875)} onChange={v => setPass('taperCleanup', 'prevDiameter', toMM(v))} min={0} step={isInch ? 0.001 : 0.01} />
+              </Field>
+            )}
           </>}
 
           {/* ─ Pass 3: Detail Endmill ─ */}

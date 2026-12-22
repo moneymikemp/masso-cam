@@ -71,6 +71,7 @@ function applyShift(entities, dx, dy) {
       case 'line':
         return { ...e, start: { x: e.start.x + dx, y: e.start.y + dy }, end: { x: e.end.x + dx, y: e.end.y + dy } };
       case 'circle':
+      case 'ellipse':
         return { ...e, center: { x: e.center.x + dx, y: e.center.y + dy } };
       case 'arc':
         return { ...e, center: { x: e.center.x + dx, y: e.center.y + dy } };
@@ -158,7 +159,7 @@ export default function StockPanel() {
     const gW = gMaxX - gMinX, gH = gMaxY - gMinY;
     if (gW < 1e-6 || gH < 1e-6) return;
 
-    const offset = toMM(stockConfig.stockOffset ?? 0) || gW * 0.05;
+    const offset = stockConfig.stockOffset ?? 0; // already mm
     const newW = gW + 2 * offset;
     const newL = gH + 2 * offset;
 
@@ -196,7 +197,7 @@ export default function StockPanel() {
 
     const nW = newBounds.maxX - newBounds.minX;
     const nH = newBounds.maxY - newBounds.minY;
-    const offset = toMM(stockConfig.stockOffset ?? 0) || nW * 0.05; // stored offset or 5 % default
+    const offset = stockConfig.stockOffset ?? 0; // already mm
     const padW = nW + 2 * offset;
     const padH = nH + 2 * offset;
 
@@ -338,7 +339,7 @@ export default function StockPanel() {
           <button
             style={S.actionBtn(hasGeometry)}
             onClick={fitStockToPart}
-            title="Size stock to geometry bounds + 10% margin and centre geometry within stock"
+            title="Size the stock to the part, plus the Stock Offset on each side"
           >
             Fit Stock to Part
           </button>

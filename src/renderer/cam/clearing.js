@@ -59,17 +59,68 @@ export function regionContains(region, x, y) {
   return odd;
 }
 
+// Same test for many points: edges are sorted into bands of Y once.
+function containsTest(region) {
+  let lo = Infinity, hi = -Infinity, count = 0;
+  for (const p of region) for (const q of p) { lo = Math.min(lo, q.Y); hi = Math.max(hi, q.Y); count++; }
+  if (!count) return () => false;
+  const n = Math.max(1, Math.min(4000, Math.ceil(count / 4))), size = Math.max(1, (hi - lo + 1) / n);
+  const bands = Array.from({ length: n }, () => []);
+  for (const p of region) for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const a = p[i], b = p[j];
+    if (a.Y === b.Y) continue;
+    const k1 = Math.floor((Math.max(a.Y, b.Y) - lo) / size);
+    for (let k = Math.floor((Math.min(a.Y, b.Y) - lo) / size); k <= k1; k++) bands[k].push(a, b);
+  }
+  return (x, y) => {
+    const X = x * S, Y = y * S;
+    if (Y < lo || Y > hi) return false;
+    const e = bands[Math.floor((Y - lo) / size)];
+    let odd = false;
+    for (let i = 0; i < e.length; i += 2) {
+      const a = e[i], b = e[i + 1];
+      if ((a.Y > Y) !== (b.Y > Y) && X < (b.X - a.X) * (Y - a.Y) / (b.Y - a.Y) + a.X) odd = !odd;
+    }
+    return odd;
+  };
+}
+
 // ── Passes ───────────────────────────────────────────────────────────────────
 // A pass is { pts, closed }. Closed passes don't repeat their first point.
+
+// Drops points of a loop that are within tol of the line without them.
+function thin(pts, tol) {
+  const n = pts.length;
+  if (n < 5) return pts;
+  let far = 0, fd = 0;
+  for (let i = 1; i < n; i++) { const d = hyp(pts[i].x - pts[0].x, pts[i].y - pts[0].y); if (d > fd) { fd = d; far = i; } }
+  const at = i => pts[i % n], keep = new Set([0, far]), stack = [[0, far], [far, n]];
+  while (stack.length) {
+    const [a, b] = stack.pop(), A = at(a), B = at(b), dx = B.x - A.x, dy = B.y - A.y, l2 = dx * dx + dy * dy || 1;
+    let w = tol, k = -1;
+    for (let i = a + 1; i < b; i++) {
+      const P = at(i), t = Math.max(0, Math.min(1, ((P.x - A.x) * dx + (P.y - A.y) * dy) / l2));
+      const d = hyp(P.x - A.x - t * dx, P.y - A.y - t * dy);
+      if (d > w) { w = d; k = i; }
+    }
+    if (k > 0) { keep.add(k); stack.push([a, k], [k, b]); }
+  }
+  return pts.filter((_, i) => keep.has(i));
+}
 
 // Rings from the wall inward: the first one IS the wall pass.
 export function ringPasses(centers, step, climb = true) {
   const passes = [];
-  for (let k = 0; k < 2000; k++) {
-    const ring = insetRegion(centers, k * step);
+  // Measure from a recent ring, not the original outline: far from the wall the
+  // original's detail is long gone but would still cost time in every ring.
+  let base = centers, from = 0;
+  for (let k = 0; k < 5000; k++) {
+    const ring = insetRegion(base, (k - from) * step);
     if (!ring.length) break;
+    if (k - from === 4) { base = Clipper.CleanPolygons(ring, 0.003 * S).filter(q => q.length > 2); from = k; }
     for (const p of ring) {
-      const pts = fromPath(p);
+      // The wall pass keeps every point; rings out in the open don't need to.
+      const pts = k ? thin(fromPath(p), Math.min(0.02, step * 0.05)) : fromPath(p);
       // CCW outer edges and CW holes both have the wall on their right.
       passes.push({ pts: climb === false ? pts.reverse() : pts, closed: true, level: k });
     }
@@ -182,16 +233,22 @@ export function cutPath(moves, path, start, z, from, { ramp = 0, feed, plunge, k
  */
 export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, plunge, toolR, entry = 'plunge', ramp = 3, helixR = 0, insideOut = false, alternate = false }) {
   if (!passes.length) return;
-  const okArea = insetRegion(centers, -0.01);
+  const inside = containsTest(insetRegion(centers, -0.01));
   const reach = toolR * 2 * 1.2;
   const canSlide = (a, b) => {
     const d = hyp(b.x - a.x, b.y - a.y);
     if (d > reach) return false;
     const n = Math.max(2, Math.ceil(d / (toolR * 0.2)));
-    for (let i = 0; i <= n; i++) if (!regionContains(okArea, a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false;
+    for (let i = 0; i <= n; i++) if (!inside(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false;
     return true;
   };
-  const items = passes.map(p => ({ ...p, path: measured(p.pts, p.closed) })).filter(p => p.path.len > 1e-3);
+  const items = passes.map(p => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of p.pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+    return { ...p, path: measured(p.pts, p.closed), x0, y0, x1, y1 };
+  }).filter(p => p.path.len > 1e-3);
+  // Quick test that saves measuring passes that are nowhere near.
+  const boxDist = (it, q) => hyp(Math.max(it.x0 - q.x, 0, q.x - it.x1), Math.max(it.y0 - q.y, 0, q.y - it.y1));
   if (insideOut) items.reverse();
   // Nearest distance along a pass to a point; open passes may only be entered at an end.
   const nearest = (it, q) => {
@@ -221,6 +278,7 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
       if (at) {
         let bd = Infinity;
         for (let i = 0; i < left.length; i++) {
+          if (boxDist(left[i], at) >= Math.min(bd, reach + 1e-9)) continue;
           const h = nearest(left[i], at);
           if (h.d < bd && h.d <= reach) {
             const p = left[i].closed ? left[i].path.at(h.s) : (h.flip ? left[i].pts[left[i].pts.length - 1] : left[i].pts[0]);
@@ -246,7 +304,7 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
       if (entry === 'helical' && helixR > 0) {
         const r = Math.min(helixR, toolR * 0.9);
         // The helix is cut around the start point, if it fits.
-        const fits = [0, 1, 2, 3, 4, 5, 6, 7].every(k => regionContains(okArea, p.x + r * Math.cos(k * Math.PI / 4), p.y + r * Math.sin(k * Math.PI / 4)));
+        const fits = [0, 1, 2, 3, 4, 5, 6, 7].every(k => inside(p.x + r * Math.cos(k * Math.PI / 4), p.y + r * Math.sin(k * Math.PI / 4)));
         if (fits) {
           moves.push({ type: 'rapid', x: p.x + r, y: p.y, z: safeZ });
           moves.push({ type: 'feed', x: p.x + r, y: p.y, z: prev, f: plunge });
