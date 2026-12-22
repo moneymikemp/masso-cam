@@ -19,6 +19,10 @@ export function commentText(s) {
 // ── Shared move emitter ───────────────────────────────────────────────────────
 
 export function coreGenerate(operations, cfg, hooks) {
+  // Retracts at tool changes and at the end must clear the tallest operation.
+  let highest = -Infinity;
+  for (const op of operations) if (op.enabled && op.type !== 'plasma') for (const m of op.toolpath?.moves || []) if (m.type === 'rapid' && m.z > highest) highest = m.z;
+  if (highest > -Infinity) cfg = { ...cfg, safeZ: Math.max(cfg.safeZ ?? 25, highest), toolChangeZ: Math.max(cfg.toolChangeZ ?? 50, highest) };
   const dec = cfg.units === 'inch' ? 4 : 3;
   const uf  = cfg.units === 'inch' ? 1 / 25.4 : 1;
   const lines = [];
@@ -101,7 +105,7 @@ export function coreGenerate(operations, cfg, hooks) {
           emit(`${n()}${p.join(' ')}`); modalG = 'G3'; break;
         }
         case 'dwell':
-          emit(`${n()}G4 P${move.p}`); break;
+          emit(`${n()}G4 P${hooks.dwellMs ? Math.round(move.p) : +(move.p / 1000).toFixed(3)}`); break; // move.p is ms
         // Plasma: torch on/off around each cut (only the plasma posts define
         // these). torchOn also gets the cut's length, up to its torch_off.
         // The hooks may move Z with their own feed, so G1 and F go out again.
@@ -217,6 +221,7 @@ function pushFooter(arr, { cfg }) {
 // - G4 P in milliseconds
 
 const massoG3Hooks = {
+  dwellMs: true,
   programStart: ({ cfg, n }) => {
     const ls = [
       '%',
@@ -227,7 +232,7 @@ const massoG3Hooks = {
       `${n()}G90 G17 G94`,
     ];
     if (cfg.wcs) ls.push(`${n()}${cfg.wcs} (Work offset)`);
-    ls.push('(NOTE: No G43/G49 — Masso handles tool offsets internally)');
+    ls.push('(NOTE: No G43/G49 - Masso handles tool offsets internally)');
     if (cfg.programHeader) { ls.push('', '(--- Custom Header ---)'); cfg.programHeader.split('\n').forEach(l => ls.push(l)); }
     return ls;
   },
@@ -237,7 +242,7 @@ const massoG3Hooks = {
       `${n()}M5 (Spindle off)`,
     ];
     if (cfg.coolant !== 'off') ls.push(`${n()}M9 (Coolant off)`);
-    ls.push(`${n()}T${_resolvedNum} M6 (Tool: ${name || ''})`);
+    ls.push(`${n()}T${_resolvedNum} M6 (Tool: ${commentText(name)})`);
     return ls;
   },
   spindleOn: (rpm, { cfg, n }) => {
@@ -254,7 +259,7 @@ const massoG3Hooks = {
     const ls = [
       `${n()}G0 Z${fmt(cfg.safeZ)}`,
       `${n()}M5`,
-      `${n()}M0 (Install: ${sub.toolDesc || sub.name})`,
+      `${n()}M0 (Install: ${commentText(sub.toolDesc || sub.name)})`,
       `${n()}S${sub.rpm || 18000} M3`,
     ];
     if (cfg.spindleDelay > 0) ls.push(`${n()}G4 P${Math.round(cfg.spindleDelay * 1000)}`);
@@ -304,7 +309,7 @@ const linuxcncHooks = {
     ];
     if (cfg.coolant !== 'off') ls.push(`${n()}M9`);
     ls.push(`${n()}G49 (Cancel tool length comp)`);
-    ls.push(`${n()}T${_resolvedNum} M6 (${name || 'Tool change'})`);
+    ls.push(`${n()}T${_resolvedNum} M6 (${commentText(name) || 'Tool change'})`);
     if (cfg.toolLengthComp) ls.push(`${n()}G43 H${_resolvedNum} (Tool length compensation)`);
     return ls;
   },
@@ -322,7 +327,7 @@ const linuxcncHooks = {
     const ls = [
       `${n()}G0 Z${fmt(cfg.safeZ)}`,
       `${n()}M5`,
-      `${n()}M0 (Install: ${sub.toolDesc || sub.name})`,
+      `${n()}M0 (Install: ${commentText(sub.toolDesc || sub.name)})`,
       `${n()}M3 S${sub.rpm || 18000}`,
     ];
     if (cfg.spindleDelay > 0) ls.push(`${n()}G4 P${cfg.spindleDelay}`);
@@ -369,7 +374,7 @@ const grblHooks = {
   toolChange: ({ _resolvedNum, name }, { cfg, n, fmt }) => [
     `${n()}G0 Z${fmt(cfg.safeZ)}`,
     `${n()}M5`,
-    `${n()}M0 (Manual tool change: T${_resolvedNum} ${name || ''})`,
+    `${n()}M0 (Manual tool change: T${_resolvedNum} ${commentText(name)})`,
   ],
   spindleOn: (rpm, { cfg, n }) => {
     const maxS = cfg.maxSpindleSpeed || 1000;
@@ -383,7 +388,8 @@ const grblHooks = {
   subPassChange: (sub, { cfg, n, fmt }) => [
     `${n()}G0 Z${fmt(cfg.safeZ)}`,
     `${n()}M5`,
-    `${n()}M0 (Change to: ${sub.toolDesc || sub.name})`,
+    `${n()}M0 (Change to: ${commentText(sub.toolDesc || sub.name)})`,
+    ...grblHooks.spindleOn(sub.rpm || 18000, { cfg, n }),
   ],
   programEnd: (ctx) => {
     const { cfg, n, fmt } = ctx;
@@ -420,7 +426,7 @@ const mach3Hooks = {
       `${n()}M5`,
     ];
     if (cfg.coolant !== 'off') ls.push(`${n()}M9`);
-    ls.push(`${n()}T${_resolvedNum} M6 (${name || 'Tool change'})`);
+    ls.push(`${n()}T${_resolvedNum} M6 (${commentText(name) || 'Tool change'})`);
     return ls;
   },
   spindleOn: (rpm, { cfg, n }) => {
@@ -437,7 +443,7 @@ const mach3Hooks = {
     const ls = [
       `${n()}G0 Z${fmt(cfg.safeZ)}`,
       `${n()}M5`,
-      `${n()}M0 (Install: ${sub.toolDesc || sub.name})`,
+      `${n()}M0 (Install: ${commentText(sub.toolDesc || sub.name)})`,
       `${n()}M3 S${sub.rpm || 18000}`,
     ];
     if (cfg.spindleDelay > 0) ls.push(`${n()}G4 P${cfg.spindleDelay}`);

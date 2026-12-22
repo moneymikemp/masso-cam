@@ -18,6 +18,7 @@ function extractSharedNonDepth(params) {
     sharpCornerAngle: params.sharpCornerAngle,
     _tc: {
       tipDia:          tc.tipDia,
+      ballTip:         tc.ballTip,
       angle:           tc.angle,
       leadInStyle:     tc.leadInStyle,
       leadInRampAngle: tc.leadInRampAngle,
@@ -34,6 +35,7 @@ function applySharedNonDepth(targetParams, shared) {
   if (shared.sharpCornerAngle != null) top.sharpCornerAngle = shared.sharpCornerAngle;
   const tc = {};
   if (stc.tipDia          != null) tc.tipDia          = stc.tipDia;
+  if (stc.ballTip         != null) tc.ballTip         = stc.ballTip;
   if (stc.angle           != null) tc.angle           = stc.angle;
   if (stc.leadInStyle     != null) tc.leadInStyle     = stc.leadInStyle;
   if (stc.leadInRampAngle != null) tc.leadInRampAngle = stc.leadInRampAngle;
@@ -603,6 +605,7 @@ function reducer(state, action) {
         gcodeOutput:   '',
         selectedEntityIds: [],
         selectedOperationId: null,
+        projectPath: null, // a new project has no file yet; opening one sets it next
         entityHistory: [],
         entityFuture: [],
         previewEntities: [],
@@ -731,18 +734,18 @@ export function getDefaultParams(type) {
     case 'taperedpocket': return {
       topZ: 0, safeZ: 10, pocketDepth: 5, mirrorX: false,
       passes: {
-        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10, rpm: 24000, feed: 1000, plunge: 300 },
-        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10, rpm: 24000, feed: 1000, plunge: 300, wallStock: 0.254 },
+        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
+        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
         detailEndmill: { enabled: true, toolId: null, diameter: 1.5875, rpm: 18000, feed: 800,  plunge: 300, wallStock: 0.254 },
         bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35,  rpm: 18000, feed: 1500, plunge: 500, wallStock: 0.254 },
       },
     };
     case 'taperedplug': return {
-      topZ: 0, safeZ: 10, pocketDepth: 5, mirrorX: false,
+      topZ: 0, safeZ: 10, pocketDepth: 5, mirror: 'x',
       fitTolerance: 0.127,
       passes: {
-        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10, rpm: 24000, feed: 1000, plunge: 300 },
-        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10, rpm: 24000, feed: 1000, plunge: 300, wallStock: 0.254 },
+        taperContour:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
+        taperCleanup:  { enabled: true, toolId: null, tipDia: 0.5,    angle: 10.18, rpm: 24000, feed: 1000, plunge: 300 },
         detailEndmill: { enabled: true, toolId: null, diameter: 1.5875, rpm: 18000, feed: 800,  plunge: 300, wallStock: 0.254 },
         bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35,  rpm: 18000, feed: 1500, plunge: 500, wallStock: 0.254 },
       },

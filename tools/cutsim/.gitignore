@@ -1,0 +1,5 @@
+sim
+.bundle.cjs
+*.bin
+*.out
+i_dim.json

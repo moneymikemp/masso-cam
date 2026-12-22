@@ -1,16 +1,17 @@
 ﻿// CAM Toolpath Engine - all 2.5D operations
 
-import { offsetPolyline, roundedOffsetPolyline, generatePocketOffsets, generateRestMachiningPasses, generateRasterPasses, polygonArea, isClockwise, clipPolygonToRegion, stripClose, pointInPolygon, differencePolygons, unionPolygons, intersectPolygons } from './offset.js';
+import { offsetPolyline, generateRasterPasses, polygonArea, isClockwise, stripClose, pointInPolygon } from './offset.js';
 import { circleToPoints, arcToPoints, polylineToPoints } from '../dxf/parser.js';
 import { generatePlasma, chainPieces } from './plasmaToolpath.js';
-import { vcarveLoops, buildCenterline } from './vcarveEngine.js';
+import { vcarveLoops, buildCenterline, trimGraph, routeGraph } from './vcarveEngine.js';
+import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids } from './clearing.js';
 
 // â”€â”€ Entry point â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // Centerline of the V-carve shapes, for the Show Skeleton overlay.
 export function computeVCarveMedialAxis(op, entities) {
   if (!op.selectedIds?.length) return { polylines: [] };
-  const { nodes } = buildCenterline(vcarveOutlines(getSelectedEntities(entities, op.selectedIds)).loops);
+  const { nodes } = buildCenterline(closedOutlines(getSelectedEntities(entities, op.selectedIds)).loops);
   const seen = new Set(), polylines = [];
   for (const n of nodes) {
     seen.add(n);
@@ -19,7 +20,28 @@ export function computeVCarveMedialAxis(op, entities) {
   return { polylines };
 }
 
+// Every router toolpath leaves through here, so two rules hold for all of them:
+// the safe height is really above the stock, and rapids never cut corners.
 export function generateToolpath(operation, entities, context = {}) {
+  if (operation.type === 'plasma') return buildToolpath(operation, entities, context);
+  let op = operation, note = null;
+  const p = operation.params || {}, top = p.topZ ?? 0, safe = p.safeZ ?? null;
+  if (safe !== null && safe < top + 1) {
+    const raised = top + 5;
+    op = { ...operation, params: { ...p, safeZ: raised } };
+    note = `Safe Z (${safe}mm) is not above the stock top (${top}mm). Using ${raised}mm for this operation.`;
+  }
+  const r = buildToolpath(op, entities, context);
+  const out = { ...r, moves: squareRapids(r.moves || []) };
+  if (r.subToolpaths) {
+    out.subToolpaths = r.subToolpaths.map(s => ({ ...s, moves: squareRapids(s.moves || []) }));
+    if (r.subToolpaths.length) out.moves = out.subToolpaths.flatMap(s => s.moves);
+  }
+  if (note) out.warnings = [note, ...(r.warnings || [])];
+  return out;
+}
+
+function buildToolpath(operation, entities, context) {
   const { type } = operation;
   switch (type) {
     case 'contour':   return generateContour(operation, entities);
@@ -57,491 +79,275 @@ export function computeAutoTabPositions(tabCount) {
   return Array.from({ length: tabCount }, (_, i) => (i + 0.5) / tabCount);
 }
 
-// Insert hold-down tab Z-lifts into one Z-pass around a closed contour.
-//
-// Assumes the caller has already moved to pts[0] at cutZ (via plunge or ramp).
-// Returns feed moves covering pts[1]â€¦pts[n-1]â€¦close-to-pts[0], with Z shaped
-// by tabProfile: 'flat' (step plateau), 'dmd' (sinÂ² curve), 'triangle' (ramp).
-//
-// tabTValues : t âˆˆ [0,1) â€” arc-fraction positions of tab centres
-// tabTopZ    : Z of tab top surface = floorZ + tabHeight  (must be > cutZ)
-function insertTabsIntoContour(contourPts, cutZ, tabTopZ, tabWidth, tabTValues, feedRate, tabProfile) {
-  tabProfile = tabProfile || 'flat';
-  const pts = stripClose([...contourPts]);
-  const n   = pts.length;
+// ── Contour ─────────────────────────────────────────────────────────────────
 
-  // Arc-length table: cumLen[i] = arc distance from pts[0] to pts[i % n]
-  const cumLen = [0];
-  for (let i = 0; i < n; i++) {
-    const a = pts[i], b = pts[(i + 1) % n];
-    cumLen.push(cumLen[i] + Math.hypot(b.x - a.x, b.y - a.y));
-  }
-  const totalLen = cumLen[n];
-
-  // Bail when tabs are not meaningful
-  if (totalLen < 1e-6 || !tabTValues.length || tabTopZ <= cutZ + 1e-6) {
-    const m = [];
-    for (let i = 1; i < n; i++) m.push({ type: 'feed', x: pts[i].x, y: pts[i].y, z: cutZ, f: feedRate });
-    m.push({ type: 'feed', x: pts[0].x, y: pts[0].y, z: cutZ, f: feedRate });
-    return m;
-  }
-
-  // Interpolate XY at arc-length s
-  function ptAtS(s) {
-    if (s >= totalLen - 1e-9) return { ...pts[0] };
-    for (let i = 0; i < n; i++) {
-      if (s <= cumLen[i + 1] + 1e-9) {
-        const d = cumLen[i + 1] - cumLen[i];
-        const t = d > 1e-9 ? (s - cumLen[i]) / d : 0;
-        const a = pts[i], b = pts[(i + 1) % n];
-        return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
-      }
-    }
-    return { ...pts[0] };
-  }
-
-  if (tabProfile === 'flat') {
-    // Convert t-values â†’ sorted entering/leaving arc-length events.
-    // Tabs that straddle the seam (s = 0 / totalLen) are nudged inward.
-    const tabBounds = [];
-    for (const t of tabTValues) {
-      const center = ((t % 1) + 1) % 1 * totalLen;
-      const s0     = Math.max(1e-9,            center - tabWidth / 2);
-      const s1     = Math.min(totalLen - 1e-9, center + tabWidth / 2);
-      if (s1 - s0 > 1e-6) {
-        tabBounds.push({ s: s0, entering: true  });
-        tabBounds.push({ s: s1, entering: false });
-      }
-    }
-    tabBounds.sort((a, b) => a.s - b.s);
-
-    const moves = [];
-    let curZ  = cutZ;
-    let tbIdx = 0;
-
-    function walkTo(s) {
-      while (tbIdx < tabBounds.length && tabBounds[tbIdx].s <= s + 1e-9) {
-        const ev = tabBounds[tbIdx++];
-        const tp = ptAtS(ev.s);
-        moves.push({ type: 'feed', x: tp.x, y: tp.y, z: curZ,   f: feedRate }); // arrive at transition XY
-        curZ = ev.entering ? tabTopZ : cutZ;
-        moves.push({ type: 'feed', x: tp.x, y: tp.y, z: curZ,   f: feedRate }); // lift or drop
-      }
-      const pt = ptAtS(s);
-      moves.push({ type: 'feed', x: pt.x, y: pt.y, z: curZ, f: feedRate });
-    }
-
-    for (let i = 1; i <= n; i++) walkTo(i < n ? cumLen[i] : totalLen);
-    return moves;
-  }
-
-  // Profiled tab: DMD Curve (sinÂ²) or Triangle
-  const tabH = tabTopZ - cutZ;
-
-  function profileZ(d, w) {
-    const frac = Math.max(0, Math.min(1, d / w));
-    if (tabProfile === 'dmd') {
-      const s = Math.sin(Math.PI * frac);
-      return cutZ + tabH * s * s;
-    }
-    // triangle
-    return cutZ + tabH * (frac <= 0.5 ? 2 * frac : 2 * (1 - frac));
-  }
-
-  const tabIntervals = [];
-  for (const t of tabTValues) {
-    const center = ((t % 1) + 1) % 1 * totalLen;
-    const s0 = Math.max(1e-9,            center - tabWidth / 2);
-    const s1 = Math.min(totalLen - 1e-9, center + tabWidth / 2);
-    if (s1 - s0 > 1e-6) tabIntervals.push({ s0, s1 });
-  }
-  tabIntervals.sort((a, b) => a.s0 - b.s0);
-
-  const SAMPLE_STEP = 0.25; // mm between profile samples
-  const moves = [];
-  let cur   = 0;
-  let tiIdx = 0;
-
-  function emit(s, z) {
-    const pt = ptAtS(s);
-    moves.push({ type: 'feed', x: pt.x, y: pt.y, z, f: feedRate });
-  }
-
-  function advanceTo(sTarget) {
-    while (tiIdx < tabIntervals.length && tabIntervals[tiIdx].s0 < sTarget - 1e-9) {
-      const ti = tabIntervals[tiIdx];
-      if (cur < ti.s0 - 1e-9) { emit(ti.s0, cutZ); cur = ti.s0; }
-      const w = ti.s1 - ti.s0;
-      const nSamples = Math.max(4, Math.ceil(w / SAMPLE_STEP));
-      for (let k = 1; k <= nSamples; k++) {
-        const s = ti.s0 + (k / nSamples) * w;
-        emit(s, profileZ(s - ti.s0, w));
-      }
-      cur = ti.s1;
-      tiIdx++;
-    }
-    if (cur < sTarget - 1e-9) { emit(sTarget, cutZ); cur = sTarget; }
-  }
-
-  for (let i = 1; i <= n; i++) advanceTo(i < n ? cumLen[i] : totalLen);
-  return moves;
-}
-
-// â”€â”€ Contour â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const LEAD_CLEAR = 0.02; // mm — how much an arc lead-in may shave the wall
 
 function generateContour(op, entities) {
   const moves = [], warnings = [];
   const p = op.params;
   const toolR = (p.toolDiameter || 6.35) / 2;
-  // cutSide: 'outside' = expand outward (negative dist), 'inside' = shrink inward (positive dist)
   const cutSide = p.cutSide || 'outside';
-  const sign    = cutSide === 'inside' ? 1 : cutSide === 'center' ? 0 : -1;
-  const offset  = sign * (toolR + (p.stockToLeave || 0));
-  const effectiveLeadIn = p.leadInStyle ?? (p.rampEntry ? 'ramp' : 'plunge');
-  const leadInArcR = p.leadInArcRadius || toolR;
-  const safeZ = p.safeZ || 25;
+  const offset = cutSide === 'center' ? 0 : toolR + (p.stockToLeave || 0);
+  const style = p.leadInStyle ?? (p.rampEntry ? 'ramp' : 'plunge');
+  const safeZ = p.safeZ || 25, topZ = p.topZ ?? 0;
+  const feed = p.feedRate || 1500, plunge = p.plungeRate || 500;
 
   const selected = getSelectedEntities(entities, op.selectedIds);
   if (!selected.length) return { moves: [], warnings: ['No entities selected'], contours: [] };
 
-  const tabsEnabled = !!(p.tabs && (p.tabWidth || 0) > 0 && (p.tabHeight || 0) > 0);
-  const floorZ      = (p.topZ ?? 0) - (p.totalDepth || 10);
-  const tabTopZ     = floorZ + (p.tabHeight || 1.5);        // height of material left at tab bottom
-  const tabTValues  = tabsEnabled
+  const tabsOn = !!(p.tabs && (p.tabWidth || 0) > 0 && (p.tabHeight || 0) > 0);
+  const tabTopZ = topZ - (p.totalDepth || 10) + (p.tabHeight || 1.5);
+  const tabTValues = tabsOn
     ? (p.tabMode === 'manual' ? (p.tabPositions || []) : computeAutoTabPositions(p.tabCount || 4))
     : [];
 
-  const contours = []; // stored in toolpath result for canvas visualisation / manual snapping
-
-  for (const entity of selected) {
-    let profile = entityToProfile(entity);
-    if (!profile || profile.length < 2) continue;
-
-    const closed = isEntityClosed(entity);
-    // Normalize closed profiles to CCW so inside/outside offset is unambiguous
-    if (closed && isClockwise(profile)) profile = [...profile].reverse();
-
-    let contourPts = profile;
-
-    if (offset !== 0 && closed) {
-      const offsets = offsetPolyline(profile, offset, true);
-      if (offsets[0]?.length >= 3) contourPts = offsets[0];
+  const { loops, openPaths } = closedOutlines(selected);
+  const paths = []; // { pts, closed, wall }
+  for (const loop of loops) {
+    const ccw = isClockwise(loop) ? [...loop].reverse() : loop;
+    if (offset === 0) { paths.push({ pts: stripClose([...ccw]), closed: true }); continue; }
+    const rings = offsetPolyline(ccw, cutSide === 'inside' ? offset : -offset, true).filter(r => r.length >= 4);
+    if (!rings.length) {
+      warnings.push(`Skipped a shape the ${(toolR * 2).toFixed(2)}mm tool does not fit inside`);
+      continue;
     }
-    if (p.climb === false) contourPts = [...contourPts].reverse();
-    // For p.climb === 'both', contourPts stays in climb (CCW) direction; direction alternates per pass.
+    for (const r of (cutSide === 'inside' ? rings : rings.slice(0, 1))) paths.push({ pts: stripClose([...r]), closed: true, wall: ccw });
+  }
+  for (const o of openPaths) paths.push({ pts: o, closed: false });
+  if (openPaths.length && cutSide !== 'center') {
+    warnings.push(`${openPaths.length} open line${openPaths.length > 1 ? 's' : ''} cut on the line: ${cutSide} needs a closed shape`);
+  }
 
-    if (closed) contours.push(stripClose([...contourPts]));
+  const contours = [];
+  const levels = buildZPasses(topZ, p.totalDepth || 10, p.depthPerPass || 3);
+  for (const { pts: ccwPts, closed, wall } of paths) {
+    // Climb keeps the material on the right: CCW inside a shape, CW around the outside.
+    const wantCCW = (cutSide !== 'outside') === (p.climb !== false);
+    const pts = closed && !wantCCW ? [...ccwPts].reverse() : ccwPts;
+    if (closed) contours.push(pts);
+    const fwd = measured(pts, closed);
+    if (!(fwd.len > 1e-3)) continue;
+    const back = p.climb === 'both' ? measured([pts[0], ...pts.slice(1).reverse()], closed) : null;
+    let at = null, prev = topZ;
 
-    const passes = buildZPasses(p.topZ ?? 0, p.totalDepth || 10, p.depthPerPass || 3);
-    const canArc = closed && contourPts.length > 2;
-    const resolvedLeadIn = (effectiveLeadIn === 'arc' && !canArc) ? 'plunge' : effectiveLeadIn;
+    for (let zi = 0; zi < levels.length; zi++) {
+      const z = levels[zi];
+      const reversed = !!back && zi % 2 === 1;
+      const path = reversed && closed ? back : reversed ? measured([...pts].reverse(), false) : fwd;
+      const tabs = tabsOn && closed && z < tabTopZ - 1e-6
+        ? tabHeights(path.len, reversed ? tabTValues.map(t => 1 - t) : tabTValues, p.tabWidth || 6, tabTopZ, z, p.tabProfile || 'flat', toolR)
+        : null;
 
-    for (let zi = 0; zi < passes.length; zi++) {
-      const z = passes[zi];
-      // For 'both': odd passes reverse direction while keeping the same start point (P0) so
-      // keepDown transitions are seamless â€” the closed loop always returns to P0.
-      const passProfile = (p.climb === 'both' && zi % 2 === 1 && contourPts.length > 1)
-        ? [contourPts[0], ...[...contourPts].slice(1).reverse()]
-        : contourPts;
-
-      if (zi === 0 || !p.keepDown || !closed) {
-        moves.push(...buildLeadIn(passProfile, p.topZ ?? 0, z, safeZ, resolvedLeadIn, p.rampAngle || 3, leadInArcR, p.feedRate || 1500, p.plungeRate || 500, cutSide));
-      } else {
-        // Keep down: tool is at passProfile[0] (always contourPts[0]) â€” just plunge deeper
-        moves.push({ type: 'feed', x: passProfile[0].x, y: passProfile[0].y, z, f: p.plungeRate || 500 });
+      let start = 0, lead = null;
+      if (style === 'arc' && closed) {
+        lead = arcLead(path, cutSide, p.leadInArcRadius || toolR, wall, offset);
+        if (lead) start = lead.s;
       }
-
-      const useTabsThisPass = tabsEnabled && closed && tabTValues.length > 0 && z < tabTopZ - 1e-6;
-
-      if (useTabsThisPass) {
-        moves.push(...insertTabsIntoContour(passProfile, z, tabTopZ, p.tabWidth || 6, tabTValues, p.feedRate || 1500, p.tabProfile || 'flat'));
-      } else {
-        for (let i = 1; i < passProfile.length; i++) {
-          moves.push({ type: 'feed', x: passProfile[i].x, y: passProfile[i].y, z, f: p.feedRate || 1500 });
-        }
-        if (closed) {
-          moves.push({ type: 'feed', x: passProfile[0].x, y: passProfile[0].y, z, f: p.feedRate || 1500 });
+      const s0 = path.at(start);
+      const stayDown = p.keepDown && closed && at && Math.hypot(at.x - s0.x, at.y - s0.y) < 1e-6 && !lead;
+      if (!stayDown) {
+        if (at) moves.push({ type: 'rapid', x: at.x, y: at.y, z: safeZ });
+        if (lead) {
+          moves.push({ type: 'rapid', x: lead.pts[0].x, y: lead.pts[0].y, z: safeZ });
+          moves.push({ type: 'feed', x: lead.pts[0].x, y: lead.pts[0].y, z, f: plunge });
+          for (const q of lead.pts.slice(1)) moves.push({ type: 'feed', x: q.x, y: q.y, z, f: feed });
+        } else {
+          moves.push({ type: 'rapid', x: s0.x, y: s0.y, z: safeZ });
         }
       }
+      const end = cutPath(moves, path, start, z, lead ? z : prev, {
+        ramp: style === 'ramp' ? (p.rampAngle || 3) : 0, feed, plunge,
+        keepAbove: tabs?.zAt, stops: tabs?.stops,
+      });
+      at = path.at(end);
+      prev = z;
     }
-    moves.push({ type: 'rapid', x: contourPts[0].x, y: contourPts[0].y, z: p.safeZ || 25 });
+    if (at) moves.push({ type: 'rapid', x: at.x, y: at.y, z: safeZ });
   }
   return { moves, warnings, contours, tabTValues };
 }
 
-// Reorder passes so each next pass starts closest to where the previous one ended.
-// This minimises rapid travel without reversing individual passes (which would
-// flip climb/conventional direction).
-function sortPassesByProximity(passes) {
-  if (passes.length <= 1) return passes;
-  const used = new Uint8Array(passes.length);
-  const result = [];
-  let cx = passes[0][0].x, cy = passes[0][0].y;
-  for (let n = 0; n < passes.length; n++) {
-    let best = -1, bestD = Infinity;
-    for (let i = 0; i < passes.length; i++) {
-      if (used[i]) continue;
-      const d = Math.hypot(passes[i][0].x - cx, passes[i][0].y - cy);
-      if (d < bestD) { bestD = d; best = i; }
+// Holding tabs along a closed path: the height to stay above at distance s.
+// The tool cuts a radius ahead of and behind its center, so it has to rise that
+// much sooner and drop that much later to leave `width` of actual wood.
+function tabHeights(len, tValues, width, topZ, cutZ, profile, toolR) {
+  const w = Math.min(width + toolR * 2, len * 0.9);
+  const mids = tValues.map(t => (((t % 1) + 1) % 1) * len);
+  const EDGE = 0.001; // flat tabs step up over this distance
+  const zAt = s => {
+    let z = cutZ;
+    for (const m of mids) {
+      let d = Math.abs((((s - m) % len) + len) % len);
+      d = Math.min(d, len - d);
+      if (d > w / 2 + EDGE / 2) continue;
+      const f = Math.min(1, Math.max(0, (w / 2 - d) / Math.max(0.01, w / 2 - toolR))); // 0 at the edge, 1 in the middle
+      const k = profile === 'flat' ? 1 : profile === 'dmd' ? Math.sin(Math.PI * f / 2) ** 2 : f;
+      z = Math.max(z, cutZ + (topZ - cutZ) * k);
     }
-    used[best] = 1;
-    result.push(passes[best]);
-    const last = passes[best][passes[best].length - 1];
-    cx = last.x; cy = last.y;
+    return z;
+  };
+  const stops = [];
+  for (let lap = 0; lap < 200; lap++) for (const m of mids) {
+    const a = lap * len + m - w / 2, b = a + w;
+    if (profile === 'flat') stops.push(a - EDGE, a, b, b + EDGE);
+    else { const n = Math.max(8, Math.ceil(w / 0.25)); for (let i = 0; i <= n; i++) stops.push(a + w * i / n); }
   }
-  return result;
+  return { zAt, stops };
 }
 
-// â”€â”€ Pocket â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// A quarter-circle entry from the waste side, placed on the longest straight
+// run so it never swings into a corner. Shrinks to fit; null if none does.
+function arcLead(path, cutSide, radius, wall, clearance) {
+  let best = null;
+  const marks = [0, ...path.between(0, path.len), path.len];
+  for (let i = 1; i < marks.length; i++) if (!best || marks[i] - marks[i - 1] > best.l) best = { l: marks[i] - marks[i - 1], s: (marks[i] + marks[i - 1]) / 2 };
+  const P = path.at(best.s), Q = path.at(best.s + Math.min(0.05, best.l / 4)), l = Math.hypot(Q.x - P.x, Q.y - P.y) || 1;
+  const tx = (Q.x - P.x) / l, ty = (Q.y - P.y) / l;
+  for (let R = radius, k = 0; k < 5; k++, R /= 2) {
+    for (const side of [1, -1]) { // 1: waste on the left
+      const cx = P.x - side * ty * R, cy = P.y + side * tx * R;
+      const pts = [];
+      for (let i = 0; i <= 12; i++) {
+        const a = (i / 12 - 1) * Math.PI / 2;
+        pts.push({ x: cx + side * ty * R * Math.cos(a) + tx * R * Math.sin(a), y: cy - side * tx * R * Math.cos(a) + ty * R * Math.sin(a) });
+      }
+      const ok = !wall || pts.every(q => pointInPolygon(q, wall) === (cutSide === 'inside') && distToOutline(q, wall) >= clearance - LEAD_CLEAR);
+      if (ok) return { s: best.s, pts };
+    }
+  }
+  return null;
+}
+
+function distToOutline(q, poly) {
+  let best = Infinity;
+  for (let i = 0, n = poly.length; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(a.x + t * dx - q.x, a.y + t * dy - q.y));
+  }
+  return best;
+}
+
+// ── Pocket ──────────────────────────────────────────────────────────────────
+
+// Area to clear: inside the shapes, or (boss mode) everything around them out
+// to the boundary or stock.
+function clearingArea(op, entities, context, selected, toolR) {
+  const p = op.params;
+  const { loops, openPaths } = closedOutlines(selected);
+  const warnings = [];
+  if (openPaths.length) warnings.push(`Ignored ${openPaths.length} open line${openPaths.length > 1 ? 's' : ''}: clearing needs closed shapes`);
+  if (!loops.length) return { warnings: ['No closed shapes selected'] };
+  const shapes = toRegion(loops);
+  if (p.cutSide !== 'outside') return { warnings, area: shapes, centersFor: r => insetRegion(shapes, r) };
+  let bound = getStockBoundary(context, op, context.allEntities);
+  if (!bound) {
+    const b = getEntityBounds(selected), m = toolR * 6;
+    bound = [{ x: b.minX - m, y: b.minY - m }, { x: b.maxX + m, y: b.minY - m }, { x: b.maxX + m, y: b.maxY + m }, { x: b.minX - m, y: b.maxY + m }];
+    warnings.push('No stock size or boundary set: clearing three tool widths around the shape');
+  }
+  const outer = toRegion([bound]);
+  return { warnings, area: subtractRegion(outer, shapes), centersFor: r => subtractRegion(outer, insetRegion(shapes, -r)) };
+}
 
 function generatePocket(op, entities, context = {}) {
-  const moves = [], warnings = [];
-  const p = op.params;
-  const toolDia = p.toolDiameter || 6.35;
-  const toolR = toolDia / 2;
-  const stepover = p.stepover || 0.45;
-  const safeZ = p.safeZ || 25;
-  const topZ = p.topZ ?? 0;
-  const feedRate = p.feedRate || 1500;
-  const plungeRate = p.plungeRate || 500;
-  const leadInStyle = p.leadInStyle || 'plunge';
-  const leadInArcR  = p.leadInArcRadius != null ? p.leadInArcRadius : (leadInStyle === 'helical' ? toolR * 0.5 : toolR);
-
-  const selected = getSelectedEntities(entities, op.selectedIds);
-  if (!selected.length) return { moves: [], warnings: ['No entities selected'] };
-
-  // Build profiles: chain individual LINE/ARC segments into one closed polygon
-  // when the selection consists of disconnected segments rather than a polyline.
-  const profiles = buildPocketProfiles(selected);
-
-  if (!profiles.length) return { moves: [], warnings: ['No valid closed entities selected'] };
-
-  // Largest polygon = outer boundary; anything smaller inside it = island
-  profiles.sort((a, b) => polygonArea(b) - polygonArea(a));
-  // Normalise to CCW so a positive inset offset always shrinks inward
-  const outerProfile = isClockwise(profiles[0]) ? [...profiles[0]].reverse() : profiles[0];
-  const islandProfiles = profiles.slice(1);
-
-  if (islandProfiles.length > 0) {
-    warnings.push(`${islandProfiles.length} island(s) detected`);
-  }
-
-  if (polygonArea(outerProfile) < toolR * toolR * Math.PI) {
-    warnings.push(`Pocket too small for tool diameter ${toolDia}mm`);
-    return { moves, warnings };
-  }
-
-  // Expand each island outward by toolR to get the exclusion zone the tool
-  // centre must stay outside of.  For a CCW polygon positive offset = inward,
-  // so expand outward with -toolR (after normalising to CCW).
-  const islandExclusions = islandProfiles.map((island) => {
-    const ccw = isClockwise(island) ? [...island].reverse() : island;
-    const expanded = offsetPolyline(ccw, -toolR, true)[0];
-    return (expanded && expanded.length >= 3) ? expanded : ccw;
-  });
-  const hasIslands = islandExclusions.length > 0;
-  if (hasIslands && p.cutSide !== 'outside') {
-    const chkOffset = toolR + (p.finishPass ? (p.finishAllowance || 0.2) : 0);
-    const chkBound = offsetPolyline(outerProfile, chkOffset, true)[0] ?? null;
-    warnNarrowGaps(islandExclusions, chkBound, toolR, warnings);
-  }
-
-  const zPasses = buildZPasses(topZ, p.totalDepth || 10, p.depthPerPass || 3);
-
-  for (const z of zPasses) {
-    let clearPasses;
-
-    if (p.cutSide === 'outside') {
-      // Outside (boss) mode: expand outward from the profile, clipped to boundary
-      clearPasses = [];
-      const step = toolR * 2 * stepover;
-      const clipBound = getStockBoundary(context, op, context.allEntities);
-
-      for (let i = 0, dist = toolR; i < 200; i++, dist += step) {
-        const rawRings = offsetPolyline(outerProfile, -dist, true); // negative = expand outward
-        let any = false;
-        for (const rawRing of rawRings) {
-          if (!rawRing || rawRing.length < 3 || polygonArea(rawRing) < step * step * 0.5) continue;
-          const ringPts = stripClose([...rawRing]);
-          const clippedRings = clipBound ? clipPolygonToRegion(ringPts, clipBound) : [ringPts];
-          for (const clipped of clippedRings) {
-            if (!clipped || clipped.length < 3) continue;
-            clearPasses.push([...clipped, clipped[0]]);
-            any = true;
-          }
-        }
-        if (!any) break;
-      }
-      if (!clearPasses.length) warnings.push('No outside clearing passes generated');
-    } else {
-      const boundaryOffset = toolR + (p.finishPass ? (p.finishAllowance || 0.2) : 0);
-      const boundary = offsetPolyline(outerProfile, boundaryOffset, true)[0];
-      if (!boundary || boundary.length < 4 || polygonArea(boundary) < toolR * toolR) {
-        warnings.push('Shape too small for pocket after tool offset');
-        continue;
-      }
-      clearPasses = p.restMachining && (p.previousToolDiameter || 0) > 0
-        ? generateRestMachiningPasses(outerProfile, toolR, p.previousToolDiameter / 2, stepover, islandExclusions)
-        : generatePocketOffsets(boundary, toolR, stepover, islandExclusions);
-      if (clearPasses.length === 0 && islandExclusions.length === 0) {
-        warnings.push('No clearing passes generated - pocket may be too small');
-      }
-    }
-
-    const sortedPasses = p.startFromCenter ? [...clearPasses].reverse() : clearPasses;
-    const directedPasses = p.climb === false ? sortedPasses.map(pass => [...pass].reverse()) : sortedPasses;
-    const orderedPasses = sortPassesByProximity(directedPasses);
-
-    if (orderedPasses.length > 0) {
-      const pocketCutSide = p.cutSide === 'outside' ? 'outside' : 'inside';
-      moves.push(...buildLeadIn(orderedPasses[0], topZ, z, safeZ, leadInStyle, p.rampAngle || 3, leadInArcR, feedRate, plungeRate, pocketCutSide));
-
-      let lastPassX = null, lastPassY = null;
-      for (let pi = 0; pi < orderedPasses.length; pi++) {
-        // For 'both': alternate climb/conventional on each successive ring pass
-        const pass = (p.climb === 'both' && pi % 2 === 1) ? [...orderedPasses[pi]].reverse() : orderedPasses[pi];
-        if (!pass || pass.length < 2) continue;
-        if (pi === 0) {
-          // buildLeadIn left us near pass start inside the already-cut area â€” short hop is safe
-          moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: z + 0.5 });
-        } else if (hasIslands && !p.keepDown) {
-          // Two-step retract: lift Z straight up at current XY first, then traverse at
-          // safeZ. A single diagonal rapid (simultaneous XYZ) would have the tool below
-          // topZ while crossing island walls, risking a gouge.
-          if (lastPassX !== null) moves.push({ type: 'rapid', x: lastPassX, y: lastPassY, z: safeZ });
-          moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: safeZ });
-        } else {
-          // No islands: concentric rings share the floor, z+0.5 is always safe.
-          moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: z + 0.5 });
-        }
-        moves.push({ type: 'feed', x: pass[0].x, y: pass[0].y, z, f: plungeRate });
-        for (let i = 1; i < pass.length; i++) {
-          moves.push({ type: 'feed', x: pass[i].x, y: pass[i].y, z, f: feedRate });
-        }
-        lastPassX = pass[pass.length - 1].x;
-        lastPassY = pass[pass.length - 1].y;
-      }
-    }
-
-    // Finish pass: trace the pocket wall (inside mode) or boss perimeter (outside mode)
-    if (p.finishPass) {
-      const finSign = p.cutSide === 'outside' ? -1 : 1;
-      const finBoundary = offsetPolyline(outerProfile, finSign * toolR, true)[0];
-      if (finBoundary && finBoundary.length >= 3) {
-        moves.push({ type: 'rapid', x: finBoundary[0].x, y: finBoundary[0].y, z: safeZ });
-        moves.push({ type: 'feed', x: finBoundary[0].x, y: finBoundary[0].y, z, f: plungeRate });
-        for (let i = 1; i < finBoundary.length; i++) {
-          moves.push({ type: 'feed', x: finBoundary[i].x, y: finBoundary[i].y, z, f: feedRate * 0.7 });
-        }
-        moves.push({ type: 'feed', x: finBoundary[0].x, y: finBoundary[0].y, z, f: feedRate * 0.7 });
-      }
-    }
-  }
-
-  moves.push({ type: 'rapid', x: outerProfile[0].x, y: outerProfile[0].y, z: safeZ });
-  return { moves, warnings };
-}
-
-// â”€â”€ Adaptive â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-function generateAdaptive(op, entities, context = {}) {
-  const moves = [], warnings = [];
   const p = op.params;
   const toolR = (p.toolDiameter || 6.35) / 2;
-  const stepover = p.stepover || 0.35;
-  const safeZ = p.safeZ || 25;
-  const leadInStyle = p.leadInStyle || 'ramp';
-  const leadInArcR  = p.leadInArcRadius != null ? p.leadInArcRadius : (leadInStyle === 'helical' ? toolR * 0.5 : toolR);
-  const trochR = toolR * (p.optimalLoad || 0.3);
-
-  warnings.push('Adaptive: trochoidal approximation');
-
+  const topZ = p.topZ ?? 0, safeZ = p.safeZ || 25;
+  const feed = p.feedRate || 1500, plunge = p.plungeRate || 500;
   const selected = getSelectedEntities(entities, op.selectedIds);
   if (!selected.length) return { moves: [], warnings: ['No entities selected'] };
+  const { area, centersFor, warnings } = clearingArea(op, entities, context, selected, toolR);
+  if (!area) return { moves: [], warnings };
 
-  // Build profiles and separate outer boundary from islands (same approach as pocket)
-  const profiles = buildPocketProfiles(selected);
-  if (!profiles.length) return { moves: [], warnings: ['No valid closed entities selected'] };
-  profiles.sort((a, b) => polygonArea(b) - polygonArea(a));
+  const step = Math.max(0.05, toolR * 2 * Math.min(0.95, p.stepover || 0.45));
+  const finish = !!p.finishPass;
+  const allowance = finish ? (p.finishAllowance ?? 0.2) : 0;
+  const wallCenters = centersFor(toolR);
+  if (!wallCenters.length) return { moves: [], warnings: [...warnings, `Nothing here is wide enough for the ${(toolR * 2).toFixed(2)}mm tool`] };
+  const roughCenters = centersFor(toolR + allowance);
 
-  const profile = isClockwise(profiles[0]) ? [...profiles[0]].reverse() : profiles[0];
-  const islandProfiles = profiles.slice(1);
-  if (islandProfiles.length > 0) warnings.push(`${islandProfiles.length} island(s) detected`);
-
-  // Expand islands by (toolR + trochR): toolR keeps the tool edge at the island wall,
-  // the extra trochR ensures the trochoidal arcs never breach the island boundary.
-  const islandExclusions = islandProfiles.map(island => {
-    const ccw = isClockwise(island) ? [...island].reverse() : island;
-    const expanded = offsetPolyline(ccw, -(toolR + trochR), true)[0];
-    return expanded && expanded.length >= 3 ? expanded : ccw;
-  });
-
-  // Pre-shrink the outer boundary by toolR so the tool center stays inside the profile.
-  // Without this, trochoidal arcs (radius trochR) reach outside the raw profile boundary.
-  const innerBoundary = offsetPolyline(profile, toolR, true)[0];
-  if (islandExclusions.length > 0) warnNarrowGaps(islandExclusions, innerBoundary ?? null, toolR, warnings);
-
-  const passes = buildZPasses(p.topZ ?? 0, p.totalDepth || 15, p.depthPerPass || 5);
-
-  for (const z of passes) {
-    let clearPasses;
-    if (p.cutSide === 'outside') {
-      // Expand outward from profile, clipped to boundary
-      clearPasses = [];
-      const step = toolR * 2 * stepover * 0.8;
-      const clipBound = getStockBoundary(context, op, context.allEntities);
-      for (let i = 0, dist = toolR; i < 200; i++, dist += step) {
-        const rawRings = offsetPolyline(profile, -dist, true);
-        let any = false;
-        for (const rawRing of rawRings) {
-          if (!rawRing || rawRing.length < 3 || polygonArea(rawRing) < step * step * 0.5) continue;
-          const ringPts = stripClose([...rawRing]);
-          const clippedRings = clipBound ? clipPolygonToRegion(ringPts, clipBound) : [ringPts];
-          for (const clipped of clippedRings) {
-            if (!clipped || clipped.length < 3) continue;
-            clearPasses.push([...clipped, clipped[0]]);
-            any = true;
-          }
-        }
-        if (!any) break;
-      }
-    } else {
-      if (!innerBoundary || innerBoundary.length < 3 || polygonArea(innerBoundary) < toolR * toolR) continue;
-      clearPasses = p.restMachining && (p.previousToolDiameter || 0) > 0
-        ? generateRestMachiningPasses(innerBoundary, toolR, p.previousToolDiameter / 2, stepover * 0.8, islandExclusions)
-        : generatePocketOffsets(innerBoundary, toolR, stepover * 0.8, islandExclusions);
-    }
-    if (!clearPasses.length) continue;
-
-    const adaptRampProfile = clearPasses[clearPasses.length - 1] || profile;
-    const adaptCutSide = p.cutSide === 'outside' ? 'outside' : 'inside';
-    moves.push(...buildLeadIn(adaptRampProfile, p.topZ ?? 0, z, safeZ, leadInStyle, p.rampAngle || 2, leadInArcR, p.feedRate || 2000, p.plungeRate || 500, adaptCutSide));
-
-    const arcDir = p.climb === false ? -1 : 1;
-    const passOrder = p.climb === false ? clearPasses : [...clearPasses].reverse();
-    for (let pi = 0; pi < passOrder.length; pi++) {
-      const pass = passOrder[pi];
-      if (!pass || pass.length < 2) continue;
-      // Retract and reposition between passes so the tool never traverses island
-      // material or uncut stock at cutting depth when moving to the next ring.
-      if (pi > 0) {
-        moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: safeZ });
-        moves.push({ type: 'feed',  x: pass[0].x, y: pass[0].y, z, f: p.plungeRate || 500 });
-      }
-      for (let i = 0; i < pass.length - 1; i++) {
-        const pt = pass[i];
-        const next = pass[i + 1];
-        const angle = Math.atan2(next.y - pt.y, next.x - pt.x);
-        for (let t = 0; t <= 1; t += 0.2) {
-          const arcA = angle + arcDir * (Math.PI / 2 + t * Math.PI * 2);
-          moves.push({ type: 'feed', x: pt.x + t * (next.x - pt.x) + Math.cos(arcA) * trochR, y: pt.y + t * (next.y - pt.y) + Math.sin(arcA) * trochR, z, f: p.feedRate || 2000 });
-        }
-      }
-    }
+  let passes = ringPasses(roughCenters, step, p.climb);
+  let wallPasses = finish ? ringPasses(wallCenters, 1e6, p.climb) : [];
+  if (p.restMachining && p.previousToolDiameter > 0) {
+    const prevR = p.previousToolDiameter / 2;
+    const need = insetRegion(subtractRegion(area, sweptRegion(centersFor(prevR), prevR)), 0.01);
+    passes = passesNear(passes, need, toolR);
+    wallPasses = passesNear(wallPasses, need, toolR);
+    if (!passes.length && !wallPasses.length) return { moves: [], warnings: [...warnings, 'The previous tool already reached everything this tool can'] };
   }
-  moves.push({ type: 'rapid', x: profile[0].x, y: profile[0].y, z: safeZ });
+  // Rounded corners are normal; only report strips and necks the tool can't enter.
+  const missed = regionArea(insetRegion(subtractRegion(area, sweptRegion(wallCenters, toolR)), toolR * 0.25));
+  if (missed > 0.01) warnings.push('Some areas are too narrow for this tool and are left uncut');
+
+  const moves = [];
+  const levels = buildZPasses(topZ, p.totalDepth || 10, p.depthPerPass || 3);
+  const style = p.leadInStyle || 'plunge';
+  const common = { topZ, safeZ, plunge, toolR, entry: style === 'arc' ? 'ramp' : style, ramp: p.rampAngle || 3, helixR: p.leadInArcRadius ?? toolR * 0.5 };
+  emitPasses(moves, passes, roughCenters, { ...common, levels, feed, insideOut: !!p.startFromCenter, alternate: p.climb === 'both' });
+  // The floor is clear by now, so the wall pass goes round at each level too.
+  if (wallPasses.length) emitPasses(moves, wallPasses, wallCenters, { ...common, levels, feed: feed * 0.7 });
   return { moves, warnings };
 }
+
+// ── Adaptive ────────────────────────────────────────────────────────────────
+
+function generateAdaptive(op, entities, context = {}) {
+  const p = op.params;
+  const toolR = (p.toolDiameter || 6.35) / 2;
+  const topZ = p.topZ ?? 0, safeZ = p.safeZ || 25;
+  const feed = p.feedRate || 2000, plunge = p.plungeRate || 500;
+  const selected = getSelectedEntities(entities, op.selectedIds);
+  if (!selected.length) return { moves: [], warnings: ['No entities selected'] };
+  const { area, centersFor, warnings } = clearingArea(op, entities, context, selected, toolR);
+  if (!area) return { moves: [], warnings };
+  warnings.push('Adaptive: trochoidal approximation');
+
+  // The loops swing trochR to each side, so their center line stays that much
+  // further from every wall. A plain pass then finishes the wall.
+  const trochR = toolR * (p.optimalLoad || 0.3);
+  const step = Math.max(0.05, toolR * 2 * Math.min(0.95, p.stepover || 0.35));
+  const wallCenters = centersFor(toolR);
+  if (!wallCenters.length) return { moves: [], warnings: [`Nothing here is wide enough for the ${(toolR * 2).toFixed(2)}mm tool`] };
+  const loopCenters = centersFor(toolR + trochR);
+  let passes = ringPasses(loopCenters, step, p.climb).reverse();
+  let wallPasses = ringPasses(wallCenters, 1e6, p.climb);
+  if (p.restMachining && p.previousToolDiameter > 0) {
+    const prevR = p.previousToolDiameter / 2;
+    const need = insetRegion(subtractRegion(area, sweptRegion(centersFor(prevR), prevR)), 0.01);
+    passes = passesNear(passes, need, toolR);
+    wallPasses = passesNear(wallPasses, need, toolR);
+  }
+
+  const moves = [], dir = p.climb === false ? -1 : 1;
+  let prev = topZ;
+  for (const z of buildZPasses(topZ, p.totalDepth || 15, p.depthPerPass || 5)) {
+    for (const pass of passes) {
+      const path = measured(pass.pts, pass.closed);
+      if (!(path.len > 1e-3)) continue;
+      const a = path.at(0);
+      moves.push({ type: 'rapid', x: a.x, y: a.y, z: safeZ });
+      // Ramp in along the loop, then trochoid round it.
+      const drop = prev - z, need = Math.max(drop / Math.tan((p.rampAngle || 2) * Math.PI / 180), 1);
+      moves.push({ type: 'feed', x: a.x, y: a.y, z: prev, f: plunge });
+      const total = need + path.len, pitch = Math.max(0.2, trochR * 0.6), n = Math.ceil(total / pitch) * 12;
+      for (let i = 1; i <= n; i++) {
+        let s = total * i / n;
+        const zz = s < need ? prev - drop * s / need : z;
+        if (!path.closed) { const w = s % (2 * path.len); s = w > path.len ? 2 * path.len - w : w; }
+        const c = path.at(s), t = dir * i * Math.PI / 6, r = trochR * Math.min(1, i / 12);
+        moves.push({ type: 'feed', x: c.x + Math.cos(t) * r, y: c.y + Math.sin(t) * r, z: zz, f: s < need ? plunge : feed });
+      }
+      const last = moves[moves.length - 1];
+      moves.push({ type: 'rapid', x: last.x, y: last.y, z: safeZ });
+    }
+    emitPasses(moves, wallPasses, wallCenters, { levels: [z], topZ: prev, safeZ, feed, plunge, toolR, entry: 'ramp', ramp: p.rampAngle || 2 });
+    prev = z;
+  }
+  return { moves, warnings };
+}
+
 
 // â”€â”€ Face â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -550,8 +356,6 @@ function generateFace(op, entities) {
   const p = op.params;
   const toolR = (p.toolDiameter || 25.4) / 2;
   const safeZ = p.safeZ || 25;
-  const leadInStyle = p.leadInStyle || 'plunge';
-  const leadInArcR  = p.leadInArcRadius || toolR;
   const selected = getSelectedEntities(entities, op.selectedIds);
   const bounds = selected.length ? getEntityBounds(selected) : { minX: 0, minY: 0, maxX: 100, maxY: 100 };
   const expanded = { minX: bounds.minX - (p.stockLeft || 2), minY: bounds.minY - (p.stockFront || 2), maxX: bounds.maxX + (p.stockRight || 2), maxY: bounds.maxY + (p.stockBack || 2) };
@@ -560,7 +364,8 @@ function generateFace(op, entities) {
   for (const z of passes) {
     const rasterPasses = generateRasterPasses(expanded, p.angle || 0, p.stepover || 0.75, toolR);
     if (!rasterPasses.length) continue;
-    moves.push(...buildLeadIn(rasterPasses[0], p.topZ ?? 0, z, safeZ, leadInStyle, p.rampAngle || 3, leadInArcR, p.feedRate || 3000, p.plungeRate || 800, 'outside'));
+    // Every pass starts clear of the stock, so straight down is safe.
+    moves.push({ type: 'rapid', x: rasterPasses[0][0].x, y: rasterPasses[0][0].y, z: safeZ });
     for (const pass of rasterPasses) {
       moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: z + 0.2 });
       moves.push({ type: 'feed', x: pass[0].x, y: pass[0].y, z, f: (p.feedRate || 3000) * 0.5 });
@@ -621,41 +426,44 @@ function generateDrill(op, entities) {
   return { moves, warnings: [] };
 }
 
-// â”€â”€ Bore â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Bore ────────────────────────────────────────────────────────────────────
+
+// Helix down, then a full lap at the bottom starting where the helix ended.
+function helixDown(moves, c, r, topZ, depth, pitch, dir, feed, bottomFeed) {
+  const turns = depth / pitch, n = Math.max(36, Math.ceil(turns * 36)), end = turns * Math.PI * 2 * dir;
+  for (let i = 1; i <= n; i++) moves.push({ type: 'feed', x: c.x + Math.cos(end * i / n) * r, y: c.y + Math.sin(end * i / n) * r, z: topZ - depth * i / n, f: feed });
+  for (let i = 1; i <= 36; i++) { const a = end + dir * i * Math.PI / 18; moves.push({ type: 'feed', x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r, z: topZ - depth, f: bottomFeed }); }
+}
 
 function generateBore(op, entities) {
-  const moves = [];
+  const moves = [], warnings = [];
   const p = op.params;
   const toolR = (p.toolDiameter || 6.35) / 2;
-  const selected = getSelectedEntities(entities, op.selectedIds);
-
-  for (const entity of selected) {
-    if (entity.type !== 'circle') continue;
-    const { center, radius } = entity;
-    const helixR = radius - toolR;
-    if (helixR <= 0) continue;
-    const targetZ = (p.topZ ?? 0) - Math.abs(p.totalDepth || 20);
-    const turns = Math.abs(p.totalDepth || 20) / (p.helicalPitch || 1.5);
-    const steps = Math.ceil(turns * 36);
-    const dir = p.direction === 'conventional' ? 1 : -1;
-
-    moves.push({ type: 'rapid', x: center.x + helixR, y: center.y, z: p.safeZ || 25 });
-    moves.push({ type: 'rapid', x: center.x + helixR, y: center.y, z: p.topZ ?? 0 });
-
-    for (let i = 1; i <= steps; i++) {
-      const angle = (i / steps) * turns * Math.PI * 2 * dir;
-      const z = (p.topZ ?? 0) - (i / steps) * Math.abs(p.totalDepth || 20);
-      moves.push({ type: 'feed', x: center.x + Math.cos(angle) * helixR, y: center.y + Math.sin(angle) * helixR, z, f: p.feedRate || 600 });
+  const topZ = p.topZ ?? 0, safeZ = p.safeZ || 25, depth = Math.abs(p.totalDepth || 20), feed = p.feedRate || 600;
+  // Climb inside a hole is CCW.
+  const dir = p.direction === 'conventional' ? -1 : 1;
+  for (const entity of getSelectedEntities(entities, op.selectedIds)) {
+    if (entity.type !== 'circle') { warnings.push('Bore: skipped a shape that is not a circle'); continue; }
+    const c = entity.center, wallR = entity.radius - toolR;
+    if (wallR <= 0.01) { warnings.push(`Bore: a ${(entity.radius * 2).toFixed(2)}mm hole is too small for the ${(toolR * 2).toFixed(2)}mm tool`); continue; }
+    // Work outward from the middle so no core is left standing.
+    const radii = [];
+    for (let r = Math.min(wallR, toolR * 0.9); r < wallR - 1e-6; r += toolR * 0.9) radii.push(r);
+    radii.push(wallR);
+    for (const r of radii) {
+      moves.push({ type: 'rapid', x: c.x + r, y: c.y, z: safeZ });
+      moves.push({ type: 'feed', x: c.x + r, y: c.y, z: topZ, f: p.plungeRate || 200 });
+      helixDown(moves, c, r, topZ, depth, p.helicalPitch || 1.5, dir, feed, feed * 0.7);
+      const last = moves[moves.length - 1];
+      const k = Math.max(0, r - Math.min(0.5, r)) / r; // ease off the wall before lifting
+      const off = { x: c.x + (last.x - c.x) * k, y: c.y + (last.y - c.y) * k };
+      moves.push({ type: 'feed', x: off.x, y: off.y, z: topZ - depth, f: feed });
+      moves.push({ type: 'rapid', x: off.x, y: off.y, z: safeZ });
     }
-    for (let i = 0; i <= 36; i++) {
-      const angle = (i / 36) * Math.PI * 2 * dir;
-      moves.push({ type: 'feed', x: center.x + Math.cos(angle) * helixR, y: center.y + Math.sin(angle) * helixR, z: targetZ, f: (p.feedRate || 600) * 0.7 });
-    }
-    moves.push({ type: 'rapid', x: center.x, y: center.y, z: targetZ });
-    moves.push({ type: 'rapid', x: center.x, y: center.y, z: p.safeZ || 25 });
   }
-  return { moves, warnings: [] };
+  return { moves, warnings };
 }
+
 
 // â”€â”€ Circular Pocket â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -741,75 +549,61 @@ function generateEngrave(op, entities) {
   return { moves, warnings: [] };
 }
 
-// â”€â”€ Slot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Slot ────────────────────────────────────────────────────────────────────
 
 function generateSlot(op, entities) {
   const moves = [];
   const p = op.params;
-  const safeZ = p.safeZ || 25;
-  const selected = getSelectedEntities(entities, op.selectedIds);
-
-  for (const entity of selected) {
-    let profile = entityToProfile(entity);
-    if (!profile || profile.length < 2) continue;
-    const baseProfile = p.climb === false ? [...profile].reverse() : profile;
-    const passes = buildZPasses(p.topZ ?? 0, p.totalDepth || 10, p.depthPerPass || 3);
-
-    for (let zi = 0; zi < passes.length; zi++) {
-      const z = passes[zi];
-      // For 'both': alternate direction each depth pass
-      const passProfile = (p.climb === 'both' && zi % 2 === 1) ? [...baseProfile].reverse() : baseProfile;
-      moves.push({ type: 'rapid', x: passProfile[0].x, y: passProfile[0].y, z: safeZ });
-      if (p.rampEntry) {
-        moves.push(...buildRampEntry(passProfile, p.topZ ?? 0, z, p.rampAngle || 3, p.feedRate || 1000, p.plungeRate || 300));
-      } else {
-        moves.push({ type: 'feed', x: passProfile[0].x, y: passProfile[0].y, z, f: p.plungeRate || 300 });
-      }
-      for (let i = 1; i < passProfile.length; i++) {
-        moves.push({ type: 'feed', x: passProfile[i].x, y: passProfile[i].y, z, f: p.feedRate || 1000 });
-      }
-      if (isEntityClosed(entity)) {
-        moves.push({ type: 'feed', x: passProfile[0].x, y: passProfile[0].y, z, f: p.feedRate || 1000 });
-      }
-    }
-    moves.push({ type: 'rapid', x: baseProfile[0].x, y: baseProfile[0].y, z: safeZ });
+  const safeZ = p.safeZ || 25, topZ = p.topZ ?? 0;
+  const { loops, openPaths } = closedOutlines(getSelectedEntities(entities, op.selectedIds));
+  const all = [...loops.map(l => ({ pts: stripClose([...l]), closed: true })), ...openPaths.map(o => ({ pts: o, closed: false }))];
+  for (const { pts: raw, closed } of all) {
+    const base = p.climb === false ? [...raw].reverse() : raw;
+    let at = null, prev = topZ;
+    buildZPasses(topZ, p.totalDepth || 10, p.depthPerPass || 3).forEach((z, zi) => {
+      const path = measured(p.climb === 'both' && zi % 2 === 1 ? [...base].reverse() : base, closed);
+      if (!(path.len > 1e-3)) return;
+      const a = path.at(0);
+      if (at) moves.push({ type: 'rapid', x: at.x, y: at.y, z: safeZ });
+      moves.push({ type: 'rapid', x: a.x, y: a.y, z: safeZ });
+      at = path.at(cutPath(moves, path, 0, z, prev, { ramp: p.rampEntry ? (p.rampAngle || 3) : 0, feed: p.feedRate || 1000, plunge: p.plungeRate || 300 }));
+      prev = z;
+    });
+    if (at) moves.push({ type: 'rapid', x: at.x, y: at.y, z: safeZ });
   }
   return { moves, warnings: [] };
 }
 
-// â”€â”€ Chamfer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Chamfer ─────────────────────────────────────────────────────────────────
 
 function generateChamfer(op, entities) {
-  const moves = [];
+  const moves = [], warnings = [];
   const p = op.params;
-  const chamferDepth = (p.chamferWidth || 1) * Math.tan(((p.chamferAngle || 45) * Math.PI) / 180);
-  const tipZ = (p.topZ ?? 0) - chamferDepth;
-  const selected = getSelectedEntities(entities, op.selectedIds);
-
-  for (const entity of selected) {
-    let profile = entityToProfile(entity);
-    if (!profile || profile.length < 2) continue;
-    const closed = isEntityClosed(entity);
-    if (closed && isClockwise(profile)) profile = [...profile].reverse();
-    const cutSide = p.cutSide || 'outside';
-    const sign = cutSide === 'inside' ? 1 : -1;
-    const tipOffset = sign * ((p.chamferWidth || 1) + (p.stockToLeave || 0));
-    const offsets = offsetPolyline(profile, tipOffset, closed);
-    let contourPts = offsets[0] || profile;
-    if (p.climb === false) contourPts = [...contourPts].reverse();
-
-    moves.push({ type: 'rapid', x: contourPts[0].x, y: contourPts[0].y, z: p.safeZ || 25 });
-    moves.push({ type: 'feed', x: contourPts[0].x, y: contourPts[0].y, z: tipZ, f: p.plungeRate || 300 });
-    for (let i = 1; i < contourPts.length; i++) {
-      moves.push({ type: 'feed', x: contourPts[i].x, y: contourPts[i].y, z: tipZ, f: p.feedRate || 800 });
+  const width = p.chamferWidth || 1, safeZ = p.safeZ || 25;
+  const tipZ = (p.topZ ?? 0) - width * Math.tan(((p.chamferAngle || 45) * Math.PI) / 180);
+  const cutSide = p.cutSide || 'outside', leave = p.stockToLeave || 0;
+  const { loops, openPaths } = closedOutlines(getSelectedEntities(entities, op.selectedIds));
+  const paths = openPaths.map(o => ({ pts: o, closed: false }));
+  for (const loop of loops) {
+    // The tip runs down the edge itself; the bit's flank then reaches exactly
+    // `width` over the top of the part.
+    const ccw = isClockwise(loop) ? [...loop].reverse() : loop;
+    const rings = leave ? offsetPolyline(ccw, cutSide === 'inside' ? leave : -leave, true).filter(r => r.length >= 4) : [ccw];
+    if (!rings.length) warnings.push('Chamfer: a shape is too small for this stock to leave');
+    for (const r of rings) {
+      const pts = stripClose([...r]);
+      paths.push({ pts: (cutSide === 'inside') === (p.climb !== false) ? pts : pts.reverse(), closed: true });
     }
-    if (closed) {
-      moves.push({ type: 'feed', x: contourPts[0].x, y: contourPts[0].y, z: tipZ, f: p.feedRate || 800 });
-    }
-    moves.push({ type: 'rapid', x: contourPts[0].x, y: contourPts[0].y, z: p.safeZ || 25 });
   }
-  return { moves, warnings: [] };
+  for (const { pts, closed } of paths) {
+    const path = measured(pts, closed), a = path.at(0);
+    moves.push({ type: 'rapid', x: a.x, y: a.y, z: safeZ });
+    const end = path.at(cutPath(moves, path, 0, tipZ, tipZ, { feed: p.feedRate || 800, plunge: p.plungeRate || 300 }));
+    moves.push({ type: 'rapid', x: end.x, y: end.y, z: safeZ });
+  }
+  return { moves, warnings };
 }
+
 
 // â”€â”€ Thread â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -970,36 +764,12 @@ function applyMirror(selected, p) {
 // ── V-Carve ───────────────────────────────────────────────────────────────
 // Geometry in, engine does the rest: see vcarveEngine.js.
 
-// Every closed outline in the selection. Loose lines and arcs are joined into
-// as many loops as they make (exploded DXF text), and curves are kept fine.
-function vcarveOutlines(selected) {
-  const TOL = 0.002; // mm — how far a flattened curve may sit off the true one
-  const steps = (r, sweep) => Math.max(8, Math.ceil(sweep / (2 * Math.acos(1 - Math.min(0.5, TOL / Math.max(r, 1e-6))))));
-  const loops = [], pieces = [];
-  for (const e of selected) {
-    let pts;
-    if (e.type === 'circle') pts = circleToPoints(e.center, e.radius, steps(e.radius, 2 * Math.PI));
-    else if (e.type === 'arc') {
-      let sweep = e.endAngle - e.startAngle;
-      if (sweep <= 0) sweep += 2 * Math.PI;
-      pts = arcToPoints(e.center, e.radius, e.startAngle, e.endAngle, steps(e.radius, sweep));
-    } else pts = entityToProfile(e);
-    if (!pts || pts.length < 2) continue;
-    if (isEntityClosed(e)) loops.push(pts); else pieces.push({ pts, ids: [e.id] });
-  }
-  let open = 0;
-  for (const c of chainPieces(pieces)) {
-    if (c.closed) loops.push(c.profile);
-    else if (c.profile.some(q => Math.hypot(q.x - c.profile[0].x, q.y - c.profile[0].y) > 0.25)) open++; // ignore specks
-  }
-  return { loops, open };
-}
-
 function generateVCarve(op, entities) {
   if (!op.selectedIds?.length) return { moves: [], warnings: ['Select entities before calculating V-Carve'] };
   const selected = getSelectedEntities(entities, op.selectedIds);
   if (!selected.length) return { moves: [], warnings: ['No entities found for selected IDs'] };
-  const { loops, open } = vcarveOutlines(selected);
+  const { loops, openPaths } = closedOutlines(selected);
+  const open = openPaths.length;
   const result = vcarveLoops(loops, op.params);
   if (open) result.warnings.push(`V-Carve: skipped ${open} open shape${open > 1 ? 's' : ''}. V-carving needs closed outlines.`);
   return result;
@@ -1317,772 +1087,256 @@ function generateCornerLift(op, entities, context = {}) {
   return { moves, warnings };
 }
 
-function generateTaperedPocket(op, entities, context = {}) {
-  const p = op.params;
-  const warnings = [];
-  // Require explicit entity selection â€” falling back to all entities risks picking
-  // up stock boundary rectangles or other reference geometry as the pocket outline.
-  if (!op.selectedIds?.length) {
-    return { moves: [], subToolpaths: [], warnings: ['Select specific entities before calculating Tapered Pocket'] };
-  }
-  let selected = getSelectedEntities(entities, op.selectedIds);
-  if (!selected.length) return { moves: [], subToolpaths: [], warnings: ['No entities found for selected IDs'] };
-  selected = applyMirror(selected, p);
+// ── Tapered Pocket / Tapered Plug (inlay) ───────────────────────────────────
+//
+// A wedge-fit inlay cut with one tapered bit:
+//   Pocket: the wall is exactly on the line at the surface and tapers in.
+//   Plug:   the wall is exactly on the line at the "line depth", a set distance
+//           below the surface. Above that the plug is a little smaller than the
+//           line, below it a little bigger. Flipped over, it drops into the
+//           pocket by the line depth and then wedges.
+//
+//   line depth = plug depth − saw gap − press depth
+//   press depth = interference per side / tan(angle): how far the plug stands
+//                 proud before it is pressed home
+//   saw gap     = extra plug height left above the board for sawing it off
+//
+// Passes: Bulk and Detail end mills clear the floor and stay off the tapered
+// wall. Taper Cleanup takes the wall and the narrow floor down in steps. Taper
+// Contour is one finishing trip at full depth, rising into every sharp corner.
+//
+// `angle` in the pass settings is the INCLUDED angle (twice the per-side one).
 
-  const topZ   = p.topZ ?? 0;
-  const depth  = Math.abs(p.pocketDepth || 5);
-  const safeZ  = p.safeZ ?? 10;
-  return buildTaperedPasses(selected, topZ, depth, safeZ, p, warnings, null);
+// Bit shape. A ball tip is tangent to the taper, so up the flank the bit is a
+// little thinner than "tip radius plus taper"; tEff is that corrected radius.
+function taperBit(pass) {
+  const a = Math.max(0.5, (pass.angle || 10) / 2) * Math.PI / 180;
+  const tipR = Math.max(0, (pass.tipDia ?? 0.5) / 2), tan = Math.tan(a);
+  const ball = pass.ballTip !== false;
+  return { a, tan, tipR, ball, tEff: ball ? tipR * (1 - Math.sin(a)) / Math.cos(a) : tipR };
+}
+
+function generateTaperedPocket(op, entities, context = {}) {
+  return generateTapered(op, entities, context, (op.params.cutSide ?? 'inside') === 'outside');
 }
 
 function generateTaperedPlug(op, entities, context = {}) {
-  const p = op.params;
-  const warnings = [];
-  if (!op.selectedIds?.length) {
-    return { moves: [], subToolpaths: [], warnings: ['Select specific entities before calculating Tapered Plug'] };
-  }
-  let selected = getSelectedEntities(entities, op.selectedIds);
-  if (!selected.length) return { moves: [], subToolpaths: [], warnings: ['No entities found for selected IDs'] };
-  selected = applyMirror(selected, p);
-
-  const depth   = Math.abs(p.pocketDepth || 5);
-  const safeZ   = p.safeZ ?? 10;
-  const passes  = p.passes || {};
-  const tcAngle = passes.taperContour?.angle ?? passes.taperCleanup?.angle ?? 10;
-  const wallRad = Math.max(0.5, tcAngle / 2) * Math.PI / 180;
-  // Raise topZ so the plug engages the pocket walls fractionally higher,
-  // leaving a fitTolerance gap uniformly around the perimeter.
-  const plugTopZ = (p.topZ ?? 0) + (p.fitTolerance || 0.127) / Math.tan(wallRad);
-
-  // Build clip boundary: per-op stock dimensions (centered on geometry) take precedence
-  // over the global stock panel. This lets each plug specify its own blank size.
-  let stockBound;
-  if (p.stockW > 0 || p.stockH > 0) {
-    const b = getEntityBounds(selected);
-    const cx = (b.minX + b.maxX) / 2;
-    const cy = (b.minY + b.maxY) / 2;
-    const hw = (p.stockW > 0 ? p.stockW : (b.maxX - b.minX) * 3) / 2;
-    const hh = (p.stockH > 0 ? p.stockH : (b.maxY - b.minY) * 3) / 2;
-    // CCW rectangle
-    stockBound = [
-      { x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh },
-      { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh },
-    ];
-  } else {
-    stockBound = getStockBoundary(context, op, context.allEntities);
-  }
-
-  // Default cutSide for plug is 'outside'; the UI displays this default but only
-  // writes p.cutSide when the user explicitly changes the dropdown, so p.cutSide
-  // may be undefined on operations created before the field existed.
-  const plugParams = p.cutSide != null ? p : { ...p, cutSide: 'outside' };
-  const result = buildTaperedPasses(selected, plugTopZ, depth, safeZ, plugParams, warnings, stockBound);
-
-  // Optional outer boundary contour â€” same logic as CAD "Offset & Union":
-  // expand only outer contours (skip inner islands detected by centroid containment),
-  // offset each outward with round joins, union into one perimeter, then profile-cut it.
-  if (p.boundaryEnabled && (p.boundaryOffset ?? 0) > 0) {
-    const allProfiles = buildPocketProfiles(selected).map(pr => stripClose([...pr]));
-    if (allProfiles.length > 0) {
-      // Skip inner contours: if a profile's centroid is inside any other profile, it's a hole.
-      const outerProfiles = allProfiles.filter(pts => {
-        const cx = pts.reduce((s, pt) => s + pt.x, 0) / pts.length;
-        const cy = pts.reduce((s, pt) => s + pt.y, 0) / pts.length;
-        return !allProfiles.some(other => other !== pts && pointInPolygon({ x: cx, y: cy }, other));
-      });
-
-      if (outerProfiles.length > 0) {
-        // Ensure CCW, then expand outward with round joins so gaps between shapes fill in
-        const toCCW = pts => isClockwise(pts) ? [...pts].reverse() : pts;
-        const expanded = outerProfiles
-          .flatMap(pts => roundedOffsetPolyline(toCCW(pts), -p.boundaryOffset, true))
-          .filter(pr => pr?.length >= 3)
-          .map(pr => { const s = stripClose([...pr]); return toCCW(s); });
-
-        if (expanded.length > 0) {
-          const unioned = unionPolygons(expanded);
-          const outerBoundary = unioned[0];
-          if (outerBoundary?.length >= 3) {
-            const ccwBnd = isClockwise(outerBoundary) ? [...outerBoundary].reverse() : outerBoundary;
-            const passes   = p.passes || {};
-            const bePass   = passes.bulkEndmill   || {};
-            const dePass   = passes.detailEndmill || {};
-            const useEm    = (bePass.enabled !== false && (bePass.diameter || 0) > 0) ? bePass : dePass;
-            const emR      = (useEm.diameter || 6.35) / 2;
-            const emDpp    = useEm.depthPerPass || useEm.diameter || 6.35;
-            const emFeed   = useEm.feed || 1500;
-            const emPlunge = useEm.plunge || 500;
-
-            // Tool centre path: boundary expanded outward by tool radius
-            const toolPath = offsetPolyline(stripClose([...ccwBnd]), -emR, true)[0];
-            if (toolPath?.length >= 3) {
-              const bndMoves = [];
-              const numPasses = Math.max(1, Math.ceil(depth / emDpp));
-              const start = toolPath[0];
-              bndMoves.push({ type: 'rapid', x: start.x, y: start.y, z: safeZ });
-              for (let i = 0; i < numPasses; i++) {
-                const z = plugTopZ - Math.min((i + 1) * emDpp, depth);
-                bndMoves.push({ type: 'feed', x: start.x, y: start.y, z, f: emPlunge });
-                for (let j = 1; j < toolPath.length; j++) {
-                  bndMoves.push({ type: 'feed', x: toolPath[j].x, y: toolPath[j].y, z, f: emFeed });
-                }
-                bndMoves.push({ type: 'feed', x: start.x, y: start.y, z, f: emFeed });
-              }
-              bndMoves.push({ type: 'rapid', z: safeZ });
-
-              result.subToolpaths.push({
-                name: 'Boundary Cut',
-                color: '#cc44ff',
-                toolKey:  useEm.toolId ?? 'bulkEndmill',
-                toolDesc: `Endmill âŒ€${useEm.diameter || 6.35}mm`,
-                rpm: useEm.rpm || 18000,
-                moves: bndMoves,
-              });
-              result.moves.push(...bndMoves);
-            }
-          }
-        }
-      }
-    }
-  }
-
-  return result;
+  return generateTapered(op, entities, context, (op.params.cutSide ?? 'outside') === 'outside');
 }
 
-// Shared 4-pass builder used by both Pocket and Plug.
-// topZ is the caller's effective origin (stock top for pocket, raised for plug).
-function buildTaperedPasses(selected, topZ, depth, safeZ, p, warnings, stockBound = null) {
-  const passes  = p.passes || {};
-  const tc = passes.taperContour  || {};
-  const tk = passes.taperCleanup  || {};
-  const de = passes.detailEndmill || {};
-  const be = passes.bulkEndmill   || {};
+// The heights that decide how a plug fits. Shared with the settings panel.
+export function plugFit(p) {
+  const tc = p.passes?.taperContour ?? p.passes?.taperCleanup ?? {};
+  const { tan } = taperBit(tc);
+  const depth = Math.abs(p.pocketDepth || 5);
+  const sawGap = p.sawGap ?? (p.linkedOpId ? (p.plugHeightOffset ?? 1.905) : 0);
+  const interference = Math.max(0, p.fitTolerance ?? 0.127);
+  const press = interference / tan;
+  return { depth, sawGap, interference, press, lineDepth: depth - sawGap - press };
+}
 
-  const cutSide = p.cutSide ?? 'inside';
-  const clearFn = cutSide === 'outside' ? buildPlugClearing : buildPocketClearing;
+function generateTapered(op, entities, context, boss) {
+  const p = op.params, warnings = [], label = boss ? 'Tapered Plug' : 'Tapered Pocket';
+  const fail = w => ({ moves: [], subToolpaths: [], warnings: [w] });
+  if (!op.selectedIds?.length) return fail(`Select specific entities before calculating ${label}`);
+  let selected = getSelectedEntities(entities, op.selectedIds);
+  if (!selected.length) return fail('No entities found for selected IDs');
+  selected = applyMirror(selected, p);
+  const { loops, openPaths } = closedOutlines(selected);
+  if (!loops.length) return fail(`${label}: no closed shapes selected`);
+  if (openPaths.length) warnings.push(`${label}: ignored ${openPaths.length} open line${openPaths.length > 1 ? 's' : ''}`);
 
-  // The contour pass defines the wall geometry; use its angle for endmill clearance.
-  const wallAngle = tc.angle ?? tk.angle ?? 10;
-  const wallRad   = Math.max(0.5, wallAngle / 2) * Math.PI / 180;
+  const topZ = p.topZ ?? 0, safeZ = p.safeZ ?? 10, depth = Math.abs(p.pocketDepth || 5);
+  const { taperContour: tc = {}, taperCleanup: tk = {}, detailEndmill: de = {}, bulkEndmill: be = {} } = p.passes || {};
+  const bit = taperBit(tc.enabled !== false ? tc : tk);
+  const lineDepth = boss ? plugFit(p).lineDepth : 0;
+  if (boss && lineDepth <= 0) return fail('Tapered Plug: the plug is too shallow for this fit. Reduce the press depth or saw gap, or cut deeper.');
 
-  // Build profiles from selected entities.  All profiles are machined (taper trace +
-  // clearing).  buildPocketClearing groups them by containment so spatially-separate
-  // shapes (e.g. letters "C" and "L") each get independent clearing, while truly
-  // nested profiles (e.g. the counter inside "O") become island exclusions.
-  const allProfiles = buildPocketProfiles(selected);
-  allProfiles.sort((a, b) => Math.abs(polygonArea(b)) - Math.abs(polygonArea(a)));
-  const partProfiles = allProfiles;
-  const effectiveClipBound = stockBound;
+  // How far the finished wall's foot is from the drawn line, on the cut side.
+  const foot = (depth - lineDepth) * bit.tan;
+  const shapes = toRegion(loops);
+  let bound = null, around = null;
+  if (boss) {
+    const b = getEntityBounds(selected);
+    if (p.stockW > 0 || p.stockH > 0) {
+      const cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+      const hw = (p.stockW > 0 ? p.stockW : (b.maxX - b.minX) * 3) / 2, hh = (p.stockH > 0 ? p.stockH : (b.maxY - b.minY) * 3) / 2;
+      bound = [{ x: cx - hw, y: cy - hh }, { x: cx + hw, y: cy - hh }, { x: cx + hw, y: cy + hh }, { x: cx - hw, y: cy + hh }];
+    } else bound = getStockBoundary(context, op, context.allEntities);
+    // Always clear all the way round the design, even if it hangs off the stock.
+    const m = 3 * Math.max(be.enabled !== false ? be.diameter || 6.35 : 0, 6.35);
+    around = [{ x: b.minX - m, y: b.minY - m }, { x: b.maxX + m, y: b.minY - m }, { x: b.maxX + m, y: b.maxY + m }, { x: b.minX - m, y: b.maxY + m }];
+    if (!bound) bound = around;
+    else if (![[b.minX, b.minY], [b.maxX, b.minY], [b.maxX, b.maxY], [b.minX, b.maxY]].every(([x, y]) => pointInPolygon({ x, y }, bound))) {
+      warnings.push('The plug design is not fully inside the stock. Check the stock size and position.');
+    }
+  }
+  const outer = boss ? toUnion(toRegion([bound]), toRegion([around])) : null;
+  // Where the center of a tool may go to stay d away from the drawn line.
+  const centersFor = d => (boss ? subtractRegion(outer, insetRegion(shapes, -d)) : insetRegion(shapes, d));
 
+  const floor = centersFor(foot);
+  let covered = [];
   const subToolpaths = [];
+  const endmill = (pass, name, color, key, dia, prevDia) => {
+    if (pass.enabled === false) return;
+    const r = (pass.diameter || dia) / 2, moves = [];
+    const centers = centersFor(r + foot + (pass.wallStock ?? 0.254));
+    let passes = ringPasses(centers, r * 2 * 0.45, p.climb);
+    // Only cut what an earlier tool left.
+    let done = covered;
+    if (pass.restMachining && pass.prevDiameter > 0 && !covered.length) {
+      const pr = pass.prevDiameter / 2;
+      done = sweptRegion(centersFor(pr + foot + 0.254), pr);
+    }
+    const reachable = intersectRegion(sweptRegion(centers, r), floor);
+    if (done.length) passes = passesNear(passes, insetRegion(subtractRegion(reachable, done), 0.02), r);
+    const step = pass.depthPerPass || pass.diameter || dia;
+    emitPasses(moves, passes, centers, { levels: buildZPasses(topZ, depth, step), topZ, safeZ, feed: pass.feed || prevDia, plunge: pass.plunge || 300, toolR: r, entry: pass.leadInStyle === 'helical' ? 'helical' : pass.leadInStyle || 'plunge', helixR: pass.leadInArcRadius || r * 0.5 });
+    if (!moves.length && covered.length) return; // the bigger tool got it all
+    if (!moves.length) { warnings.push(`${name}: nothing to cut (too narrow for ⌀${(r * 2).toFixed(2)}mm, or already cleared)`); return; }
+    covered = covered.length ? toUnion(covered, reachable) : reachable;
+    subToolpaths.push({ name, color, toolKey: pass.toolId ?? key, toolDesc: `Endmill dia ${(r * 2).toFixed(3)}mm`, rpm: pass.rpm || 18000, moves });
+  };
+  endmill(be, 'Bulk Endmill', '#4499ff', 'bulkEndmill', 6.35, 1500);
+  endmill(de, 'Detail Endmill', '#44ff88', 'detailEndmill', 1.5875, 800);
 
-  // Operation order: clearing first (Bulk â†’ Detail), taper traces last (Cleanup â†’ Contour).
-  // Clearing must run before the taper trace so the endmill can reach right to the profile
-  // boundary on clean stock; the taper bit then cuts the finished tapered wall last.
-
-  if (be.enabled !== false) {
-    const beR = (be.diameter || 6.35) / 2;
-    const beDepthPerPass = be.depthPerPass || be.diameter || 6.35;
-    const bePrevR = be.restMachining && (be.prevDiameter || 0) > 0 ? be.prevDiameter / 2 : 0;
-    subToolpaths.push({
-      name: 'Bulk Endmill', color: '#4499ff',
-      toolKey:  be.toolId ?? 'bulkEndmill',
-      toolDesc: `Endmill âŒ€${be.diameter || 6.35}mm`,
-      rpm: be.rpm || 18000,
-      moves: clearFn(selected, topZ, depth, safeZ,
-        beR, beDepthPerPass, be.wallStock || 0.254, be.feed || 1500, be.plunge || 500,
-        wallRad, 'Bulk Endmill', warnings, bePrevR, effectiveClipBound, be.leadInStyle || 'plunge', be.leadInArcRadius || 0, partProfiles),
-    });
-  }
-
-  if (de.enabled !== false) {
-    const deR = (de.diameter || 1.5875) / 2;
-    const deDepthPerPass = de.depthPerPass || de.diameter || 1.5875;
-    const dePrevR = de.restMachining && (de.prevDiameter || 0) > 0 ? de.prevDiameter / 2 : 0;
-    subToolpaths.push({
-      name: 'Detail Endmill', color: '#44ff88',
-      toolKey:  de.toolId ?? 'detailEndmill',
-      toolDesc: `Endmill âŒ€${de.diameter || 1.5875}mm`,
-      rpm: de.rpm || 18000,
-      moves: clearFn(selected, topZ, depth, safeZ,
-        deR, deDepthPerPass, de.wallStock || 0.254, de.feed || 800, de.plunge || 300,
-        wallRad, 'Detail Endmill', warnings, dePrevR, effectiveClipBound, de.leadInStyle || 'plunge', de.leadInArcRadius || 0, partProfiles),
-    });
-  }
+  // The tapered bit's own path: walls at full depth, rising into corners.
+  const cuts = taperPaths(loops, { boss, depth, lineDepth, bit });
+  const bitDesc = pass => `Taper bit tip dia ${pass.tipDia ?? 0.5}mm, ${+((pass.angle || 10) / 2).toFixed(2)} deg per side`;
+  const run = (moves, pts, pass) => {
+    moves.push({ type: 'rapid', x: pts[0].x, y: pts[0].y, z: safeZ });
+    moves.push({ type: 'feed', x: pts[0].x, y: pts[0].y, z: topZ - pts[0].d, f: pass.plunge || 300 });
+    for (let i = 1; i < pts.length; i++) moves.push({ type: 'feed', x: pts[i].x, y: pts[i].y, z: topZ - pts[i].d, f: pass.feed || 1000 });
+    const l = pts[pts.length - 1];
+    moves.push({ type: 'rapid', x: l.x, y: l.y, z: safeZ });
+  };
+  // The same path held at a shallower level, leaving out what is already cut.
+  const atLevel = (pts, d, done) => {
+    const runs = [];
+    let cur = [];
+    for (let i = 0; i < pts.length; i++) {
+      const deep = Math.max(pts[i].d, pts[i - 1]?.d ?? 0, pts[i + 1]?.d ?? 0) > done + 0.01;
+      if (deep) cur.push({ ...pts[i], d: Math.min(pts[i].d, d) });
+      else { if (cur.length > 1) runs.push(cur); cur = []; }
+    }
+    if (cur.length > 1 || (pts.length === 1 && cur.length)) runs.push(cur);
+    return runs;
+  };
+  const steps = pass => buildZPasses(0, depth, pass.depthPerPass || 3.175).map(z => -z);
 
   if (tk.enabled !== false) {
-    const tkRad = Math.max(0.5, (tk.angle || 10) / 2) * Math.PI / 180;
-    const tipR  = (tk.tipDia || 0.5) / 2;
-    subToolpaths.push({
-      name: 'Taper Cleanup', color: '#ffcc44',
-      toolKey:  tk.toolId ?? 'taper',
-      toolDesc: `Taper bit â€” tip âŒ€${tk.tipDia || 0.5}mm  ${tk.angle || 10}Â° half-angle`,
-      rpm: tk.rpm || 24000,
-      // Single contour trace at final wall position â€” not a clearing pass.
-      // Reaches all profiles (including inner contours) unlike clearFn which treats
-      // inner profiles as island exclusions.
-      moves: buildTaperTrace(selected, topZ, depth, safeZ,
-        tk.feed || 1000, tk.plunge || 300, tkRad, cutSide, tipR,
-        p.sharpCornerAngle ?? 180, tk.leadInStyle || 'plunge', tk.leadInRampAngle || 3, tk.leadInArcRadius || 0, partProfiles),
-    });
+    const moves = [];
+    let done = 0;
+    for (const d of steps(tk).slice(0, -1)) { for (const c of cuts) for (const r of atLevel(c, d, done)) run(moves, r, tk); done = d; }
+    // Floor the end mills could not reach.
+    const flat = bit.tipR > 0 ? bit.tipR : 0.1;
+    const need = insetRegion(covered.length ? subtractRegion(floor, insetRegion(covered, 0.02)) : floor, flat * 0.9);
+    const centers = centersFor(bit.tEff + foot);
+    const passes = passesNear(ringPasses(centers, flat, p.climb).filter(q => q.level > 0), need, flat);
+    emitPasses(moves, passes, centers, { levels: steps(tk).map(d => topZ - d), topZ, safeZ, feed: tk.feed || 1000, plunge: tk.plunge || 300, toolR: Math.max(flat, 0.3), entry: 'ramp', ramp: 5 });
+    if (!covered.length) warnings.push('No end mill cleared the floor, so the tapered bit is doing all of it. That is slow and hard on the bit.');
+    if (moves.length) subToolpaths.push({ name: 'Taper Cleanup', color: '#ffcc44', toolKey: tk.toolId ?? 'taper', toolDesc: bitDesc(tk), rpm: tk.rpm || 24000, moves });
   }
-
   if (tc.enabled !== false) {
-    const tcRad = Math.max(0.5, (tc.angle || 10) / 2) * Math.PI / 180;
-    subToolpaths.push({
-      name: 'Taper Contour', color: '#ff8844',
-      toolKey:  tc.toolId ?? 'taper',
-      toolDesc: `Taper bit â€” tip âŒ€${tc.tipDia || 0.5}mm  ${tc.angle || 10}Â° half-angle`,
-      rpm: tc.rpm || 24000,
-      moves: buildTaperTrace(selected, topZ, depth, safeZ, tc.feed || 1000, tc.plunge || 300, tcRad, cutSide, (tc.tipDia || 0) / 2, p.sharpCornerAngle ?? 180, tc.leadInStyle || 'plunge', tc.leadInRampAngle || 3, tc.leadInArcRadius || 0, partProfiles),
+    const moves = [];
+    if (tk.enabled === false) {
+      let done = 0;
+      for (const d of steps(tc)) { for (const c of cuts) for (const r of atLevel(c, d, done)) run(moves, r, tc); done = d; }
+    } else for (const c of cuts) run(moves, c, tc);
+    subToolpaths.push({ name: 'Taper Contour', color: '#ff8844', toolKey: tc.toolId ?? 'taper', toolDesc: bitDesc(tc), rpm: tc.rpm || 24000, moves });
+  }
+
+  // Parts of the design too thin for the bit to reach full depth.
+  const minWidth = 2 * (depth * bit.tan + bit.tEff);
+  if (!boss) {
+    const full = insetRegion(shapes, minWidth / 2);
+    const thin = regionArea(subtractRegion(shapes, insetRegion(full, -minWidth * 1.5)));
+    if (thin > minWidth * minWidth) warnings.push(`Parts of this design are narrower than ${minWidth.toFixed(2)}mm, where this bit can't reach full depth. The plug may bottom out there.`);
+  }
+  if (boss && p.boundaryEnabled && p.boundaryOffset > 0) boundaryCut(subToolpaths, shapes, { p, be, de, depth, topZ, safeZ });
+  return { moves: subToolpaths.flatMap(s => s.moves), subToolpaths, warnings };
+}
+
+const toUnion = (a, b) => insetRegion(insetRegion([...a, ...b], -0.001), 0.001);
+
+// Cuts the finished plug blank loose, a set distance outside the design.
+function boundaryCut(subToolpaths, shapes, { p, be, de, depth, topZ, safeZ }) {
+  const em = be.enabled !== false && be.diameter > 0 ? be : de;
+  const r = (em.diameter || 6.35) / 2, moves = [];
+  // Growing by the offset fills gaps between letters; holes don't matter here.
+  const rings = insetRegion(shapes, -(p.boundaryOffset + r)).map(fromPath).filter(q => !isClockwise(q));
+  for (const pts of rings) {
+    const path = measured(p.climb === false ? pts : pts.reverse(), true), a = path.at(0);
+    let prev = topZ;
+    moves.push({ type: 'rapid', x: a.x, y: a.y, z: safeZ });
+    for (const z of buildZPasses(topZ, depth, em.depthPerPass || em.diameter || 6.35)) { cutPath(moves, path, 0, z, prev, { feed: em.feed || 1500, plunge: em.plunge || 500 }); prev = z; }
+    moves.push({ type: 'rapid', x: a.x, y: a.y, z: safeZ });
+  }
+  if (moves.length) subToolpaths.push({ name: 'Boundary Cut', color: '#cc44ff', toolKey: em.toolId ?? 'bulkEndmill', toolDesc: `Endmill dia ${(r * 2).toFixed(3)}mm`, rpm: em.rpm || 18000, moves });
+}
+
+// Paths for the tapered bit as [{x, y, d}], d = depth below the top.
+function taperPaths(loops, { boss, depth, lineDepth, bit }) {
+  const { tan, tipR, tEff, ball, a } = bit;
+  const wallR = tEff + (depth - lineDepth) * tan; // center to drawn line at full depth
+  // Depth that just touches a wall r away.
+  const depthAt = r => {
+    let d;
+    if (!boss && ball && r < tipR * Math.cos(a)) d = tipR - Math.sqrt(Math.max(0, tipR * tipR - r * r));
+    else d = lineDepth + (r - tEff) / tan;
+    return Math.max(0, Math.min(depth, d));
+  };
+  // For a plug the "material removed" is everything outside the shape, out to
+  // a fence far enough away not to matter.
+  let all = loops, fence = null;
+  if (boss) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of loops) for (const q of l) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+    const m = wallR * 5 + 5;
+    fence = { x0: x0 - m, y0: y0 - m, x1: x1 + m, y1: y1 + m };
+    all = [[{ x: fence.x0, y: fence.y0 }, { x: fence.x1, y: fence.y0 }, { x: fence.x1, y: fence.y1 }, { x: fence.x0, y: fence.y1 }], ...loops];
+  }
+  const nearFence = q => fence && Math.min(q.x - fence.x0, fence.x1 - q.x, q.y - fence.y0, fence.y1 - q.y) < wallR * 2;
+
+  const rings = insetRegion(toRegion(all), wallR).map(fromPath).filter(r => !nearFence(r[0]))
+    .map(r => r.map(q => ({ x: q.x, y: q.y, d: depth })));
+  let { nodes } = buildCenterline(all);
+  if (fence) {
+    nodes = nodes.filter(n => !nearFence(n));
+    const keep = new Set(nodes);
+    for (const n of nodes) for (const m of [...n.adj]) if (!keep.has(m)) n.adj.delete(m);
+  }
+  const lo = Math.max(0, boss ? tEff - lineDepth * tan : ball ? 0 : tipR);
+  const lines = routeGraph(trimGraph(nodes, lo, wallR, false).filter(n => n.adj.size || n.dot), 40, 0.002).map(pts => {
+    const out = [];
+    pts.forEach((q, i) => {
+      const b = pts[i - 1];
+      // The round tip makes depth curve near the surface; add points there.
+      if (b && Math.min(b.r, q.r) < tipR) for (let k = 1; k < 6; k++) { const t = k / 6, r = b.r + (q.r - b.r) * t; out.push({ x: b.x + (q.x - b.x) * t, y: b.y + (q.y - b.y) * t, d: depthAt(r) }); }
+      out.push({ x: q.x, y: q.y, d: depthAt(q.r) });
     });
-  }
-
-  const moves = subToolpaths.flatMap(st => st.moves);
-  return { moves, subToolpaths, warnings };
-}
-
-// â”€â”€ Corner-relief helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-// Cumulative arc lengths for a closed polygon (no closing point assumed).
-function cumArcLen(pts) {
-  const c = [0];
-  for (let i = 1; i < pts.length; i++)
-    c.push(c[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
-  return c;
-}
-
-// For each contour point, compute the inscribed circle radius: the largest circle
-// centred at (P + rÂ·n_P) â€” where n_P is the inward normal at P â€” that fits inside
-// the polygon without crossing any non-adjacent boundary segment.
-//
-// Apollonius formula for segment j with inward normal n_j:
-//   r = L_P / (1 âˆ’ n_P Â· n_j)
-// where L_P = n_j Â· (P âˆ’ A) is the signed distance from P to the line of segment j.
-// When n_P Â· n_j â‰ˆ 1 (nearly parallel, same direction â€” dense tessellation neighbours),
-// the denominator collapses to â‰ˆ 0 and the constraint is skipped automatically.
-// Endpoint constraints handle cases where the circle centre projects past a segment end.
-//
-// Used by:  maxDepth = (r_inscribed âˆ’ tipRadius) / tan(halfAngle)
-function computeContourLocalWidths(rawPts) {
-  const cw  = isClockwise(rawPts);
-  const pts = cw ? [...rawPts].reverse() : rawPts;
-  const n   = pts.length;
-  const out = new Array(n).fill(Infinity);
-
-  for (let i = 0; i < n; i++) {
-    const prev = pts[(i - 1 + n) % n];
-    const curr = pts[i];
-    const next = pts[(i + 1) % n];
-
-    // Inward normal at vertex i: average adjacent-edge tangents, rotate 90Â° CCW.
-    const t1x = curr.x - prev.x, t1y = curr.y - prev.y;
-    const t2x = next.x - curr.x, t2y = next.y - curr.y;
-    const l1  = Math.hypot(t1x, t1y) || 1, l2 = Math.hypot(t2x, t2y) || 1;
-    const tx  = t1x / l1 + t2x / l2,   ty  = t1y / l1 + t2y / l2;
-    const tl  = Math.hypot(tx, ty) || 1;
-    const nPx = -ty / tl, nPy = tx / tl;  // inward normal for CCW polygon
-
-    let rMin = Infinity;
-
-    for (let j = 0; j < n; j++) {
-      // Skip the two segments directly attached to vertex i.
-      if (j === i || j === ((i - 1 + n) % n)) continue;
-
-      const j2 = (j + 1) % n;
-      const ax = pts[j].x,  ay = pts[j].y;
-      const bx = pts[j2].x, by = pts[j2].y;
-
-      // Inward normal of segment j (CCW polygon: rotate edge vector 90Â° CCW).
-      const ex = bx - ax, ey = by - ay;
-      const el = Math.hypot(ex, ey);
-      if (el < 1e-10) continue;
-      const njx = -ey / el, njy = ex / el;
-
-      // Signed distance from curr to the line of segment j (positive = inside polygon).
-      const lp = njx * (curr.x - ax) + njy * (curr.y - ay);
-      if (lp <= 0) continue;  // curr outside this half-plane â€” non-convex artefact, skip
-
-      // Apollonius constraint: r = lp / (1 âˆ’ n_P Â· n_j).
-      // denom â†’ 0 when walls are nearly co-directional (dense tessellation neighbours) â€” skip.
-      // Guard: also verify the inscribed-circle tangent point falls within the actual
-      // segment (not just on its infinite line extension).  A segment whose LINE passes
-      // close to P but whose extents are far away (e.g. a handle wall above a pan body
-      // point) would otherwise produce a falsely tiny r.
-      const dot   = nPx * njx + nPy * njy;
-      const denom = 1 - dot;
-      if (denom > 1e-6) {
-        const r = lp / denom;
-        if (r > 0 && r < rMin) {
-          // Inscribed circle centre Q = P + rÂ·n_P; tangent point T = Q âˆ’ rÂ·n_j.
-          const qx = curr.x + r * nPx, qy = curr.y + r * nPy;
-          const tx = qx - r * njx,     ty = qy - r * njy;
-          // Parameterise T along segment j: s âˆˆ [0,1] means T is within the segment.
-          const s = ((tx - ax) * ex + (ty - ay) * ey) / (el * el);
-          if (s >= 0 && s <= 1) rMin = r;
-        }
-      }
-
-      // Endpoint constraints: prevent the inscribed-circle centre from flying past
-      // an endpoint vertex into open space.  For vertex V: dist(centre, V) â‰¥ r
-      // simplifies to r â‰¤ |Pâˆ’V|Â² / (2Â·|(Pâˆ’V)Â·n_P|) when (Pâˆ’V)Â·n_P < 0.
-      for (const [vx, vy] of [[curr.x - ax, curr.y - ay], [curr.x - bx, curr.y - by]]) {
-        const dotV = vx * nPx + vy * nPy;
-        if (dotV < -1e-10) {
-          const r = (vx * vx + vy * vy) / (-2 * dotV);
-          if (r > 0 && r < rMin) rMin = r;
-        }
-      }
-    }
-
-    out[i] = rMin;  // inscribed circle radius at this contour point
-  }
-
-  return cw ? out.reverse() : out;
-}
-
-// Smooth a circular depth array in two passes:
-//   1. min-filter â€” never exceed the tightest local constraint.
-//   2. box-average â€” soften abrupt transitions.
-function smoothDepthProfile(depths, winHalf = 4) {
-  const n   = depths.length;
-  const idx = k => ((k % n) + n) % n;
-
-  const mn = depths.map((_, i) => {
-    let m = depths[i];
-    for (let k = 1; k <= winHalf; k++)
-      m = Math.min(m, depths[idx(i - k)], depths[idx(i + k)]);
-    return m;
+    return out;
   });
 
-  return mn.map((_, i) => {
-    let s = 0;
-    for (let k = -winHalf; k <= winHalf; k++) s += mn[idx(i + k)];
-    return s / (2 * winHalf + 1);
-  });
+  // Run corner branches out and back from the wall pass they start on, so the
+  // bit doesn't lift for every corner.
+  const loose = [];
+  for (const line of lines) {
+    const ends = [line, [...line].reverse()].filter(l => l[0].d > depth - 1e-3 && l[l.length - 1].d < depth - 1e-3);
+    let hit = null;
+    if (ends.length === 1) for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+      const d = Math.hypot(ring[i].x - ends[0][0].x, ring[i].y - ends[0][0].y);
+      if (d < 0.05 && ring[i].d > depth - 1e-9 && (!hit || d < hit.d)) hit = { ring, i, d };
+    }
+    if (hit) hit.ring.splice(hit.i + 1, 0, ...ends[0], ...[...ends[0]].reverse(), { ...hit.ring[hit.i] });
+    else loose.push(line);
+  }
+  return [...rings.map(r => [...r, r[0]]), ...loose];
 }
 
-// Remap a depth array from one polygon to another via arc-length fraction.
-// Aligns starting vertices (Clipper may reorder the result polygon).
-function arcLengthRemap(depths, fromPts, toPts) {
-  const fromCum  = cumArcLen(fromPts);
-  const fromLast = fromPts[fromPts.length - 1];
-  const fromPerim = fromCum[fromCum.length - 1] +
-    Math.hypot(fromPts[0].x - fromLast.x, fromPts[0].y - fromLast.y);
 
-  const toCum  = cumArcLen(toPts);
-  const toLast = toPts[toPts.length - 1];
-  const toPerim = toCum[toCum.length - 1] +
-    Math.hypot(toPts[0].x - toLast.x, toPts[0].y - toLast.y);
 
-  const nf = depths.length, nt = toPts.length;
-
-  // Find the toPts vertex closest to fromPts[0] to correct for Clipper reordering.
-  let offset = 0, bestD = Infinity;
-  for (let i = 0; i < nt; i++) {
-    const d = Math.hypot(toPts[i].x - fromPts[0].x, toPts[i].y - fromPts[0].y);
-    if (d < bestD) { bestD = d; offset = i; }
-  }
-
-  return toPts.map((_, ti) => {
-    const ai  = (ti + offset) % nt;
-    const frac = toPerim > 0 ? toCum[ai] / toPerim : 0;
-    const target = frac * fromPerim;
-
-    let lo = 0, hi = nf - 1;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (fromCum[mid] <= target) lo = mid; else hi = mid;
-    }
-    if (fromCum[hi] <= fromCum[lo]) return depths[lo];
-    const t = (target - fromCum[lo]) / (fromCum[hi] - fromCum[lo]);
-    return depths[lo] + t * (depths[hi] - depths[lo]);
-  });
-}
-
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-// Trace selected contours with the taper bit.
-//
-// Uses roundedOffsetPolyline (jtRound) for the base trace path so concave
-// sections never produce miter spikes.  Sharp corners from the original letter
-// are restored by corner-sharpening ramp moves: at each convex turn in the
-// rounded path the bit ramps to the original sharp corner (P + bisector Ã— bitRadius)
-// at topZ, then returns to the arc at floorZ.  This produces the same "spider leg"
-// corner geometry as Fusion 360 V-carve.
-//
-// Pocket (inside): offset inward by bitRadius so the taper flank at the surface
-//   follows the letter boundary.
-// Plug (outside):  offset outward by depthÃ—tan(halfAngle) so the taper flank at
-//   the surface aligns with the profile boundary â€” mating walls result.
-//
-// MIN_CORNER_TURN prevents gentle tessellation arc steps (â‰¤12Â°) from triggering
-// spurious corner ramps while still catching genuine letter corners.
-function buildTaperTrace(entities, topZ, depth, safeZ, feedRate, plungeRate, tcRad, cutSide, tipRadius = 0, sharpCornerAngle = 180, leadInStyle = 'plunge', leadInRampAngle = 3, leadInArcRadius = 0, prebuiltProfiles = null) {
-  const moves     = [];
-  const tanAlpha  = Math.tan(tcRad);
-  const floorZ    = topZ - depth;
-  const bitRadius = tipRadius + depth * tanAlpha;
-  const traceOffset = cutSide === 'outside' ? -(depth * tanAlpha) : bitRadius;
-  const isOutside   = cutSide === 'outside';
-
-  // Floor at 12Â° so arc tessellation steps never trigger corner ramps.
-  const MIN_CORNER_TURN = Math.max(12 * Math.PI / 180, (180 - sharpCornerAngle) * Math.PI / 180);
-
-  const profiles = prebuiltProfiles ?? buildPocketProfiles(entities);
-  const outerProfileRef = profiles.length > 1
-    ? [...profiles].sort((a, b) => Math.abs(polygonArea(b)) - Math.abs(polygonArea(a)))[0]
-    : profiles[0];
-  const outerProfileCCW = isClockwise(outerProfileRef) ? [...outerProfileRef].reverse() : outerProfileRef;
-
-  for (const rawProfile of profiles) {
-    const rawStripped = stripClose([...rawProfile]);
-    if (rawStripped.length < 3) continue;
-    const rawCCW = isClockwise(rawStripped) ? [...rawStripped].reverse() : rawStripped;
-
-    const isInnerProfile = profiles.length > 1 && rawProfile !== outerProfileRef;
-    const testPt = rawCCW[Math.floor(rawCCW.length / 2)];
-    const isNestedInner = isInnerProfile && isOutside && !!testPt && pointInPolygon(testPt, outerProfileCCW);
-    const profileTraceOffset = isNestedInner ? -traceOffset : traceOffset;
-
-    const rawOffsets = roundedOffsetPolyline(rawCCW, profileTraceOffset, true);
-    const tracePolygons = (rawOffsets ?? []).filter(r => r?.length >= 3);
-
-    for (const traceRaw of tracePolygons) {
-      const ptsRaw = stripClose([...traceRaw]);
-      if (ptsRaw.length < 3) continue;
-      const pts = isClockwise(ptsRaw) ? [...ptsRaw].reverse() : ptsRaw;
-      const n   = pts.length;
-
-      const arcR = leadInArcRadius || Math.max(0.5, tipRadius || 1);
-      moves.push(...buildLeadIn(pts, topZ, floorZ, safeZ, leadInStyle, leadInRampAngle, arcR, feedRate, plungeRate, cutSide));
-
-      // Start at i=1; lead-in already landed at pts[0].  Wrap back to pts[0] at i=n.
-      for (let i = 1; i <= n; i++) {
-        const P    = pts[i % n];
-        const Pprv = pts[(i - 1 + n) % n];
-        const Pnxt = pts[(i + 1) % n];
-
-        moves.push({ type: 'feed', x: P.x, y: P.y, z: floorZ, f: feedRate });
-
-        const ax = P.x - Pprv.x, ay = P.y - Pprv.y;
-        const bx = Pnxt.x - P.x, by = Pnxt.y - P.y;
-        const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
-
-        if (la > 1e-10 && lb > 1e-10) {
-          const ux1 = ax / la, uy1 = ay / la;
-          const ux2 = bx / lb, uy2 = by / lb;
-          const cross       = ux1 * uy2 - uy1 * ux2;
-          const cornerCross = isOutside ? -cross : cross;
-
-          if (cornerCross > 1e-6) {
-            const turnAngle = Math.atan2(cornerCross, ux1 * ux2 + uy1 * uy2);
-            if (turnAngle > MIN_CORNER_TURN) {
-              // Reconstruct the original sharp corner: the rounded arc passes through P
-              // at distance bitRadius from the original polygon corner.  Moving bitRadius
-              // along the outward bisector from P arrives at the original corner vertex.
-              const s  = isOutside ? -1 : 1;
-              const rx = s * (uy1 + uy2);
-              const ry = s * (-ux1 - ux2);
-              const rl = Math.hypot(rx, ry);
-              if (rl > 1e-10) {
-                const cornerX = P.x + (rx / rl) * bitRadius;
-                const cornerY = P.y + (ry / rl) * bitRadius;
-                moves.push({ type: 'feed', x: cornerX, y: cornerY, z: topZ,   f: feedRate });
-                moves.push({ type: 'feed', x: P.x,     y: P.y,     z: floorZ, f: feedRate });
-              }
-            }
-          }
-        }
-      }
-
-      moves.push({ type: 'rapid', x: pts[0].x, y: pts[0].y, z: safeZ });
-    }
-  }
-  return moves;
-}
-
-// Generic concentric pocket-clearing pass.
-// Works for both V-bit cleanup (small toolR, single Z pass) and endmill passes.
-//
-//   toolR       â€” effective cutting radius for stepover / offset generation
-//   depthPerPass â€” Z step between levels (pass full depth for single-level)
-//   wallStock   â€” explicit standoff added on top of the taper geometry clearance
-//   taperRad    â€” half-angle (rad) of the wall that defines clearance geometry
-function buildPocketClearing(entities, topZ, depth, safeZ, toolR, depthPerPass, wallStock, feedRate, plungeRate, taperRad, passLabel, warnings, prevToolR = 0, stockBound = null, leadInStyle = 'plunge', leadInArcRadius = 0, prebuiltProfiles = null) {
-  const moves     = [];
-  const wallLeave = depth * Math.tan(taperRad) + wallStock;
-  const inset     = toolR + wallLeave;
-  const zPasses   = buildZPasses(topZ, depth, depthPerPass);
-
-  const profiles = prebuiltProfiles ?? buildPocketProfiles(entities);
-  if (!profiles.length) return moves;
-
-  // Sort largest-first so the containment check finds immediate parents correctly.
-  profiles.sort((a, b) => Math.abs(polygonArea(b)) - Math.abs(polygonArea(a)));
-
-  // Normalise all profiles to CCW so positive offsets consistently shrink inward.
-  const ccwProfiles = profiles.map(p => isClockwise(p) ? [...p].reverse() : p);
-
-  // Build a containment tree: for each profile find its immediate parent (the smallest
-  // enclosing profile), or -1 if it is a root (top-level, not inside anything).
-  // Multiple separate letters (e.g. "C" and "L") both appear as roots and each gets
-  // its own independent clearing. A hole inside "O" appears as a child and becomes an
-  // island exclusion for its parent letter.
-  const parents = ccwProfiles.map((prof, i) => {
-    const testPt = prof[Math.floor(prof.length / 2)];
-    if (!testPt) return -1;
-    let parentIdx = -1;
-    for (let j = 0; j < ccwProfiles.length; j++) {
-      if (j === i) continue;
-      if (pointInPolygon(testPt, ccwProfiles[j])) {
-        if (parentIdx === -1 ||
-            Math.abs(polygonArea(ccwProfiles[j])) < Math.abs(polygonArea(ccwProfiles[parentIdx]))) {
-          parentIdx = j;
-        }
-      }
-    }
-    return parentIdx;
-  });
-
-  const rootIndices = ccwProfiles.map((_, i) => i).filter(i => parents[i] === -1);
-
-  for (const rootIdx of rootIndices) {
-    const outerProfile = ccwProfiles[rootIdx];
-
-    // Direct children: profiles whose immediate parent is this root become island exclusions.
-    const islandProfiles = ccwProfiles.filter((_, i) => parents[i] === rootIdx);
-
-    // Clearing runs BEFORE the taper trace, so the endmill cuts into clean stock and
-    // can safely reach the profile edge (toolR boundary = edge touches the profile).
-    // Island exclusion zones use the full inset so the endmill stays clear of any
-    // inner taper walls left by a prior island-trace pass.
-    const boundary = offsetPolyline(outerProfile, toolR, true)[0];
-    if (!boundary || boundary.length < 4 || polygonArea(boundary) < toolR * toolR * Math.PI * 0.25) {
-      warnings.push(`${passLabel}: contour too small for âŒ€${(toolR * 2).toFixed(2)}mm tool`);
-      continue;
-    }
-
-    const islandExclusions = islandProfiles.map(island => {
-      const expanded = offsetPolyline(island, -inset, true)[0];
-      return (expanded && expanded.length >= 3) ? expanded : island;
-    });
-
-    if (islandExclusions.length > 0) warnNarrowGaps(islandExclusions, boundary, toolR, warnings);
-    const clearPasses = prevToolR > 0
-      ? generateRestMachiningPasses(outerProfile, toolR, prevToolR, 0.45, islandExclusions)
-      : generatePocketOffsets(boundary, toolR, 0.45, islandExclusions);
-    if (!clearPasses.length) {
-      if (islandExclusions.length === 0 && prevToolR === 0) {
-        warnings.push(`${passLabel}: no clearing passes â€” contour too small after wall clearance`);
-      }
-      continue;
-    }
-
-    const helixR = leadInArcRadius || toolR * 0.5;
-    moves.push(...buildLeadIn(clearPasses[0], topZ, zPasses[0], safeZ, leadInStyle, 3, helixR, feedRate, plungeRate, 'inside'));
-
-    const hasIslands = islandExclusions.length > 0;
-    let lastClearX = null, lastClearY = null;
-    for (const z of zPasses) {
-      for (const pass of clearPasses) {
-        if (!pass || pass.length < 2) continue;
-        if (hasIslands && lastClearX !== null) {
-          // Two-step retract: lift Z straight up at current XY first, then traverse at
-          // safeZ so the tool doesn't contact island walls during a diagonal rapid.
-          moves.push({ type: 'rapid', x: lastClearX, y: lastClearY, z: safeZ });
-        }
-        moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: hasIslands ? safeZ : z + 0.5 });
-        moves.push({ type: 'feed',  x: pass[0].x, y: pass[0].y, z, f: plungeRate });
-        for (let i = 1; i < pass.length; i++) {
-          moves.push({ type: 'feed', x: pass[i].x, y: pass[i].y, z, f: feedRate });
-        }
-        lastClearX = pass[pass.length - 1].x;
-        lastClearY = pass[pass.length - 1].y;
-      }
-    }
-    moves.push({ type: 'rapid', x: outerProfile[0].x, y: outerProfile[0].y, z: safeZ });
-  }
-
-  return moves;
-}
-
-// Concentric clearing for outside cuts (tapered plug).
-// Expands rings outward from the plug profile and clips each to the stock boundary,
-// matching the 2D Pocket outside-boss approach. generatePocketOffsets is NOT used
-// here because its island exclusion relies on a vertex-in-polygon check that fails
-// when a large rectangular ring surrounds a central exclusion zone â€” the ring corners
-// stay outside the zone even when the ring sides pass through it.
-//
-// Same parameter signature as buildPocketClearing so buildTaperedPasses can
-// dispatch between the two with a single function reference.
-function buildPlugClearing(entities, topZ, depth, safeZ, toolR, depthPerPass, wallStock, feedRate, plungeRate, taperRad, passLabel, warnings, prevToolR = 0, stockBound = null, leadInStyle = 'plunge', leadInArcRadius = 0, prebuiltProfiles = null) {
-  const moves     = [];
-  const wallLeave = depth * Math.tan(taperRad) + wallStock;
-  const outset    = toolR + wallLeave;
-  const step      = toolR * 2 * 0.45;
-  const zPasses   = buildZPasses(topZ, depth, depthPerPass);
-
-  const profiles = prebuiltProfiles ?? buildPocketProfiles(entities);
-  if (!profiles.length) return moves;
-
-  profiles.sort((a, b) => polygonArea(b) - polygonArea(a));
-  const outerProfile = isClockwise(profiles[0]) ? [...profiles[0]].reverse() : profiles[0];
-
-  // Clip boundary: stock rect (preferred) or entity bounds + margin (fallback when
-  // no stock is configured). The stock boundary is used as-is for clipping â€” the
-  // tool-centre-to-edge offset is already baked into `outset` on the inner side.
-  let clipBound = stockBound;
-  if (!clipBound) {
-    const b = getEntityBounds(entities);
-    const margin = Math.max(toolR * 3, outset + toolR * 2);
-    clipBound = [
-      { x: b.minX - margin, y: b.minY - margin },
-      { x: b.maxX + margin, y: b.minY - margin },
-      { x: b.maxX + margin, y: b.maxY + margin },
-      { x: b.minX - margin, y: b.maxY + margin },
-    ];
-  }
-
-  const prevOutset = prevToolR > 0 ? prevToolR + wallLeave : null;
-
-  if (profiles.length === 1) {
-    // Single boss: expand rings outward from the profile boundary, clip each to the
-    // stock boundary. More efficient than stock-inward clearing for a lone boss.
-    const clearPasses = [];
-    for (let i = 0, dist = outset; i < 200; i++, dist += step) {
-      if (prevOutset !== null && dist >= prevOutset) break;
-
-      const rawRings = offsetPolyline(outerProfile, -dist, true); // negative = expand outward
-      let any = false;
-      for (const rawRing of rawRings) {
-        if (!rawRing || rawRing.length < 3 || polygonArea(rawRing) < step * step * 0.5) continue;
-        const ringPts = stripClose([...rawRing]);
-        const clipped = clipPolygonToRegion(ringPts, clipBound);
-        for (const c of clipped) {
-          if (!c || c.length < 3) continue;
-          clearPasses.push([...c, c[0]]);
-          any = true;
-        }
-      }
-      if (!any) break;
-    }
-
-    if (!clearPasses.length) {
-      warnings.push(`${passLabel}: no outside clearing passes generated`);
-      return moves;
-    }
-
-    const helixR = leadInArcRadius || toolR * 0.5;
-    moves.push(...buildLeadIn(clearPasses[0], topZ, zPasses[0], safeZ, leadInStyle, 3, helixR, feedRate, plungeRate, 'outside'));
-
-    for (const z of zPasses) {
-      for (const pass of clearPasses) {
-        if (!pass || pass.length < 2) continue;
-        moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: z + 0.5 });
-        moves.push({ type: 'feed',  x: pass[0].x, y: pass[0].y, z, f: plungeRate });
-        for (let i = 1; i < pass.length; i++) {
-          moves.push({ type: 'feed', x: pass[i].x, y: pass[i].y, z, f: feedRate });
-        }
-      }
-    }
-    moves.push({ type: 'rapid', x: outerProfile[0].x, y: outerProfile[0].y, z: safeZ });
-    return moves;
-  }
-
-  // Multiple boss profiles: sweep inward from the stock boundary treating every boss as
-  // an island exclusion zone. This handles both topologies without any topology detection
-  // in the clearing loop:
-  //   - Separate bosses (two circles apart): clearing fills the stock area, stops near
-  //     each boss independently â€” neither boss is cut through.
-  //   - Ring bosses (letter with counter): clearing stops outside the outer ring; the
-  //     interior hole is pocket-cleared separately below.
-  const inset = toolR + wallLeave;
-  const allBossExclusions = profiles.map(prof => {
-    const ccw = isClockwise(prof) ? [...prof].reverse() : prof;
-    const expanded = offsetPolyline(ccw, -inset, true)[0];
-    return (expanded && expanded.length >= 3) ? expanded : ccw;
-  });
-
-  const clipBoundaryCCW = isClockwise(clipBound) ? [...clipBound].reverse() : [...clipBound];
-  const stockBoundaryInset = offsetPolyline(clipBoundaryCCW, toolR, true)[0];
-
-  if (!stockBoundaryInset || stockBoundaryInset.length < 3) {
-    warnings.push(`${passLabel}: stock boundary too small for multi-boss clearing`);
-    return moves;
-  }
-
-  if (allBossExclusions.length > 1) warnNarrowGaps(allBossExclusions, null, toolR, warnings);
-  const multiClearPasses = prevToolR > 0
-    ? generateRestMachiningPasses(clipBoundaryCCW, toolR, prevToolR, 0.45, allBossExclusions)
-    : generatePocketOffsets(stockBoundaryInset, toolR, 0.45, allBossExclusions);
-
-  if (multiClearPasses.length) {
-    const helixR = leadInArcRadius || toolR * 0.5;
-    moves.push(...buildLeadIn(multiClearPasses[0], topZ, zPasses[0], safeZ, leadInStyle, 3, helixR, feedRate, plungeRate, 'outside'));
-    for (const z of zPasses) {
-      for (const pass of multiClearPasses) {
-        if (!pass || pass.length < 2) continue;
-        moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: z + 0.5 });
-        moves.push({ type: 'feed',  x: pass[0].x, y: pass[0].y, z, f: plungeRate });
-        for (let i = 1; i < pass.length; i++) {
-          moves.push({ type: 'feed', x: pass[i].x, y: pass[i].y, z, f: feedRate });
-        }
-      }
-    }
-  } else {
-    warnings.push(`${passLabel}: no multi-boss clearing passes generated`);
-  }
-
-  // Hole-clear any inner profiles nested inside the outer profile (ring-boss counters like
-  // letter "O"). Separate bosses (two circles apart) won't pass the pointInPolygon test.
-  for (const innerProfRaw of profiles.slice(1)) {
-    const innerProfile = isClockwise(innerProfRaw) ? [...innerProfRaw].reverse() : innerProfRaw;
-    const testPt = innerProfile[Math.floor(innerProfile.length / 2)];
-    if (testPt && pointInPolygon(testPt, outerProfile)) {
-      const holeMoves = buildPocketClearing(
-        [], topZ, depth, safeZ, toolR, depthPerPass, wallStock,
-        feedRate, plungeRate, taperRad, passLabel, warnings, prevToolR,
-        null, leadInStyle, leadInArcRadius, [innerProfile]
-      );
-      moves.push(...holeMoves);
-    }
-  }
-
-  return moves;
-}
-
-// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-// Warn when pre-expanded island exclusion zones overlap each other (gap between the raw
-// island boundaries is less than twice the expansion amount â€” i.e. less than tool diameter
-// plus any wall-leave) or when an exclusion zone overflows the pocket/stock boundary
-// (island too close to the outer wall).  One warning is emitted and the function returns
-// so the array stays concise.  Uses pointInPolygon for quick vertex-in-polygon tests which
-// catches all practical cases (convex or mildly concave island shapes).
-function warnNarrowGaps(exclusionZones, boundary, toolR, warnings) {
-  if (!exclusionZones.length) return;
-  const dia = (toolR * 2).toFixed(2);
-  // Island-to-island overlap check
-  for (let i = 0; i < exclusionZones.length - 1; i++) {
-    for (let j = i + 1; j < exclusionZones.length; j++) {
-      const a = exclusionZones[i], b = exclusionZones[j];
-      if (a.some(pt => pointInPolygon(pt, b)) || b.some(pt => pointInPolygon(pt, a))) {
-        warnings.push(`Gap between islands too small for Ã¸${dia}â€¯mm tool â€” some areas will not be machined. Use a smaller tool or increase spacing.`);
-        return;
-      }
-    }
-  }
-  // Island-to-boundary overflow check
-  if (boundary) {
-    for (const excl of exclusionZones) {
-      if (excl.some(pt => !pointInPolygon(pt, boundary))) {
-        warnings.push(`Island too close to pocket wall for Ã¸${dia}â€¯mm tool â€” some areas will not be machined. Use a smaller tool or increase spacing.`);
-        return;
-      }
-    }
-  }
-}
 
 function buildZPasses(topZ, totalDepth, depthPerPass) {
   const passes = [];
@@ -2096,86 +1350,6 @@ function buildZPasses(topZ, totalDepth, depthPerPass) {
   return passes;
 }
 
-function buildRampEntry(profile, topZ, targetZ, rampAngleDeg, feedRate, plungeRate) {
-  const moves = [];
-  const depth = topZ - targetZ;
-  if (depth <= 0) return moves;
-  const rampAngleRad = rampAngleDeg * Math.PI / 180;
-  let z = topZ;
-  moves.push({ type: 'rapid', x: profile[0].x, y: profile[0].y, z: topZ + 0.5 });
-
-  for (let i = 0; i < profile.length - 1 && z > targetZ; i++) {
-    const segLen = Math.hypot(profile[i+1].x - profile[i].x, profile[i+1].y - profile[i].y);
-    const zDrop = segLen * Math.tan(rampAngleRad);
-    const newZ = Math.max(targetZ, z - zDrop);
-    moves.push({ type: 'feed', x: profile[i+1].x, y: profile[i+1].y, z: newZ, f: plungeRate });
-    z = newZ;
-  }
-  return moves;
-}
-
-// Quarter-circle tangential arc lead-in.  The tool approaches pts[0] along a 90Â° arc
-// that is tangent to the contour entry direction at pts[0].
-// cutSide 'inside' : arc center is to the left of T  (CCW sweep, approach from interior)
-// cutSide 'outside': arc center is to the right of T (CW  sweep, approach from exterior)
-function buildArcLeadIn(pts, targetZ, arcRadius, feedRate, safeZ, cutSide = 'outside') {
-  if (!pts || pts.length < 2) return [];
-  const P = pts[0], Q = pts[1];
-  const dx = Q.x - P.x, dy = Q.y - P.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1e-9) return [];
-  const tx = dx / len, ty = dy / len;
-  const R = Math.max(0.1, arcRadius);
-
-  // Arc center: right of T for outside, left for inside
-  const s = cutSide === 'inside' ? -1 : 1;
-  const cx = P.x + s * ty * R;
-  const cy = P.y - s * tx * R;
-
-  // Arc start A = center - R*T (90Â° before P in travel direction).
-  // Verified: at i=SEGS the tessellation lands exactly on P for both cut sides.
-  const ax = cx - tx * R;
-  const ay = cy - ty * R;
-
-  const startAngle = Math.atan2(ay - cy, ax - cx);
-  const sweepDir   = cutSide === 'inside' ? 1 : -1;  // +1 = CCW, -1 = CW
-  const SEGS = 12;
-
-  const moves = [];
-  moves.push({ type: 'rapid', x: ax, y: ay, z: safeZ });
-  moves.push({ type: 'feed',  x: ax, y: ay, z: targetZ, f: feedRate });
-  for (let i = 1; i <= SEGS; i++) {
-    const a = startAngle + sweepDir * (i / SEGS) * (Math.PI / 2);
-    moves.push({ type: 'feed', x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), z: targetZ, f: feedRate });
-  }
-  return moves;
-}
-
-// Unified lead-in dispatcher.  Includes the approach rapid so callers do not need
-// a separate rapid before calling.
-// arcRadius doubles as the helix radius for 'helical' style.
-function buildLeadIn(pts, topZ, targetZ, safeZ, leadInStyle, rampAngle, arcRadius, feedRate, plungeRate, cutSide) {
-  if (!pts || pts.length < 1) return [];
-  if (leadInStyle === 'ramp' && pts.length >= 2) {
-    return buildRampEntry(pts, topZ, targetZ, rampAngle || 3, feedRate, plungeRate);
-  }
-  if (leadInStyle === 'arc' && pts.length >= 2) {
-    return buildArcLeadIn(pts, targetZ, arcRadius || 3.175, feedRate, safeZ, cutSide || 'outside');
-  }
-  if (leadInStyle === 'helical') {
-    const helixR = Math.max(0.1, arcRadius || 0.5);
-    const center = { x: pts[0].x, y: pts[0].y };
-    return [
-      { type: 'rapid', x: center.x, y: center.y, z: safeZ },
-      ...buildHelicalEntry(center, helixR, topZ, targetZ, plungeRate),
-    ];
-  }
-  // plunge (default)
-  return [
-    { type: 'rapid', x: pts[0].x, y: pts[0].y, z: safeZ },
-    { type: 'feed',  x: pts[0].x, y: pts[0].y, z: targetZ, f: plungeRate },
-  ];
-}
 
 function buildHelicalEntry(center, radius, topZ, targetZ, plungeRate) {
   const moves = [];
@@ -2281,107 +1455,33 @@ function getSelectedEntities(entities, ids) {
   return entities.filter(e => ids.includes(e.id));
 }
 
-// Chains individual LINE and ARC entities into one closed point array by
-// matching endpoints within SNAP tolerance. Returns null if the result has
-// fewer than 3 points or the segments cannot be connected.
-function chainSegments(entities) {
-  const SNAP = 0.01;
-  function ptDist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
-
-  const segs = entities
-    .filter(e => e.type === 'line' || e.type === 'arc')
-    .map(e => ({ pts: entityToProfile(e), entity: e, used: false }))
-    .filter(s => s.pts && s.pts.length >= 2);
-
-  if (!segs.length) return null;
-
-  const chain = [...segs[0].pts];
-  segs[0].used = true;
-
-  // arcEvents records tangent info for arc-entity endpoints so the corner
-  // detector gets the true tangent direction rather than a short first chord.
-  // { idx: chainIndex, key: '_arcTangentOut'|'_arcTangentIn', dx, dy }
-  const arcEvents = [];
-
-  function recordArcTangents(entity, startIdx, endIdx, reversed) {
-    if (entity.type !== 'arc') return;
-    const sA = entity.startAngle; // radians
-    const eA = entity.endAngle;   // radians
-    // CCW tangent at a given angle: rotate the radius vector 90° CCW → (-sin, cos).
-    // Reversed arc travels CW, so negate: (sin, -cos).
-    if (!reversed) {
-      arcEvents.push({ idx: startIdx, key: '_arcTangentOut', dx: -Math.sin(sA), dy:  Math.cos(sA) });
-      arcEvents.push({ idx: endIdx,   key: '_arcTangentIn',  dx: -Math.sin(eA), dy:  Math.cos(eA) });
-    } else {
-      arcEvents.push({ idx: startIdx, key: '_arcTangentOut', dx:  Math.sin(eA), dy: -Math.cos(eA) });
-      arcEvents.push({ idx: endIdx,   key: '_arcTangentIn',  dx:  Math.sin(sA), dy: -Math.cos(sA) });
-    }
+// Every closed outline in a list of entities, plus whatever stays open. Loose
+// lines and arcs are joined into as many loops as they make.
+function closedOutlines(entities) {
+  const TOL = 0.002; // mm — how far a flattened curve may sit off the true one
+  const steps = (r, sweep) => Math.max(8, Math.ceil(sweep / (2 * Math.acos(1 - Math.min(0.5, TOL / Math.max(r, 1e-6))))));
+  const loops = [], pieces = [];
+  for (const e of entities) {
+    let pts;
+    if (e.type === 'circle') pts = circleToPoints(e.center, e.radius, steps(e.radius, 2 * Math.PI));
+    else if (e.type === 'arc') {
+      let sweep = e.endAngle - e.startAngle;
+      if (sweep <= 0) sweep += 2 * Math.PI;
+      pts = arcToPoints(e.center, e.radius, e.startAngle, e.endAngle, steps(e.radius, sweep));
+    } else pts = entityToProfile(e);
+    if (!pts || pts.length < 2) continue;
+    if (isEntityClosed(e)) loops.push(pts); else pieces.push({ pts, ids: [e.id] });
   }
-
-  recordArcTangents(segs[0].entity, 0, chain.length - 1, false);
-
-  for (let pass = 0; pass < segs.length; pass++) {
-    const tail = chain[chain.length - 1];
-    let found = false;
-    for (const seg of segs) {
-      if (seg.used) continue;
-      const head = seg.pts[0];
-      const foot = seg.pts[seg.pts.length - 1];
-      const junctionIdx = chain.length - 1;
-      if (ptDist(tail, head) <= SNAP) {
-        chain.push(...seg.pts.slice(1));
-        seg.used = true; found = true;
-        recordArcTangents(seg.entity, junctionIdx, chain.length - 1, false);
-        break;
-      }
-      if (ptDist(tail, foot) <= SNAP) {
-        chain.push(...[...seg.pts].reverse().slice(1));
-        seg.used = true; found = true;
-        recordArcTangents(seg.entity, junctionIdx, chain.length - 1, true);
-        break;
-      }
-    }
-    if (!found) break;
+  const openPaths = [];
+  for (const c of chainPieces(pieces)) {
+    if (c.closed) loops.push(c.profile);
+    else if (c.profile.some(q => Math.hypot(q.x - c.profile[0].x, q.y - c.profile[0].y) > 0.25)) openPaths.push(c.profile); // ignore specks
   }
-
-  // Drop duplicate closing point if chain loops back to start
-  const origLen = chain.length;
-  const closeDist = origLen > 1 ? ptDist(chain[0], chain[origLen - 1]) : Infinity;
-  const isClosed = closeDist <= SNAP;
-  if (isClosed) chain.pop();
-
-  // Apply arc tangent events. Events for the removed closing point move to index 0.
-  for (const ev of arcEvents) {
-    let idx = ev.idx;
-    if (isClosed && idx === origLen - 1) idx = 0;
-    if (idx >= chain.length) continue;
-    chain[idx] = { ...chain[idx], [ev.key]: { dx: ev.dx, dy: ev.dy } };
-  }
-
-  return chain.length >= 3 ? chain : null;
+  return { loops: loops.filter(l => l.length >= 3), openPaths };
 }
 
-// Build profiles for pocket operations. When selected entities are individual
-// LINE/ARC segments (not a closed polyline), chains them into a single closed
-// polygon first. Falls back to per-entity conversion for polylines and circles.
-function buildPocketProfiles(entities) {
-  const segEnts   = entities.filter(e => e.type === 'line' || e.type === 'arc');
-  const otherEnts = entities.filter(e => e.type !== 'line' && e.type !== 'arc');
+const buildPocketProfiles = entities => closedOutlines(entities).loops;
 
-  const profiles = otherEnts
-    .map(e => entityToProfile(e))
-    .filter(p => p && p.length >= 3);
-
-  if (segEnts.length >= 2) {
-    const chained = chainSegments(segEnts);
-    if (chained) profiles.push(chained);
-  } else if (segEnts.length === 1) {
-    const pts = entityToProfile(segEnts[0]);
-    if (pts && pts.length >= 3) profiles.push(pts);
-  }
-
-  return profiles;
-}
 
 // Returns a CCW polygon (no closing point) representing the clipping boundary:
 // uses op.boundaryIds entities when set, otherwise the stock rectangle from context.stockConfig.
@@ -2540,55 +1640,13 @@ function generateText(op) {
   const allContours = glyphGroups.flat();
 
   if (mode === 'filled') {
-    for (const group of glyphGroups) {
-      if (!group.length) continue;
-
-      // Sort by absolute area: largest = outer letter boundary, rest = counter holes
-      const sorted = [...group].sort((a, b) => Math.abs(polygonArea(b)) - Math.abs(polygonArea(a)));
-      const outer = sorted[0];
-      if (!outer || outer.length < 3) continue;
-
-      // Normalise outer to CCW (positive offset = shrink inward)
-      const outerCCW = isClockwise(outer) ? [...outer].reverse() : outer;
-
-      // Inset outer by toolR â†’ tool-centre travel boundary
-      const boundary = offsetPolyline(outerCCW, toolR, true)[0];
-      if (!boundary || boundary.length < 3) {
-        warnings.push('Letter too small for this tool diameter');
-        continue;
-      }
-
-      // Expand each hole outward by toolR â†’ exclusion zone for tool centre
-      const islandExclusions = sorted.slice(1)
-        .map(h => {
-          const hCCW = isClockwise(h) ? [...h].reverse() : h;
-          return offsetPolyline(hCCW, -toolR, true)[0];
-        })
-        .filter(e => e?.length >= 3);
-
-      const clearPasses = generatePocketOffsets(boundary, toolR, stepover, islandExclusions);
-      if (!clearPasses.length) {
-        warnings.push('Pocket area too small for this tool');
-        continue;
-      }
-
-      for (const z of zPasses) {
-        moves.push({ type: 'rapid', x: clearPasses[0][0].x, y: clearPasses[0][0].y, z: safeZ });
-        moves.push({ type: 'feed',  x: clearPasses[0][0].x, y: clearPasses[0][0].y, z, f: plungeR });
-        for (let pi = 0; pi < clearPasses.length; pi++) {
-          const pass = clearPasses[pi];
-          if (!pass || pass.length < 2) continue;
-          if (pi > 0) {
-            moves.push({ type: 'rapid', x: pass[0].x, y: pass[0].y, z: safeZ });
-            moves.push({ type: 'feed',  x: pass[0].x, y: pass[0].y, z, f: plungeR });
-          }
-          for (let i = 1; i < pass.length; i++) {
-            moves.push({ type: 'feed', x: pass[i].x, y: pass[i].y, z, f: feedRate });
-          }
-        }
-        const lastPass = clearPasses[clearPasses.length - 1];
-        moves.push({ type: 'rapid', x: lastPass[lastPass.length - 1].x, y: lastPass[lastPass.length - 1].y, z: safeZ });
-      }
+    const area = toRegion(allContours);
+    const centers = insetRegion(area, toolR);
+    if (!centers.length) warnings.push('Letters are too small for this tool diameter');
+    else {
+      const lost = regionArea(area) - regionArea(sweptRegion(centers, toolR));
+      if (lost > regionArea(area) * 0.05) warnings.push(`${Math.round(100 * lost / regionArea(area))}% of the lettering is too thin for this tool`);
+      emitPasses(moves, ringPasses(centers, toolR * 2 * stepover), centers, { levels: zPasses, topZ, safeZ, feed: feedRate, plunge: plungeR, toolR, entry: 'ramp' });
     }
   } else {
     // Engraved or Outlined: trace each closed contour at depth

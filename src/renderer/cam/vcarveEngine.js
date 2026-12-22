@@ -334,7 +334,7 @@ export function buildCenterline(rawLoops) {
 // Keeps only the part of the graph where lo <= r <= hi, cutting edges exactly
 // at the limit. Below lo a flat tip does not fit; above hi the bit can't reach.
 // With keepDeep, the too-wide part stays in, held at the limit.
-function trimGraph(nodes, lo, hi, keepDeep) {
+export function trimGraph(nodes, lo, hi, keepDeep) {
   const ok = n => n.r >= lo - 1e-9 && n.r <= hi + 1e-9;
   const out = [];
   for (const n of nodes) {
@@ -402,7 +402,7 @@ function simplify3(pts, tol) {
 // Turns the graph into continuous cuts. Short dead ends are cut out and back so
 // the bit stays down; it lifts only when getting to the next uncut part along
 // already-cut groove would be longer than maxBacktrack.
-function routeGraph(nodes, maxBacktrack, tol) {
+export function routeGraph(nodes, maxBacktrack, tol) {
   const knots = nodes.filter(n => n.adj.size !== 2);
   const chains = [];
   const used = new Set();

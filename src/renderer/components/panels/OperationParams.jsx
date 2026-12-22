@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { plugFit } from '../../cam/toolpath';
 import { useApp, appUnits } from '../../store/AppContext';
 import { loadFontFromArrayBuffer, textToGlyphContours, textToArcPolylines, getTextBounds } from '../../cam/textEngine';
 import { loadPlasmaMaterials, findThickness, paramsFromThickness } from '../../plasma/plasmaMaterials';
@@ -153,6 +154,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
       onChange({ params: { ...p, textContoursRel: glyphGroups, textBoundsRel: bounds, textArcContoursRel: arcPolylines } });
     } catch (e) {
       console.error('Text geometry generation failed:', e);
+      dispatch({ type: 'SET_STATUS', payload: `This font could not be used: ${e.message}. Try another one.` });
     }
     setGeneratingGeometry(false);
   }
@@ -346,7 +348,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         <div style={S.section}>Tabs</div>
         <CheckField label="Hold-down Tabs" value={p.tabs} onChange={v => set('tabs', v)} tip="Thin material bridges left at the bottom of the cut to keep the part attached to the stock. Remove by hand after cutting is complete." />
         {p.tabs && <>
-          <Field label="Tab Width" unit={distUnit} tip="Length of each tab along the toolpath. Wider tabs hold better but are harder to remove. Typical: 4–8 mm.">
+          <Field label="Tab Width" unit={distUnit} tip="Width of wood left in each tab. The tool diameter is allowed for. Wider tabs hold better but are harder to remove. Typical: 4–8 mm.">
             <NumInput value={toDisp(p.tabWidth ?? 6)} onChange={v => set('tabWidth', toMM(v))} min={isInch ? 0.04 : 1} step={dStep} />
           </Field>
           <Field label="Tab Height" unit={distUnit} tip="Height of the tab measured from the bottom of the cut. Must be less than Total Depth. Typical: 1–2 mm.">
@@ -707,7 +709,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           const cur  = passes[key] || {};
           const upd  = { ...cur, toolId: id };
           if (tool?.tipDiameter != null) upd.tipDia = tool.tipDiameter;
-          if (tool?.taperAngle  != null) upd.angle  = tool.taperAngle;
+          if (tool?.taperAngle  != null) upd.angle  = tool.taperAngle * 2; // library is per side, passes are included
           onChange({ params: { ...p, passes: { ...passes, [key]: upd } } });
         }
 
@@ -746,10 +748,6 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           );
         }
 
-        // Fit-preview calcs (plug only) — driven by taperContour angle
-        const wallAngle = tc.angle ?? tk.angle ?? 10;
-        const taperRad  = Math.max(0.5, wallAngle / 2) * Math.PI / 180;
-        const zRaise    = isPlug ? (p.fitTolerance || 0.127) / Math.tan(taperRad) : 0;
 
         const partnerType  = isPlug ? 'taperedpocket' : 'taperedplug';
         const partners     = operations.filter(o => o.type === partnerType && o.id !== op.id);
@@ -768,7 +766,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           </Field>
           {linkedOp && (
             <div style={{ padding: '1px 0 4px', fontSize: 9, color: '#9966ff', lineHeight: 1.5 }}>
-              ⛓ Syncing: Bit (tip ⌀, angle) · Corner angle · Contour lead-in · Top of stock
+              ⛓ Syncing: Bit (tip ⌀, angle, ball tip) · Top of stock
             </div>
           )}
 
@@ -792,9 +790,10 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Tip Diameter" unit={distUnit} tip="Diameter at the very tip of the tapered bit. Enter 0 for a sharp-point V-bit. A non-zero tip gives a flat bottom at the narrowest cuts.">
               <NumInput value={toDisp(tc.tipDia ?? 0.5)} onChange={v => setPass('taperContour', 'tipDia', toMM(v))} min={0} step={isInch ? 0.001 : 0.01} />
             </Field>
-            <Field label="Taper Angle" unit="°" tip="Wall angle from vertical in degrees. Must match your actual bit angle. Determines how steep the tapered walls are cut. Typical: 5–15°.">
-              <NumInput value={tc.angle ?? 10} onChange={v => setPass('taperContour', 'angle', v)} min={1} max={60} step={0.5} />
+            <Field label="Taper Angle" unit="° / side" tip="Wall angle from vertical, per side, in degrees. Must match your actual bit angle. Determines how steep the tapered walls are cut. Typical: 5–15°.">
+              <NumInput value={+((tc.angle ?? 10) / 2).toFixed(3)} onChange={v => setPass('taperContour', 'angle', v * 2)} min={0.5} max={60} step={0.01} />
             </Field>
+            <CheckField label="Ball Tip" value={tc.ballTip !== false} onChange={v => setPass('taperContour', 'ballTip', v)} tip="On for a tapered ball nose (tip diameter = 2 x tip radius). Off for a flat tip." />
             <Field label="Spindle RPM" unit="rpm" tip="Spindle speed for the taper contour pass. Typical: 18,000–24,000 RPM for small tapered bits.">
               <NumInput value={tc.rpm || 24000} onChange={v => setPass('taperContour', 'rpm', v)} step={100} />
             </Field>
@@ -804,19 +803,6 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Plunge Rate" unit={feedUnit} tip="Z-axis entry speed. Keep lower than feed rate. Typical: 25–40% of feed rate.">
               <NumInput value={toDisp(tc.plunge ?? 300)} onChange={v => setPass('taperContour', 'plunge', toMM(v))} step={fStep} />
             </Field>
-            <Field label="Lead-in" tip="How the tool first enters the cut.\nPlunge: straight down.\nRamp: angled entry.\nTangential Arc: smooth curved entry — best for finish contours.">
-              <Sel value={tc.leadInStyle || 'plunge'} onChange={v => setPass('taperContour', 'leadInStyle', v)} options={[['plunge','Plunge'],['ramp','Ramp'],['arc','Tangential Arc']]} />
-            </Field>
-            {tc.leadInStyle === 'ramp' && (
-              <Field label="Ramp Angle" unit="°" tip="Slope angle of the ramp entry. Typical: 1–5°.">
-                <NumInput value={tc.leadInRampAngle || 3} onChange={v => setPass('taperContour', 'leadInRampAngle', v)} min={0.5} max={30} />
-              </Field>
-            )}
-            {tc.leadInStyle === 'arc' && (
-              <Field label="Arc Radius" unit={distUnit} tip="Radius of the tangential arc lead-in. Typically 50–100% of tip diameter.">
-                <NumInput value={toDisp(tc.leadInArcRadius ?? Math.max(0.5, (tc.tipDia || 0.5)))} onChange={v => setPass('taperContour', 'leadInArcRadius', toMM(v))} min={isInch ? 0.01 : 0.25} step={dStep} />
-              </Field>
-            )}
           </>}
 
           {/* ─ Pass 2: Taper Cleanup ─ */}
@@ -831,9 +817,10 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Tip Diameter" unit={distUnit} tip="Diameter at the very tip of the cleanup bit. Usually matches the taper contour bit.">
               <NumInput value={toDisp(tk.tipDia ?? 0.5)} onChange={v => setPass('taperCleanup', 'tipDia', toMM(v))} min={0} step={isInch ? 0.001 : 0.01} />
             </Field>
-            <Field label="Taper Angle" unit="°" tip="Wall angle from vertical in degrees. Usually matches the taper contour bit angle.">
-              <NumInput value={tk.angle ?? 10} onChange={v => setPass('taperCleanup', 'angle', v)} min={1} max={60} step={0.5} />
+            <Field label="Taper Angle" unit="° / side" tip="Wall angle from vertical, per side, in degrees. Usually matches the taper contour bit angle.">
+              <NumInput value={+((tk.angle ?? 10) / 2).toFixed(3)} onChange={v => setPass('taperCleanup', 'angle', v * 2)} min={0.5} max={60} step={0.01} />
             </Field>
+            <CheckField label="Ball Tip" value={tk.ballTip !== false} onChange={v => setPass('taperCleanup', 'ballTip', v)} tip="On for a tapered ball nose (tip diameter = 2 x tip radius). Off for a flat tip." />
             <Field label="Spindle RPM" unit="rpm" tip="Spindle speed for the cleanup pass.">
               <NumInput value={tk.rpm || 24000} onChange={v => setPass('taperCleanup', 'rpm', v)} step={100} />
             </Field>
@@ -843,13 +830,9 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <Field label="Plunge Rate" unit={feedUnit} tip="Z-axis entry speed for the cleanup pass.">
               <NumInput value={toDisp(tk.plunge ?? 300)} onChange={v => setPass('taperCleanup', 'plunge', toMM(v))} step={fStep} />
             </Field>
-            <Field label="Wall Stock" unit={distUnit} tip="Material left on the tapered wall surface for this cleanup pass. 0 = cut to final size. Typical: 0.1–0.3 mm if a further finishing pass follows.">
-              <NumInput value={toDisp(tk.wallStock ?? 0.254)} onChange={v => setPass('taperCleanup', 'wallStock', toMM(v))} min={0} step={isInch ? 0.001 : 0.02} />
+            <Field label="Depth/Pass" unit={distUnit} tip="How deep the tapered bit goes per trip while roughing the wall and narrow floor. The contour pass then finishes at full depth.">
+              <NumInput value={toDisp(tk.depthPerPass ?? 3.175)} onChange={v => setPass('taperCleanup', 'depthPerPass', toMM(v))} min={isInch ? 0.005 : 0.1} step={dStep} />
             </Field>
-            <CheckField label="Rest Machining" value={!!tk.restMachining} onChange={v => setPass('taperCleanup', 'restMachining', v)} tip="Only cuts areas the previous (larger) tool couldn't reach." />
-            {tk.restMachining && <Field label="Prev Tool Dia" unit={distUnit} tip="Diameter of the previous tool whose leftover material this pass will clean up.">
-              <NumInput value={toDisp(tk.prevDiameter ?? 1.5875)} onChange={v => setPass('taperCleanup', 'prevDiameter', toMM(v))} min={isInch ? 0.004 : 0.1} step={isInch ? 0.001 : 0.01} />
-            </Field>}
           </>}
 
           {/* ─ Pass 3: Detail Endmill ─ */}
@@ -948,7 +931,9 @@ export default function OperationParams({ op, tools, operations = [], onChange }
               options={[['inside', 'Inside (Pocket)'], ['outside', 'Outside (Plug)']]}
             />
           </Field>
-          <CheckField label="Mirror X" value={!!p.mirrorX} onChange={v => set('mirrorX', v)} tip="Flips the cut profile horizontally. Use when the pocket or plug is a mirror image of the drawn profile." />
+          <Field label="Mirror" tip="The plug is flipped over to go in the pocket, so it has to be cut mirrored.">
+            <Sel value={p.mirror ?? (p.mirrorX ? 'x' : 'none')} onChange={v => set('mirror', v)} options={[['none', 'None'], ['x', 'Mirror X'], ['y', 'Mirror Y']]} />
+          </Field>
 
           <div style={S.section}>Depth</div>
           {isPlug && linkedOp ? <>
@@ -975,32 +960,26 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             <NumInput value={toDisp(p.safeZ ?? 10)} onChange={v => set('safeZ', toMM(v))} step={isInch ? 0.05 : 1} />
           </Field>
 
-          <div style={S.section}>Corner Relief</div>
-          <Field label="Sharp Corner Angle" unit="°" tip="Interior angles sharper than this threshold get a corner relief (dogbone) cut added automatically. 180° = treat all non-straight corners as sharp. Typical: 90–150°.">
-            <NumInput value={p.sharpCornerAngle ?? 180} onChange={v => set('sharpCornerAngle', v)} min={90} max={180} step={1} />
-          </Field>
-
           {isPlug && (() => {
-            const engDepthIn = zRaise / MM_PER_INCH;
-            const fitQuality = engDepthIn < 0.030 ? 'tight' : engDepthIn > 0.080 ? 'loose' : 'ideal';
-            const fitColor   = { tight: '#ff4444', ideal: '#44cc66', loose: '#ffaa33' }[fitQuality];
-            const fitBadge   = { tight: '● Too tight', ideal: '● Ideal', loose: '● Loose' }[fitQuality];
-            const readout    = { flex: 1, background: '#0a0a18', border: '1px solid #1a1a38', color: '#88aacc', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 };
+            const fit = plugFit(p);
+            const pressIn = fit.press / MM_PER_INCH;
+            const quality = pressIn < 0.030 ? ['#ffaa33', '● Loose'] : pressIn > 0.080 ? ['#ff4444', '● Tight'] : ['#44cc66', '● Ideal'];
+            const readout = { flex: 1, background: '#0a0a18', border: '1px solid #1a1a38', color: '#88aacc', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 };
+            const show = v => <span style={readout}>{toDisp(v).toFixed(isInch ? 4 : 3)}</span>;
             return <>
               <div style={S.section}>Fit</div>
-              <Field label="Fit Tolerance" unit={distUnit} tip="Lateral gap between the mated pocket and plug at the midpoint of engagement. Smaller = tighter fit. Typical: 0.05–0.15 mm. Changes Z Raise below.">
+              <Field label="Squeeze / Side" unit={distUnit} tip="How much bigger than the pocket the plug is on each side once it is pressed home. More is tighter. Typical: 0.003 to 0.007 in.">
                 <NumInput value={toDisp(p.fitTolerance ?? 0.127)} onChange={v => set('fitTolerance', toMM(v))} min={0} step={isInch ? 0.0005 : 0.01} />
               </Field>
-              <Field label="Z Raise (calc.)" unit={distUnit} tip="Calculated height the plug sits above flush given the Fit Tolerance and Taper Angle. Read-only — changes automatically when those values change.">
-                <span style={readout}>{toDisp(zRaise).toFixed(isInch ? 4 : 3)}</span>
+              {!linkedOp && <Field label="Saw Gap" unit={distUnit} tip="Extra plug height that keeps the blank above the board so it can be sawn off.">
+                <NumInput value={toDisp(p.sawGap ?? 0)} onChange={v => set('sawGap', toMM(v))} min={0} step={dStep} />
+              </Field>}
+              <Field label="Press Depth" unit={distUnit} tip="How far the plug still stands proud when it first gets tight. From the squeeze and the taper angle.">
+                {show(fit.press)}
+                <span style={{ color: quality[0], fontSize: 10, flexShrink: 0, fontWeight: 600 }}>{quality[1]}</span>
               </Field>
-              <div style={S.section}>Fit Preview</div>
-              <Field label="Engagement Depth" unit={distUnit}>
-                <span style={readout}>{toDisp(zRaise).toFixed(isInch ? 4 : 3)}</span>
-                <span style={{ color: fitColor, fontSize: 10, flexShrink: 0, fontWeight: 600 }}>{fitBadge}</span>
-              </Field>
-              <Field label="Interference" unit={distUnit}>
-                <span style={readout}>{toDisp(p.fitTolerance ?? 0.127).toFixed(isInch ? 4 : 3)}</span>
+              <Field label="On the Line At" unit={distUnit} tip="Depth below the surface where the plug is exactly the size of the drawing. Above it the plug is slightly smaller, below it slightly bigger.">
+                {show(fit.lineDepth)}
               </Field>
             </>;
           })()}

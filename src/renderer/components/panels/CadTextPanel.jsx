@@ -69,6 +69,7 @@ export default function CadTextPanel() {
       setResult({ count: entities.length });
     } catch (e) {
       console.error('CAD text placement failed:', e);
+      setResult({ error: `This font could not be used: ${e.message}. Try another one.` });
     }
     setPlacing(false);
   }
@@ -118,7 +119,9 @@ export default function CadTextPanel() {
           </div>
         </div>
 
-        {result
+        {result?.error
+          ? <div style={{ ...S.info, color: '#ff8866', borderColor: '#5a2a1a' }}>{result.error}</div>
+          : result
           ? <div style={{ ...S.info, color: '#44cc88', borderColor: '#1a3a1a', background: '#081408', marginTop: 10 }}>
               ✓ Placed {result.count} contour{result.count !== 1 ? 's' : ''} — use the Select tool to move or scale
             </div>
@@ -131,13 +134,13 @@ export default function CadTextPanel() {
         <div style={S.btnRow}>
           <button style={{ ...S.btn, background: '#22224a', color: '#9999cc', border: '1px solid #3a3a60' }}
             onClick={close}>
-            {result ? 'Done' : 'Cancel'}
+            {result && !result.error ? 'Done' : 'Cancel'}
           </button>
           <button
             disabled={!canPlace}
             style={{ ...S.btn, background: canPlace ? '#3a3aaa' : '#1a1a3a', color: canPlace ? '#fff' : '#555577', cursor: canPlace ? 'pointer' : 'default' }}
             onClick={handlePlace}>
-            {placing ? 'Placing…' : result ? 'Place Again' : 'Place Text'}
+            {placing ? 'Placing…' : result && !result.error ? 'Place Again' : 'Place Text'}
           </button>
         </div>
       </div>
