@@ -1148,7 +1148,9 @@ export default function App() {
             ))}
           </div>
           {selectedEntityIds.length > 0 && activePanelTab === 'operations' && (
-            <div style={S.selInfo}>{selectedEntityIds.length} selected · click adds or removes{cadMode ? '' : ' · Shift+click = one piece'}</div>
+            <div style={S.selInfo}>{selectedEntityIds.length} selected · click adds or removes{cadMode ? '' : ' · Shift+click = one piece'}
+              <button title="Clear the selection (Esc)" style={{ marginLeft:8, background:'none', border:'1px solid #3a3a60', borderRadius:3, color:'#9999cc', fontSize:10, padding:'1px 7px', cursor:'pointer' }}
+                onClick={() => dispatch({ type: 'SELECT_ENTITIES', payload: [] })}>Clear</button></div>
           )}
           <div style={{ flex:1, overflow:'hidden', display:'flex', flexDirection:'column' }}>
             {activePanelTab === 'props'      && <CADPropertiesPanel />}

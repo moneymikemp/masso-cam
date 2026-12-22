@@ -2509,7 +2509,8 @@ export default function CAMCanvas({ tracePreview = null }) {
           // Click any entity: toggle in/out of selection (additive by default)
           dispatch({ type: 'TOGGLE_ENTITY_SELECT', payload: hit.id });
         }
-      } else if (!e.ctrlKey) {
+      } else if (cadMode && !e.ctrlKey) {
+        // Not on CAM / PLASMA: a near miss would throw away a long selection. Esc clears it there.
         dispatch({ type: 'SELECT_ENTITIES', payload: [] });
       }
     }
@@ -3176,7 +3177,12 @@ export default function CAMCanvas({ tracePreview = null }) {
           lastClickScr.current = null;
           dispatch({ type: 'SET_ACTIVE_TOOL', payload: 'select' });
           setDrawPhase(p => p + 1);
+          return;
         }
+        // Nothing left to cancel: clear the selection, unless a window is open over the drawing.
+        const r = canvasRef.current?.getBoundingClientRect();
+        const over = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (selectedEntityIds.length && over && canvasRef.current.parentElement.contains(over)) dispatch({ type: 'SELECT_ENTITIES', payload: [] });
         return;
       }
       if (e.key === 'Delete' && selectedEntityIds.length > 0) {

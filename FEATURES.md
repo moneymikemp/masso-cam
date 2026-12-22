@@ -88,7 +88,7 @@ When in polyline arc mode (`A`):
 
 ## Selection & Transform
 
-The drawing is only changed on the **CAD** tab. On **CAM** and **PLASMA** you pick shapes: one click takes a whole outline (loose lines and arcs included) in or out of the selection, Shift+click takes a single piece, and a click on empty space clears it. On CAD, double-click adds the whole connected outline.
+The drawing is only changed on the **CAD** tab. On **CAM** and **PLASMA** you pick shapes: one click takes a whole outline (loose lines and arcs included) in or out of the selection, Shift+click takes a single piece. A click on empty space changes nothing; Esc or the Clear button empties the selection. On CAD, double-click adds the whole connected outline.
 
 | Feature | Where | Description |
 |---|---|---|
