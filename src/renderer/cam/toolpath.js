@@ -1152,6 +1152,12 @@ function generateTapered(op, entities, context, boss) {
   const lineDepth = boss ? plugFit(p).lineDepth : 0;
   if (boss && lineDepth <= 0) return fail('Tapered Plug: the plug is too shallow for this fit. Reduce the press depth or saw gap, or cut deeper.');
 
+  // The bit must still be cutting, not rubbing its shank, at the surface.
+  for (const pass of [tc, tk]) if (pass.enabled !== false && pass.bitDia > 0) {
+    const b = taperBit(pass), needed = 2 * (b.tEff + depth * b.tan);
+    if (needed > pass.bitDia + 0.02) return fail(`${label}: at ${(depth / 25.4).toFixed(3)}in deep this bit has to be at least ${(needed / 25.4).toFixed(3)}in wide, but it is ${(pass.bitDia / 25.4).toFixed(3)}in. The shank would rub. Use a wider bit or cut shallower.`);
+  }
+
   // How far the finished wall's foot is from the drawn line, on the cut side.
   const foot = (depth - lineDepth) * bit.tan;
   const shapes = toRegion(loops);

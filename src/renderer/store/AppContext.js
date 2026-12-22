@@ -19,6 +19,7 @@ function extractSharedNonDepth(params) {
     _tc: {
       tipDia:          tc.tipDia,
       ballTip:         tc.ballTip,
+      bitDia:          tc.bitDia,
       angle:           tc.angle,
       leadInStyle:     tc.leadInStyle,
       leadInRampAngle: tc.leadInRampAngle,
@@ -36,6 +37,7 @@ function applySharedNonDepth(targetParams, shared) {
   const tc = {};
   if (stc.tipDia          != null) tc.tipDia          = stc.tipDia;
   if (stc.ballTip         != null) tc.ballTip         = stc.ballTip;
+  if (stc.bitDia          != null) tc.bitDia          = stc.bitDia;
   if (stc.angle           != null) tc.angle           = stc.angle;
   if (stc.leadInStyle     != null) tc.leadInStyle     = stc.leadInStyle;
   if (stc.leadInRampAngle != null) tc.leadInRampAngle = stc.leadInRampAngle;

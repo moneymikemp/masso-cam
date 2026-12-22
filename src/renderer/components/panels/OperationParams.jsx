@@ -709,6 +709,8 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           const cur  = passes[key] || {};
           const upd  = { ...cur, toolId: id };
           if (tool?.tipDiameter != null) upd.tipDia = tool.tipDiameter;
+          if (tool?.diameter    != null) upd.bitDia = tool.diameter;
+          if (tool?.taperAngle  != null) upd.ballTip = tool.taperAngle < 10; // slim tapers are ball nosed, V-bits are not
           if (tool?.taperAngle  != null) upd.angle  = tool.taperAngle * 2; // library is per side, passes are included
           onChange({ params: { ...p, passes: { ...passes, [key]: upd } } });
         }
@@ -962,8 +964,8 @@ export default function OperationParams({ op, tools, operations = [], onChange }
 
           {isPlug && (() => {
             const fit = plugFit(p);
-            const pressIn = fit.press / MM_PER_INCH;
-            const quality = pressIn < 0.030 ? ['#ffaa33', '● Loose'] : pressIn > 0.080 ? ['#ff4444', '● Tight'] : ['#44cc66', '● Ideal'];
+            const squeezeIn = fit.interference / MM_PER_INCH;
+            const quality = squeezeIn < 0.00295 ? ['#ffaa33', '● Loose'] : squeezeIn > 0.007 ? ['#ff4444', '● Tight'] : ['#44cc66', '● Ideal'];
             const readout = { flex: 1, background: '#0a0a18', border: '1px solid #1a1a38', color: '#88aacc', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 };
             const show = v => <span style={readout}>{toDisp(v).toFixed(isInch ? 4 : 3)}</span>;
             return <>

@@ -10,7 +10,7 @@ const PRESET_KEYS = [
   'plugDetailEnabled','plugDetailToolId','plugDetailDiameter','plugDetailRpm','plugDetailFeed','plugDetailPlunge','plugDetailWallStock',
   'plugBulkEnabled','plugBulkToolId','plugBulkDiameter','plugBulkRpm','plugBulkFeed','plugBulkPlunge','plugBulkWallStock',
   'pocketDepth','pocketTopZ','pocketSafeZ','pocketStockW','pocketStockH',
-  'engagementDepth','glueGap','sawGap','ballTip','taperDepthPerPass','mirror',
+  'squeeze','taperDia','glueGap','sawGap','ballTip','taperDepthPerPass','mirror',
 ];
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
@@ -172,7 +172,8 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
     bulkFeed:         1500,
     bulkPlunge:       500,
     bulkWallStock:    0.254,
-    engagementDepth:  0.057 * MM,   // mm — 0.057" is middle of ideal range
+    squeeze:          0.005 * MM,   // mm per side the plug is bigger than the pocket when home
+    taperDia:         0.125 * MM,   // widest cutting diameter of the tapered bit
     glueGap:          0.02 * MM,    // mm — clearance at bottom of pocket for glue
     sawGap:           0.075 * MM,   // mm — plug height left above the board, to saw the blank off
     mirror:           'x',           // 'x' | 'y' | 'none'
@@ -221,6 +222,8 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
       ...w,
       taperToolId: id || null,
       ...(t?.tipDiameter != null ? { tipDia: t.tipDiameter      } : {}),
+      ...(t?.diameter    != null ? { taperDia: t.diameter       } : {}),
+      ...(t?.taperAngle  != null ? { ballTip: t.taperAngle < 10 } : {}),  // slim tapers are ball nosed, V-bits are not
       ...(t?.taperAngle  != null ? { angle:  t.taperAngle * 2  } : {}),  // tool stores half-angle; wizard uses inclusive
     }));
   }
@@ -275,18 +278,20 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
 
   // Fit calculations — fitTolerance is derived, never stored directly
   const taperRad     = Math.max(0.5, wiz.angle / 2) * Math.PI / 180;
-  const fitTolerance = wiz.engagementDepth * Math.tan(taperRad);  // mm, back-calculated
-  const plugProud    = wiz.engagementDepth;                        // mm — same value, different framing
+  const fitTolerance = wiz.squeeze;                                // mm per side; works the same at any bit angle
+  const plugProud    = wiz.squeeze / Math.tan(taperRad);           // mm — how far proud it stands before clamping
   const plugDepth    = wiz.pocketDepth - (wiz.glueGap ?? 0) + (wiz.sawGap ?? 0);
-  const lineDepth    = plugDepth - (wiz.sawGap ?? 0) - wiz.engagementDepth; // where the plug is exactly on the line
-  const engDepthIn   = wiz.engagementDepth / MM;
-  const fitQuality   = engDepthIn < 0.030 ? 'loose' : engDepthIn > 0.100 ? 'tight' : engDepthIn > 0.080 ? 'getting_tight' : 'ideal';
+  const lineDepth    = plugDepth - (wiz.sawGap ?? 0) - plugProud; // where the plug is exactly on the line
+  const squeezeIn    = wiz.squeeze / MM;
+  const widthNeeded  = wiz.tipDia + 2 * plugDepth * Math.tan(taperRad); // bit diameter at full plug depth
+  const bitTooNarrow = widthNeeded > wiz.taperDia + 0.01;
+  const fitQuality   = squeezeIn < 0.00295 ? 'loose' : squeezeIn > 0.009 ? 'tight' : squeezeIn > 0.007 ? 'getting_tight' : 'ideal';
   const fitColor     = { tight:'#ff4444', ideal:'#44cc88', getting_tight:'#ffaa33', loose:'#ff4444' }[fitQuality];
   const fitLabel     = { tight:'Too Tight', ideal:'Ideal', getting_tight:'Getting Tight', loose:'Too Loose' }[fitQuality];
 
   const taperPasses = {
-    taperContour: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
-    taperCleanup: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, depthPerPass: wiz.taperDepthPerPass, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
+    taperContour: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
+    taperCleanup: { enabled: true, toolId: wiz.taperToolId, angle: wiz.angle, tipDia: wiz.tipDia, ballTip: wiz.ballTip, bitDia: wiz.taperDia, depthPerPass: wiz.taperDepthPerPass, rpm: wiz.taperRpm, feed: wiz.taperFeed, plunge: wiz.taperPlunge },
   };
 
   function buildPocketPasses() {
@@ -482,6 +487,12 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
           <F label="Tip Diameter" unit={dUnit}>
             <Num value={d(wiz.tipDia)} onChange={v => set('tipDia', m(v))} min={0} step={dStep} />
           </F>
+          <F label="Cutting Dia" unit={dUnit}>
+            <Num value={d(wiz.taperDia)} onChange={v => set('taperDia', m(v))} min={0} step={dStep} />
+          </F>
+          {bitTooNarrow && <div style={{ ...S.warn, fontSize:10, gridColumn:'1 / -1' }}>
+            At this depth and angle the bit has to be at least {fmt(widthNeeded, isInch ? 3 : 2)} {dUnit} wide, or the shank will rub. Use a wider bit or a shallower pocket.
+          </div>}
           <F label="Spindle RPM" unit="rpm">
             <Num value={wiz.taperRpm} onChange={v => set('taperRpm', v)} step={100} min={100} />
           </F>
@@ -557,15 +568,15 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
 
   function renderStep3() {
     // Slider bounds in display units
-    const engMinIn = 0.010, engMaxIn = 0.120;
+    const engMinIn = 0.001, engMaxIn = 0.011;
     const engMin   = isInch ? engMinIn       : engMinIn * MM;
     const engMax   = isInch ? engMaxIn       : engMaxIn * MM;
-    const engVal   = isInch ? plugProud / MM : plugProud;
-    const engStp   = isInch ? 0.001          : 0.01;
+    const engVal   = isInch ? wiz.squeeze / MM : wiz.squeeze;
+    const engStp   = isInch ? 0.0005         : 0.01;
     const engPct   = Math.min(100, Math.max(0, (engVal - engMin) / (engMax - engMin) * 100));
 
-    // Zone gradient: tight(red) 0–18.18% | ideal(green) 18.18–63.64% | getting loose(yellow) 63.64–81.82% | too loose(red) 81.82–100%
-    const trackGrad = 'linear-gradient(to right,#6b1f1f 0%,#6b1f1f 18.18%,#1a4a2a 18.18%,#1a4a2a 63.64%,#5a4000 63.64%,#5a4000 81.82%,#6b1f1f 81.82%,#6b1f1f 100%)';
+    // Zone gradient: tight(red) 0–20% | ideal(green) 18.18–60% | getting loose(yellow) 63.64–80% | too loose(red) 81.82–100%
+    const trackGrad = 'linear-gradient(to right,#6b1f1f 0%,#6b1f1f 20%,#1a4a2a 20%,#1a4a2a 60%,#5a4000 60%,#5a4000 80%,#6b1f1f 80%,#6b1f1f 100%)';
 
     return (
       <>
@@ -621,10 +632,10 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
           </div>
         </>}
 
-        <div style={S.sec}>Press Depth</div>
+        <div style={S.sec}>Squeeze</div>
         <div style={{ ...S.info, fontSize:10, marginTop:-4, marginBottom:10 }}>
-          How far the plug still stands proud when it first gets tight, before you clamp it home.
-          More press depth is a tighter fit.
+          How much bigger than the pocket the plug is on each side once it is clamped home. More is tighter.
+          The same number gives the same fit with any bit angle.
         </div>
 
         {/* Color zone strip with position indicator */}
@@ -639,8 +650,8 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
         {/* Zone labels aligned to zone centers */}
         <div style={{ position:'relative', height:14, marginBottom:8, fontSize:9 }}>
           <span style={{ position:'absolute', left:0,       color:'#aa4444' }}>Too Loose</span>
-          <span style={{ position:'absolute', left:'40.9%', color:'#44aa66', transform:'translateX(-50%)' }}>Ideal</span>
-          <span style={{ position:'absolute', left:'72.7%', color:'#aa8833', transform:'translateX(-50%)' }}>Getting Tight</span>
+          <span style={{ position:'absolute', left:'40%', color:'#44aa66', transform:'translateX(-50%)' }}>Ideal</span>
+          <span style={{ position:'absolute', left:'70%', color:'#aa8833', transform:'translateX(-50%)' }}>Getting Tight</span>
           <span style={{ position:'absolute', right:0,      color:'#aa4444' }}>Too Tight</span>
         </div>
 
@@ -648,21 +659,21 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
         <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:12 }}>
           <input
             type="range" min={engMin} max={engMax} step={engStp}
-            value={+engVal.toFixed(isInch ? 3 : 2)}
+            value={+engVal.toFixed(isInch ? 4 : 2)}
             onChange={e => {
               const v = parseFloat(e.target.value);
-              set('engagementDepth', isInch ? v * MM : v);
+              set('squeeze', isInch ? v * MM : v);
             }}
             style={{ flex:1, accentColor:fitColor, cursor:'pointer' }}
           />
           <input
             type="number" min={engMin} max={engMax} step={engStp}
-            value={engVal.toFixed(isInch ? 3 : 2)}
+            value={engVal.toFixed(isInch ? 4 : 2)}
             onChange={e => {
               const v = parseFloat(e.target.value);
               if (!isNaN(v)) {
                 const clamped = Math.max(engMinIn * MM, Math.min(engMaxIn * MM, isInch ? v * MM : v));
-                set('engagementDepth', clamped);
+                set('squeeze', clamped);
               }
             }}
             style={{ ...S.inp, width:80, flex:'none', textAlign:'right' }}
@@ -681,8 +692,8 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             <span style={S.kvV}>{fmt(plugDepth, isInch ? 3 : 2)} {dUnit}</span>
           </div>
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:6 }}>
-            <span style={S.kvK}>Squeeze per side when home</span>
-            <span style={S.kvV}>{fmt(fitTolerance, isInch ? 4 : 3)} {dUnit}</span>
+            <span style={S.kvK}>Stands proud before clamping</span>
+            <span style={S.kvV}>{fmt(plugProud, isInch ? 3 : 2)} {dUnit}</span>
           </div>
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
             <span style={S.kvK}>Fit Quality</span>
@@ -690,7 +701,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
           </div>
           <div style={{ fontSize:9, color:'#444466', marginTop:8, lineHeight:1.5 }}>
             Above the line depth the plug is slightly smaller than the design, below it slightly bigger.
-            Ideal range: {isInch ? '0.030–0.080"' : '0.76–2.03 mm'}.
+            Ideal range: {isInch ? '0.003–0.007" per side' : '0.08–0.18 mm per side'}.
           </div>
         </div>
 
@@ -778,7 +789,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
                   <div style={S.kv}><span style={S.kvK}>Stock</span><span style={S.kvV}>{fmt(plug.stockW)} × {fmt(plug.stockH)} {dUnit}</span></div>
                 )}
                 <div style={S.kv}><span style={S.kvK}>Mirror</span><span style={{ ...S.kvV, color: wiz.mirror === 'none' ? '#cc6666' : '#44cc88' }}>{mirrorLabels[wiz.mirror]}</span></div>
-                <div style={S.kv}><span style={S.kvK}>Press Depth</span><span style={{ ...S.kvV, color:fitColor }}>{fmt(plugProud, isInch ? 3 : 2)} {dUnit} ({fitLabel})</span></div>
+                <div style={S.kv}><span style={S.kvK}>Stands Proud</span><span style={{ ...S.kvV, color:fitColor }}>{fmt(plugProud, isInch ? 3 : 2)} {dUnit} ({fitLabel})</span></div>
                 {plug.boundaryEnabled && (
                   <div style={S.kv}><span style={S.kvK}>Boundary Offset</span><span style={{ ...S.kvV, color: '#cc88ff' }}>{fmt(plug.boundaryOffset ?? 5)} {dUnit}</span></div>
                 )}
@@ -798,7 +809,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
               <div style={{ color:'#ccccee', fontWeight:700, fontSize:15 }}>{fmt(lineDepth, isInch ? 3 : 2)} {dUnit}</div>
             </div>
             <div>
-              <div style={{ color:'#444466', marginBottom:3 }}>Press Depth</div>
+              <div style={{ color:'#444466', marginBottom:3 }}>Stands Proud Before Clamping</div>
               <div style={{ color:'#ccccee', fontWeight:700, fontSize:15 }}>{fmt(plugProud, isInch ? 3 : 2)} {dUnit}</div>
             </div>
             <div>
@@ -807,7 +818,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             </div>
           </div>
           <div style={{ fontSize:10, color:'#335533', marginTop:10 }}>
-            Ideal range: {isInch ? '0.030–0.080"' : '0.76–2.03 mm'} press depth
+            Ideal range: {isInch ? '0.003–0.007" per side' : '0.08–0.18 mm per side'} squeeze
           </div>
         </div>
 

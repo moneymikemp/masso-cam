@@ -14,3 +14,6 @@ Needs Linux or WSL with gcc:
 
 `ops.cjs` should show 0 rapid hits and 0.00 overcut. Two exceptions are normal:
 Face (its rapids are outside the stock) and Thread (it expects a drilled hole).
+
+Try another bit: `ANG=30 TIP=0 D=6.35 SQ=.127 node inlay.cjs` (included angle, tip
+diameter, pocket depth and squeeze per side, mm).
