@@ -1010,6 +1010,15 @@ export default function OperationParams({ op, tools, operations = [], onChange }
 
       {/* ── V-Carve ── */}
       {op.type === 'vcarve5' && <>
+        <div style={S.section}>What to Carve</div>
+        <Field label="Carve" tip={'Inside the shapes: letters are cut into the board.\n\nBackground around them: the board is cut away and the letters stand up. It goes out to the edge of the board on the Stock tab, so no rectangle is needed.'}>
+          <Sel value={p.carve || 'inside'} onChange={v => set('carve', v)} options={[['inside','Inside the shapes'],['around','Background around them']]} />
+        </Field>
+        {p.carve === 'around' && (
+          <Field label="Border Width" unit={distUnit} tip="Wood left standing around the edge of the board, like a frame. 0 = clear right off the edge: keep clamps out of the way.">
+            <NumInput value={toDisp(p.edgeBorder ?? 0)} onChange={v => set('edgeBorder', Math.max(0, toMM(v)))} min={0} step={isInch ? 0.125 : 1} />
+          </Field>
+        )}
         {toolSelect}
         <div style={S.section}>V-Bit Geometry</div>
         <Field label="Half Angle" unit="°" tip="Half the included angle of the V-bit. A 60° V-bit has a 30° half angle. Determines how deep the tool cuts for a given groove width.">

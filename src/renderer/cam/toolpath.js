@@ -10,9 +10,9 @@ import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, swept
 // â”€â”€ Entry point â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // Centerline of the V-carve shapes, for the Show Skeleton overlay.
-export function computeVCarveMedialAxis(op, entities) {
+export function computeVCarveMedialAxis(op, entities, context) {
   if (!op.selectedIds?.length) return { polylines: [] };
-  const { nodes } = buildCenterline(closedOutlines(getSelectedEntities(entities, op.selectedIds)).loops);
+  const { nodes } = buildCenterline(vcarveArea(op, entities, context).loops);
   const seen = new Set(), polylines = [];
   for (const n of nodes) {
     seen.add(n);
@@ -62,7 +62,7 @@ function buildToolpath(operation, entities, context) {
     case 'thread':       return generateThread(operation, entities);
     case 'taperedpocket': return generateTaperedPocket(operation, entities, context);
     case 'taperedplug':   return generateTaperedPlug(operation, entities, context);
-    case 'vcarve5':       return generateVCarve(operation, entities);
+    case 'vcarve5':       return generateVCarve(operation, entities, context);
     case 'cornerlift':    return generateCornerLift(operation, entities, context);
     case 'dogbone':       return generateDogbone(operation, entities);
     case 'text':          return generateText(operation, entities);
@@ -767,13 +767,38 @@ function applyMirror(selected, p) {
 // ── V-Carve ───────────────────────────────────────────────────────────────
 // Geometry in, engine does the rest: see vcarveEngine.js.
 
-function generateVCarve(op, entities) {
+// What a V-carve cuts: the inside of the selected shapes, or (carve: 'around') the
+// board around them, so the shapes stand up. Returns { loops, open, note }.
+function vcarveArea(op, entities, context) {
+  const { loops, openPaths } = closedOutlines(getSelectedEntities(entities, op.selectedIds));
+  const out = { loops, open: openPaths.length, note: null };
+  if (op.params?.carve !== 'around' || !loops.length) return out;
+  const sc = context?.stockConfig;
+  if (!(sc?.width > 0) || !(sc?.length > 0)) return { ...out, loops: [], note: 'V-Carve: set the board size on the Stock tab first. Carving the background goes out to the edge of the board.' };
+  const corners = stockCorners(sc), a = corners[0], b = corners[2], w = b.x - a.x, l = b.y - a.y;
+  // A rectangle drawn the size of the board is just the old way of asking for this.
+  const isBoard = pts => {
+    const least = f => pts.reduce((m, q) => Math.min(m, f(q)), Infinity), near = (u, v) => Math.abs(u - v) < 0.02 * Math.max(w, l);
+    const x0 = least(q => q.x), x1 = -least(q => -q.x), y0 = least(q => q.y), y1 = -least(q => -q.y);
+    return near(x0, a.x) && near(x1, b.x) && near(y0, a.y) && near(y1, b.y) && regionArea(toRegion([pts])) > 0.98 * (x1 - x0) * (y1 - y0);
+  };
+  const shapes = toRegion(loops.filter(q => !isBoard(q)));
+  // To the edge: the outline goes far enough outside the board that no slope is left on it.
+  const { tan, depth } = vBit(op.params), grow = op.params.edgeBorder > 0 ? -op.params.edgeBorder : depth * tan + 0.5;
+  if (w + 2 * grow <= 0 || l + 2 * grow <= 0) return { ...out, loops: [], note: 'V-Carve: the border is wider than the board.' };
+  const board = toRegion([[{ x: a.x - grow, y: a.y - grow }, { x: b.x + grow, y: a.y - grow }, { x: b.x + grow, y: b.y + grow }, { x: a.x - grow, y: b.y + grow }]]);
+  const over = regionArea(subtractRegion(shapes, toRegion([corners]))) > 0.5, framed = grow < 0 && regionArea(subtractRegion(shapes, board)) > 0.5;
+  return { ...out, loops: subtractRegion(board, shapes).map(fromPath), note: over ? 'V-Carve: some of the shapes hang off the board. Check the size and position on the Stock tab.' : framed ? 'V-Carve: the border covers part of the design. Make the border narrower or the board bigger.' : null };
+}
+
+function generateVCarve(op, entities, context) {
   if (!op.selectedIds?.length) return { moves: [], warnings: ['Select entities before calculating V-Carve'] };
   const selected = getSelectedEntities(entities, op.selectedIds);
   if (!selected.length) return { moves: [], warnings: ['No entities found for selected IDs'] };
-  const { loops, openPaths } = closedOutlines(selected);
-  const open = openPaths.length;
+  const { loops, open, note } = vcarveArea(op, entities, context);
+  if (note && !loops.length) return { moves: [], warnings: [note] };
   const result = flatTool(op.params) === 'endmill' ? vcarveWithEndmills(op, loops) : vcarveLoops(loops, op.params);
+  if (note) result.warnings.unshift(note);
   if (open) result.warnings.push(`V-Carve: skipped ${open} open shape${open > 1 ? 's' : ''}. V-carving needs closed outlines.`);
   return result;
 }
@@ -1629,6 +1654,11 @@ function getStockBoundary(context, op, allEntities) {
   }
   const sc = context?.stockConfig;
   if (!sc || !(sc.width > 0) || !(sc.length > 0)) return null;
+  return stockCorners(sc);
+}
+
+// The board's corners, counter-clockwise from its lower left.
+function stockCorners(sc) {
   const ox   = sc.stockOriginX ?? 0;
   const oy   = sc.stockOriginY ?? 0;
   const xOff = (sc.datum?.[1] === 'l' ? 0 : sc.datum?.[1] === 'c' ? 0.5 : 1) * sc.width;

@@ -649,6 +649,10 @@ Taper Contour first, then Taper Cleanup (same bit), Bulk Endmill, Detail Endmill
 
 Every bit has a **Passes** number (1 = full depth at once). The wizard starts with proven feeds: tapered bit 15 in/min at 20,000 rpm, 1/4" 30 in/min at 15,000, 1/8" 20 in/min at 18,000, 2 mm 10 in/min at 20,000.
 
+## V-Carve: letters cut in, or standing up
+
+**Carve → Inside the shapes** cuts the letters into the board. **Background around them** cuts the board away and leaves the letters standing. It goes to the edge of the board set on the Stock tab, so no outer rectangle is needed (one the size of the board is ignored if it is selected). Border Width leaves a flat frame of wood around the edge. Selecting an outer outline with Inside the shapes still works as before.
+
 ## V-Carve: clearing wide areas with end mills
 
 Where a shape is too wide for the V-bit to reach both walls at Max Depth, the middle is a flat floor. **Clear With → End mills** cuts that floor with a large end mill and, if ticked, a small one that only takes what the large one couldn't reach. The V-bit does the walls, corners and tight spots. It goes first by default so small raised pieces keep their support; Cut First changes that. Each bit gets its own file, or a tool change with a toolchanger.

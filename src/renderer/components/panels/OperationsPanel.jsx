@@ -142,7 +142,7 @@ export default function OperationsPanel() {
       if (op.type === 'cornerlift') {
         polylines = computeCornerLiftPolylines(op, entities);
       } else {
-        const result = computeVCarveMedialAxis(op, entities);
+        const result = computeVCarveMedialAxis(op, entities, { stockConfig: state.stockConfig });
         polylines = result.polylines;
       }
       if (polylines.length > 0) {
