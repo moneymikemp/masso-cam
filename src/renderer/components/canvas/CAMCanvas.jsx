@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, useCallback, useState, useMemo } from 'react';
 import { v4 as uuid } from 'uuid';
 import { useApp, appUnits, plasmaZero, rectCorner } from '../../store/AppContext';
-import { circleToPoints, arcToPoints, polylineToPoints } from '../../dxf/parser';
+import { circleToPoints, arcToPoints, getBounds, polylineToPoints } from '../../dxf/parser';
 import { computeAutoTabPositions, mirrorEntitiesX, mirrorEntitiesY } from '../../cam/toolpath';
 import { cubicBezierToPolyline } from '../../cam/textEngine';
 import { TEXT_DEFAULTS, textIdOf, newTextId, singleText, withText, copyWithNewIds, boxCorners, inBox, dragCorner, loadFont, cachedFont, buildText, xformBox } from '../../cam/textBox';
@@ -1293,15 +1293,21 @@ export default function CAMCanvas({ tracePreview = null }) {
   // Fit view to bounds
   const fitView = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !bounds) return;
+    if (!canvas) return;
+    // What's on screen now: the drawing and its board, not the size it was imported at.
+    const b = entities.length ? getBounds(entities) : null;
+    const { width: sw = 0, length: sl = 0, stockOriginX = 0, stockOriginY = 0, datum = 'bl' } = stockConfig || {};
+    const sx = stockOriginX - (datum[1] === 'l' ? 0 : datum[1] === 'c' ? 0.5 : 1) * sw;
+    const sy = stockOriginY - (datum[0] === 'b' ? 0 : datum[0] === 'm' || datum[0] === 'c' ? 0.5 : 1) * sl;
+    const hasStock = sw > 0 && sl > 0;
+    if (!b && !hasStock) return;
+    const minX = Math.min(b ? b.minX : Infinity, hasStock ? sx : Infinity), maxX = Math.max(b ? b.maxX : -Infinity, hasStock ? sx + sw : -Infinity);
+    const minY = Math.min(b ? b.minY : Infinity, hasStock ? sy : Infinity), maxY = Math.max(b ? b.maxY : -Infinity, hasStock ? sy + sl : -Infinity);
+    if (![minX, maxX, minY, maxY].every(Number.isFinite)) return;
     const margin = 0.85;
-    const scaleX = (canvas.width * margin) / Math.max(bounds.width, 1);
-    const scaleY = (canvas.height * margin) / Math.max(bounds.height, 1);
-    const zoom = Math.min(scaleX, scaleY);
-    const panX = -((bounds.minX + bounds.maxX) / 2) * zoom;
-    const panY = ((bounds.minY + bounds.maxY) / 2) * zoom;
-    dispatch({ type: 'SET_VIEWPORT', payload: { zoom, panX, panY } });
-  }, [bounds, dispatch]);
+    const zoom = Math.min((canvas.width * margin) / Math.max(maxX - minX, 1), (canvas.height * margin) / Math.max(maxY - minY, 1));
+    dispatch({ type: 'SET_VIEWPORT', payload: { zoom, panX: -((minX + maxX) / 2) * zoom, panY: ((minY + maxY) / 2) * zoom } });
+  }, [entities, stockConfig, dispatch]);
 
   // Auto-fit on load
   useEffect(() => {

@@ -59,6 +59,35 @@ function area(pts) {
   return Math.abs(a / 2);
 }
 
+/** Closed Clipper path with fewer points, never more than tol (integer units) from the original (Douglas–Peucker). */
+function simplifyLoop(path, tol) {
+  const n = path.length;
+  if (n < 4) return path;
+  let far = 0, farD = -1;
+  for (let i = 1; i < n; i++) {
+    const d = (path[i].X - path[0].X) ** 2 + (path[i].Y - path[0].Y) ** 2;
+    if (d > farD) { farD = d; far = i; }
+  }
+  const keep = new Uint8Array(n);
+  keep[0] = keep[far] = 1;
+  const todo = [[0, far], [far, n]]; // n is point 0 again
+  while (todo.length) {
+    const [i, j] = todo.pop(), a = path[i], b = path[j % n];
+    const ex = b.X - a.X, ey = b.Y - a.Y, len2 = ex * ex + ey * ey;
+    let worst = tol * tol, at = -1;
+    for (let k = i + 1; k < j; k++) {
+      const px = path[k].X - a.X, py = path[k].Y - a.Y;
+      const t = len2 > 0 ? Math.min(1, Math.max(0, (px * ex + py * ey) / len2)) : 0;
+      const d = (px - t * ex) ** 2 + (py - t * ey) ** 2;
+      if (d > worst) { worst = d; at = k; }
+    }
+    if (at > 0) { keep[at] = 1; todo.push([i, at], [at, j]); }
+  }
+  return path.filter((_, i) => keep[i]);
+}
+
+const ARC_TOL = 0.02; // mm — how far a rounded corner's chords may cut inside the true arc
+
 /**
  * The nesting shape: the union of `pieces` — [{ pts, closed, grow }], each
  * grown by its own `grow` mm (round corners; open pieces like a lead-in get
@@ -80,16 +109,16 @@ function nestShape(pieces, maxPts = 80) {
   for (const { tol, close } of steps) {
     const c = new ClipperLib.Clipper();
     for (const piece of pieces) {
-      const co = new ClipperLib.ClipperOffset(2, Math.max(0.05, tol) * SCALE);
+      const co = new ClipperLib.ClipperOffset(2, ARC_TOL * SCALE);
       co.AddPath(toInt(piece.pts), ClipperLib.JoinType.jtRound, piece.closed ? ClipperLib.EndType.etClosedPolygon : ClipperLib.EndType.etOpenRound);
       const grown = new ClipperLib.Paths();
-      co.Execute(grown, (piece.grow + tol + close) * SCALE);
+      co.Execute(grown, (piece.grow + tol + ARC_TOL + close) * SCALE);
       c.AddPaths(grown, ClipperLib.PolyType.ptSubject, true);
     }
     let out = new ClipperLib.Paths();
     c.Execute(ClipperLib.ClipType.ctUnion, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
     if (close > 0 && out.length) {
-      const back = new ClipperLib.ClipperOffset(2, Math.max(0.05, tol) * SCALE);
+      const back = new ClipperLib.ClipperOffset(2, ARC_TOL * SCALE);
       back.AddPaths(out, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
       const shrunk = new ClipperLib.Paths();
       back.Execute(shrunk, -close * SCALE);
@@ -98,7 +127,7 @@ function nestShape(pieces, maxPts = 80) {
     if (!out.length) return pieces[0].pts;
     let best = out[0];
     for (const p of out) if (Math.abs(ClipperLib.Clipper.Area(p)) > Math.abs(ClipperLib.Clipper.Area(best))) best = p;
-    const light = ClipperLib.JS.Lighten(best, tol * SCALE);
+    const light = simplifyLoop(best, tol * SCALE);
     path = light.length >= 3 ? light : best; // a single path in, a single path out
     if (path.length <= maxPts) break;
   }
