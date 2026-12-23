@@ -76,7 +76,8 @@ function applyShift(entities, dx, dy) {
       case 'arc':
         return { ...e, center: { x: e.center.x + dx, y: e.center.y + dy } };
       case 'polyline':
-        return { ...e, vertices: e.vertices.map(v => ({ ...v, x: v.x + dx, y: v.y + dy })) };
+        return { ...e, vertices: e.vertices.map(v => ({ ...v, x: v.x + dx, y: v.y + dy })),
+          ...(e.textBox && { textBox: { ...e.textBox, cx: e.textBox.cx + dx, cy: e.textBox.cy + dy } }) };
       default:
         return e;
     }
@@ -213,7 +214,7 @@ export default function StockPanel() {
     const newBounds = { minX: gMinX - refX, minY: gMinY - refY, maxX: gMaxX - refX, maxY: gMaxY - refY };
 
     // Entities have moved — toolpaths are now stale
-    const clearedOps = operations.map(op => ({ ...op, toolpath: null }));
+    const clearedOps = operations.map(op => ({ ...op, toolpath: null, recalc: op.recalc || !!op.toolpath }));
     dispatch({ type: 'SET_DXF', payload: { entities: shifted, layers, bounds: getBounds(shifted) } });
     dispatch({ type: 'SHIFT_OTHER_STOCKS', payload: { dx: -refX, dy: -refY } });
     dispatch({ type: 'REORDER_OPERATIONS', payload: clearedOps });

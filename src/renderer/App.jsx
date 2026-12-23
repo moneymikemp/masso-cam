@@ -25,6 +25,7 @@ import { roundedOffsetPolyline, isClockwise, stripClose, pointInPolygon, unionPo
 import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { imageGray, autoThreshold, traceGray, placeTrace } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
+import { calculateOperation } from './cam/calculate';
 import { visibleShapes } from './cam/pick';
 import TextBoxPanel from './components/panels/TextBoxPanel';
 import CutPreview from './components/modals/CutPreview';
@@ -162,12 +163,14 @@ const S = {
   main: { flex:1, display:'flex', overflow:'hidden' },
   leftPanel: { width:200, flexShrink:0, borderRight:'1px solid #2a2a50', display:'flex', flexDirection:'column', overflow:'hidden' },
   canvas: { flex:1, overflow:'hidden', position: 'relative' },
-  rightPanel: { width:290, flexShrink:0, borderLeft:'1px solid #2a2a50', display:'flex', flexDirection:'column', overflow:'hidden' },
+  rightPanel: { flexShrink:0, display:'flex', flexDirection:'column', overflow:'hidden' },
   tabBar: { display:'flex', borderBottom:'1px solid #2a2a50', flexShrink:0 },
   tab: (active) => ({ flex:1, padding:'5px 4px', textAlign:'center', cursor:'pointer', fontSize:10, color: active ? '#aaaaff' : '#555577', background: active ? '#1a1a38' : 'transparent', borderBottom: active ? '2px solid #5555cc' : '2px solid transparent', fontWeight: active ? 600 : 400 }),
   selInfo: { padding:'4px 8px', fontSize:10, color:'#555577', borderBottom:'1px solid #1a1a38' },
   unitBadge: { fontSize:10, color:'#5555aa', border:'1px solid #2a2a50', borderRadius:3, padding:'1px 5px', marginLeft:4 },
 };
+
+const PANEL_WIDTH = 310; // the panel on the right
 
 // The reference image's real width. Typing does not resize it until the number is whole.
 function RefWidth({ mm, isInch, onChange }) {
@@ -200,6 +203,36 @@ export default function App() {
   const [traceSmooth, setTraceSmooth] = useState(25);         // 0-100
   const [traceSpeck, setTraceSpeck] = useState(12);           // pixels: smaller shapes are ignored
   const [tracePreview, setTracePreview] = useState(null);    // live preview: { outlines (mm), threshold } or { error }
+  const [panelWidth, setPanelWidth] = useState(() => { try { return Math.max(PANEL_WIDTH - 40, +localStorage.getItem('dmdcam.panelWidth') || PANEL_WIDTH); } catch { return PANEL_WIDTH; } });
+  useEffect(() => { try { localStorage.setItem('dmdcam.panelWidth', panelWidth); } catch { /* only a convenience */ } }, [panelWidth]);
+  const startPanelDrag = e => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = panelWidth;
+    const move = ev => setPanelWidth(Math.round(Math.max(PANEL_WIDTH - 40, Math.min(window.innerWidth * 0.5, w0 + x0 - ev.clientX))));
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  // Toolpaths dropped because the stock or the drawing changed are made again, one
+  // at a time, once the changing is over (off the Stock tab, and off CAD).
+  useEffect(() => {
+    if (cadMode || activePanelTab === 'stock') return undefined;
+    const here = id => entities.some(e => e.id === id);
+    const waiting = operations.filter(o => o.recalc && !o.toolpath && o.enabled && (!o.selectedIds?.length ? entities.length : o.selectedIds.some(here)));
+    if (!waiting.length) return undefined;
+    const op = waiting[0];
+    dispatch({ type: 'SET_STATUS', payload: `Recalculating ${op.name}…${waiting.length > 1 ? ` (${waiting.length} to go)` : ''}` });
+    const timer = setTimeout(() => {
+      let toolpath = null, status = 'Recalculated, because the stock or drawing had changed. Ready to export.';
+      try { toolpath = calculateOperation(op, state); }
+      catch (e) { console.error(e); status = `${op.name} could not be recalculated: ${e.message}`; }
+      dispatch({ type: 'SET_OPERATION_TOOLPATH', payload: { id: op.id, toolpath } });
+      dispatch({ type: 'SET_STATUS', payload: status });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [operations, entities, cadMode, activePanelTab, state.stockConfig, state.workspaces, state.tools]); // eslint-disable-line
+
   const grayRef = useRef(null); // the image's grey levels: { img, gray, w, h, scale }
   const [traceOn, setTraceOn] = useState(false);             // auto-trace is opt-in: off = image only, to draw over by hand
 
@@ -464,7 +497,22 @@ export default function App() {
   // the post chosen in ⚙ Machine (DMD-C3 Plasma Control or CandCNC
   // CommandCNC). Each cut gets its material's torch values (op._cut) from
   // the material library.
+  // Never write a file with a cut missing: true (and says so) when an operation
+  // that is turned on has no toolpath. Ones waiting to be recalculated get it now.
+  const notReady = plasma => {
+    const missing = operations.filter(op => op.enabled && !op.toolpath && (op.type === 'plasma') === plasma);
+    if (!missing.length) return false;
+    const auto = missing.every(op => op.recalc), names = missing.map(op => op.name).join(', ');
+    dispatch({ type: 'SET_PANEL_TAB', payload: 'operations' });
+    // After the recalculation has had its say in the status line.
+    setTimeout(() => dispatch({ type: 'SET_STATUS', payload: auto
+      ? 'Not saved yet: the stock or drawing had changed, so it is being recalculated. Export again when the dots are green.'
+      : `Not saved: ${names} ${missing.length === 1 ? 'is' : 'are'} not calculated. Click ⟳ All, or turn off what you don't want cut (●).` }), 0);
+    return true;
+  };
+
   const exportPlasmaGcode = useCallback(async ({ save = true } = {}) => {
+    if (save && notReady(true)) return;
     const ops = operations.filter(op => op.type === 'plasma' && op.enabled && op.toolpath?.moves?.length > 0);
     if (ops.length === 0) {
       dispatch({ type: 'SET_STATUS', payload: 'Calculate the plasma cuts first (⟳ on each, or ⟳ All)' });
@@ -614,6 +662,7 @@ export default function App() {
 
   async function exportGcode(separate = false) {
     // Router/mill operations only — Plasma Cuts are posted from the PLASMA screen.
+    if (notReady(false)) return;
     const boards = exportBoards();
     if (!boards.length) {
       dispatch({ type: 'SET_STATUS', payload: 'Calculate operations first' });
@@ -1164,11 +1213,13 @@ export default function App() {
                 <button style={{ ...S.tbBtn, background:'#1c4a2c', borderColor:'#4a9a5a', color:'#aaffbb' }} title="Add these outlines to the drawing" onClick={runAutoTrace}>✓ Apply Trace</button>
           </div>}
         </div>
-        <div style={S.rightPanel}>
+        <div title="Drag to make the panel wider. Double-click to put it back" data-panel-edge="1" style={{ width:5, flexShrink:0, cursor:'ew-resize', background:'#2a2a50' }}
+          onMouseDown={startPanelDrag} onDoubleClick={() => setPanelWidth(PANEL_WIDTH)} />
+        <div style={{ ...S.rightPanel, width: panelWidth }}>
           <div style={S.tabBar}>
             {cadMode && <div style={S.tab(activePanelTab === 'props')} onClick={() => dispatch({ type: 'SET_PANEL_TAB', payload: 'props' })}>Props</div>}
             {/* PLASMA: no router tools; Stock becomes the sheet. */}
-            {(onPlasma ? [['operations','Ops'],['stock','Sheet'],['gcode','G-code']] : [['operations','Ops'],['tools','Tools'],['stock','Stock'],['gcode','G-code']]).map(([tab, label]) => (
+            {(onPlasma ? [['stock','Sheet'],['operations','Ops'],['gcode','G-code']] : [['stock','Stock'],['tools','Tools'],['operations','Ops'],['gcode','G-code']]).map(([tab, label]) => (
               <div key={tab} style={S.tab(activePanelTab === tab)} onClick={() => dispatch({ type: 'SET_PANEL_TAB', payload: tab })}>{label}</div>
             ))}
           </div>

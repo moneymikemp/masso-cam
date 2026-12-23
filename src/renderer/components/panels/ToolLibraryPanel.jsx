@@ -31,7 +31,7 @@ const S = {
   row2: { display: 'flex', alignItems: 'center', marginBottom: 5, gap: 4 },
   label: { color: '#8888aa', width: 110, flexShrink: 0, fontSize: 10 },
   input: { flex: 1, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 },
-  select: { flex: 1, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 4px', fontSize: 11 },
+  select: { flex: 1, minWidth: 0, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 4px', fontSize: 11 },
   unitSel: { background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 4px', fontSize: 10, width: 46, flexShrink: 0 },
   unitTag: { color: '#666688', fontSize: 10, flexShrink: 0 },
   section: { color: '#5555aa', fontSize: 9, textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 3, borderBottom: '1px solid #1a1a38', paddingBottom: 2 },

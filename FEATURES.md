@@ -652,3 +652,7 @@ Every bit has a **Passes** number (1 = full depth at once). The wizard starts wi
 ## V-Carve: clearing wide areas with end mills
 
 Where a shape is too wide for the V-bit to reach both walls at Max Depth, the middle is a flat floor. **Clear With → End mills** cuts that floor with a large end mill and, if ticked, a small one that only takes what the large one couldn't reach. The V-bit does the walls, corners and tight spots. It goes first by default so small raised pieces keep their support; Cut First changes that. Each bit gets its own file, or a tool change with a toolchanger.
+
+## Keeping toolpaths up to date
+
+The Stock tab comes first, and is where a new project starts. If the stock, a shape or a text is changed after calculating, the affected toolpaths are dropped and calculated again as soon as you leave the Stock tab or CAD. Export stops with a message if an operation that is turned on has not been calculated, instead of leaving it out of the file. Drag the panel's left edge to make it wider; double-click the edge to put it back.

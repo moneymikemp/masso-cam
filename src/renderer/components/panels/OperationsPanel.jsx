@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp, getDefaultParams } from '../../store/AppContext';
 import { generateToolpath, computeVCarveMedialAxis, computeCornerLiftPolylines } from '../../cam/toolpath';
+import { calculateOperation } from '../../cam/calculate';
 import OperationParams from './OperationParams';
 
 // The PLASMA screen's operation list — CAM's router operations don't show there, and Plasma Cut doesn't show on CAM.
@@ -35,7 +36,7 @@ const S = {
   header: { padding: '8px 10px', borderBottom: '1px solid #2a2a50', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
   headerTitle: { fontSize: 12, fontWeight: 600, color: '#8888bb', textTransform: 'uppercase', letterSpacing: 1 },
   addBtn: { fontSize: 18, background: 'none', border: '1px solid #3a3a70', color: '#6666cc', borderRadius: 4, width: 24, height: 24, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 },
-  opList: { flex: 1, overflow: 'auto', padding: '4px 0' },
+  opList: full => ({ flex: full ? 1 : '0 1 auto', maxHeight: full ? undefined : '40%', overflow: 'auto', padding: '4px 0' }),
   opRow: (selected, enabled) => ({
     display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', cursor: 'pointer',
     background: selected ? '#22224a' : 'transparent',
@@ -49,7 +50,7 @@ const S = {
   iconBtn: { background: 'none', border: 'none', color: '#666688', cursor: 'pointer', fontSize: 12, padding: '2px 3px', borderRadius: 2 },
   calcBtn: { background: '#2a2a5a', border: '1px solid #3a3aaa', color: '#8888ff', cursor: 'pointer', fontSize: 10, padding: '3px 8px', borderRadius: 3, marginLeft: 4 },
   divider: { borderTop: '1px solid #22224a', margin: '4px 0' },
-  paramsArea: { borderTop: '1px solid #2a2a50', overflow: 'auto', maxHeight: '55%', flexShrink: 0 },
+  paramsArea: { borderTop: '1px solid #2a2a50', overflow: 'auto', flex: 1, minHeight: 0 },
   noOps: { padding: 20, textAlign: 'center', color: '#444466', fontSize: 12 },
   typeGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, padding: 8 },
   typeBtn: { background: '#1a1a3a', border: '1px solid #2a2a50', color: '#9999cc', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', textAlign: 'left', fontSize: 11 },
@@ -123,35 +124,7 @@ export default function OperationsPanel() {
 
   function calculateToolpath(op) {
     if (!op) return;
-    const tool = tools.find(t => t.id === op.toolId);
-    const toolDiameter = tool?.diameter || op.params.toolDiameter || 6.35;
-    // Effective stepover: operation's "Max Stepover" is an upper bound;
-    // tool DB's stepover is also an upper bound — whichever is lower wins.
-    const toolDbStepover = tool?.feeds?.[0]?.stepover;
-    const opStepover = op.params.stepover;
-    let resolvedStepover;
-    if (opStepover != null && toolDbStepover != null) {
-      resolvedStepover = Math.min(opStepover, toolDbStepover);
-    } else {
-      resolvedStepover = opStepover ?? toolDbStepover;
-    }
-    // Plasma Cut gets the whole drawing: it adds the holes and nested parts
-    // inside the selected shapes itself (see plasmaShapes in toolpath.js).
-    const entitiesToUse = op.selectedIds?.length > 0 && op.type !== 'plasma'
-      ? entities.filter(e => op.selectedIds.includes(e.id))
-      : entities;
-    const injectedParams = { ...op.params, toolDiameter };
-    if (resolvedStepover != null) injectedParams.stepover = resolvedStepover;
-    // For stlraster: resolve the separate finish-pass tool diameter if one is selected.
-    if (op.type === 'stlraster' && injectedParams.finishToolId) {
-      const finishTool = tools.find(t => t.id === injectedParams.finishToolId);
-      if (finishTool) injectedParams.finishToolDiameter = finishTool.diameter;
-    }
-    const toolpath = generateToolpath(
-      { ...op, params: injectedParams },
-      entitiesToUse,
-      { stockConfig: state.stockConfig, allEntities: entities, stlHeightmap: state.stlHeightmap }
-    );
+    const toolpath = calculateOperation(op, state);
     dispatch({ type: 'SET_OPERATION_TOOLPATH', payload: { id: op.id, toolpath } });
     dispatch({ type: 'SET_STATUS', payload: `Calculated: ${toolpath.moves.length} moves` });
   }
@@ -219,7 +192,7 @@ export default function OperationsPanel() {
         </div>
       </div>
 
-      <div style={S.opList}>
+      <div style={S.opList(!selectedOp)}>
         {operations.length === 0 && (
           <div style={S.noOps}>
             <div style={{ fontSize: 24, marginBottom: 6 }}>{plasmaMode ? '⚡' : '⚙️'}</div>
@@ -240,7 +213,7 @@ export default function OperationsPanel() {
                   return partner ? <span style={{ fontSize: 9, color: '#9966ff', flexShrink: 0 }} title={`Linked to "${partner.name}"`}>⛓</span> : null;
                 })()}
                 <span style={{ fontSize: 9, color: '#555577', flexShrink: 0 }}>{op.selectedIds?.length > 0 ? `${op.selectedIds.length}sel` : 'all'}</span>
-                <div style={S.opStatus(!!op.toolpath)} title={op.toolpath ? `${op.toolpath.moves.length} moves` : 'Not calculated'} />
+                <div style={S.opStatus(!!op.toolpath?.moves?.length)} title={op.toolpath && !op.toolpath.moves?.length ? 'Nothing to cut with these settings' : op.toolpath ? `${op.toolpath.moves.length} moves` : op.recalc ? 'Will be recalculated' : 'Not calculated'} />
                 <div style={S.opActions}>
                   {isSelected && (
                     <>
@@ -261,7 +234,7 @@ export default function OperationsPanel() {
       {selectedOp && (
         <div style={S.paramsArea}>
           <div style={{ padding: '6px 8px', borderBottom: '1px solid #2a2a50', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ flex: 1, fontSize: 11, color: '#8888bb', fontWeight: 600 }}>{selectedOp.name}</span>
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, color: '#8888bb', fontWeight: 600 }}>{selectedOp.name}</span>
             {selectedEntityIds.length > 0 && (
               <button style={S.assignBtn} onClick={() => dispatch({ type: 'ASSIGN_SELECTED_TO_OPERATION', payload: selectedOp.id })}>
                 ← Assign {selectedEntityIds.length} selected

@@ -155,7 +155,7 @@ const initialState = {
   dogboneSelectionOpId: null,
   textPlacementActive: false,
   textPlacementOpId: null,
-  activePanelTab: 'operations',  // operations | tools | machine | gcode
+  activePanelTab: 'stock',  // the stock comes first; everything else depends on it. operations | tools | machine | gcode
   gcodeOutput: '',
   statusMessage: '',
   medialAxisPolylines: null,  // set by V-carve skeleton toggle
@@ -359,7 +359,7 @@ function reducer(state, action) {
 
     case 'SET_OPERATION_TOOLPATH': {
       const operations = state.operations.map(op =>
-        op.id === action.payload.id ? { ...op, toolpath: action.payload.toolpath } : op
+        op.id === action.payload.id ? { ...op, toolpath: action.payload.toolpath, recalc: false } : op
       );
       return { ...state, operations };
     }
@@ -532,7 +532,9 @@ function reducer(state, action) {
         ...from, cadMode: cad, plasmaMode: action.payload === 'plasma',
         // Drawing tools and Props belong to CAD: put them away on the way out.
         activeTool: cad ? state.activeTool : 'select',
-        activePanelTab: !cad && state.activePanelTab === 'props' ? 'operations' : state.activePanelTab,
+        // Nothing to cut yet: start at the stock, so it isn't forgotten.
+        activePanelTab: !cad && !state.operations.some(op => (op.type === 'plasma') === (action.payload === 'plasma')) ? 'stock'
+          : !cad && state.activePanelTab === 'props' ? 'operations' : state.activePanelTab,
       };
     }
     case 'SET_REF_IMAGE':     return { ...state, refImage: action.payload };
@@ -677,6 +679,7 @@ function reducer(state, action) {
         postConfig:    p.postConfig || state.postConfig,
         machineConfig: p.machineConfig || state.machineConfig,
         stockConfig:   workspaces[0].stock,
+        activePanelTab: operations.length ? 'operations' : 'stock',
         partList:      p.partList || [],
         nestSheets:    p.nestSheets || [],
         gcodeOutput:   '',
@@ -698,8 +701,34 @@ function reducer(state, action) {
   }
 }
 
+// A calculated toolpath is only good for the shapes and stock it was made from.
+// When those change it is dropped and marked `recalc`; App.jsx calculates it again.
+function withRecalc(state, action) {
+  const next = reducer(state, action);
+  const redrawn = next.entities !== state.entities;
+  if (action.type === 'LOAD_PROJECT' || (!redrawn && action.type !== 'SET_STOCK_CONFIG') || !next.operations.length) return next;
+  const before = new Map(state.operations.map(op => [op.id, op]));
+  let changed = null; // ids of shapes that are new, gone or different
+  const touched = op => {
+    if (!redrawn || op.type === 'stlraster') return false;
+    if (!changed) {
+      const old = new Map(state.entities.map(e => [e.id, e]));
+      changed = new Set();
+      for (const e of next.entities) { if (old.get(e.id) !== e) changed.add(e.id); old.delete(e.id); }
+      for (const id of old.keys()) changed.add(id);
+    }
+    if (op.type === 'plasma' || !op.selectedIds?.length) return changed.size > 0; // these also use shapes they don't list
+    return [...op.selectedIds, ...(op.boundaryIds || []), ...(op.params?.boundaryIds || [])].some(id => changed.has(id));
+  };
+  const operations = next.operations.map(op => {
+    const had = before.get(op.id)?.toolpath;
+    return had && (!op.toolpath || (op.toolpath === had && touched(op))) ? { ...op, toolpath: null, recalc: true } : op;
+  });
+  return { ...next, operations };
+}
+
 export function AppProvider({ children }) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatch] = useReducer(withRecalc, initialState);
 
   // Load machine profiles from electron-store on first mount.
   // Falls back to legacy pref.* keys if no profiles have been saved yet.
