@@ -1,7 +1,7 @@
 # DMDCAM Feature Reference
 
-**Version 1.1.7** — 2.5D CAM for Masso G3 CNC Router  
-**Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processor: Masso G3
+**Version 3.14.1** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
 
@@ -26,9 +26,15 @@
 17. [Reference Image & Auto-Trace](#reference-image--auto-trace)
 18. [Array & Offset Tools](#array--offset-tools)
 19. [View & Display](#view--display)
-20. [CAD Mode vs CAM Mode](#cad-mode-vs-cam-mode)
+20. [CAD, CAM and PLASMA](#cad-cam-and-plasma)
 21. [Keyboard Shortcuts](#keyboard-shortcuts)
 22. [Project Files & Persistence](#project-files--persistence)
+23. [Exported file names](#exported-file-names)
+24. [Inlay cutting order](#inlay-cutting-order)
+25. [V-Carve: letters cut in, or standing up](#v-carve-letters-cut-in-or-standing-up)
+26. [V-Carve: clearing wide areas with end mills](#v-carve-clearing-wide-areas-with-end-mills)
+27. [Keeping toolpaths up to date](#keeping-toolpaths-up-to-date)
+28. [Plasma](#plasma)
 
 ---
 
@@ -42,8 +48,10 @@
 | Save Project As | Ctrl+Shift+S | Save project to a new filename |
 | Import DXF | Ctrl+I | Import 2D geometry from AutoCAD DXF (R12–2024); auto-detects units and preserves layers |
 | Export DXF | Ctrl+Shift+D | Export all canvas entities back to DXF format with layer info preserved |
-| Export G-code | Ctrl+E | Generate NC file(s) from current operations; single or multi-file with per-tool-change splitting |
-| Import Reference Image | Toolbar | Load JPG/PNG/BMP/GIF/WEBP image as a tracing underlay on the canvas |
+| Export G-code | Ctrl+E | Save the program(s) for the calculated operations: one file per bit, or one per board with a toolchanger. See [Exported file names](#exported-file-names) |
+| Import SVG | Ctrl+Shift+V | Import shapes from an SVG file |
+| Export SVG | Ctrl+Shift+E | Export the drawing as SVG |
+| Import Reference Image | Toolbar | Load a JPG/PNG/BMP/GIF/WEBP image to trace over |
 
 ---
 
@@ -53,14 +61,15 @@ All tools are in the **CAD Tools panel** (left sidebar, visible in CAD mode). Mo
 
 | Tool | Key | Icon | Description |
 |---|---|---|---|
-| Select | S | ▲ | Click to select entities; drag to box-select; drag selection to move; Ctrl+click to multi-select |
+| Select | S | ▲ | Click to select; drag from an empty spot for a select box; drag from anywhere inside the selection to move it; Shift+click for one piece of an outline |
 | Line | L | ╱ | Click start point, click end point; Shift constrains to 45° increments |
 | Circle | C | ○ | Click center, then click or type radius; diameter input overlay appears at first point |
 | Arc | A | ⌒ | Click start point, click a midpoint on the arc, click end point |
 | Rectangle | R | □ | Click one corner, click opposite corner; Shift forces a square; W/H input overlay available |
 | Polyline | P | ⌒╱ | Click to add vertices; **A** toggles arc segments (tangent mode by default), **L** returns to line segments, **3** toggles 3-point arc mode, **C** closes the path, **Enter** finishes |
 | Polygon | ⬡ | ⬡ | Click center; set number of sides in the overlay (persists across draws); click to set radius |
-| Mirror | ⇔ | ⇔ | Select entities first, then click two points to define the mirror axis; ghost preview shown while defining axis |
+| Text |  | T | Drag a box and type. The text fills the box and stays editable; it can also be curved. See [Selection & Transform](#selection--transform) |
+| Mirror | M | ⇔ | Select entities first, then click two points to define the mirror axis; ghost preview shown while defining axis |
 
 ### Polyline Arc Sub-modes
 
@@ -94,17 +103,17 @@ The drawing is only changed on the **CAD** tab. On **CAM** and **PLASMA** you pi
 
 To move things on CAD, press and drag from anywhere inside the selection's box (Shift keeps it straight, Esc puts it back). Right-click → Move is still there for exact point-to-point moves.
 
-**Text boxes:** pick T, drag a box and type. The text fills the box and stays inside it. Drag the box or its corners and it refits; double-click it later to change the words, font or size. **Curve** bends it up over an arch or down round the bottom, up to most of a full circle; with Set height you can type the radius to match a round sign. Operations on the text pick up the new letters and are recalculated. Right-click → Turn into Plain Shapes to edit single letters (it can't be retyped after that).
+**Text boxes:** pick the Text tool, drag a box and type. The text fills the box and stays inside it. Drag the box or its corners and it refits; double-click it later to change the words, font or size. **Curve** bends it up over an arch or down round the bottom, up to most of a full circle; with Set height you can type the radius to match a round sign. Operations on the text pick up the new letters and are recalculated. Right-click → Turn into Plain Shapes to edit single letters (it can't be retyped after that).
 
 | Feature | Where | Description |
 |---|---|---|
 | Select entity | Select tool / canvas click | Highlights entity; shows grip handles |
-| Box select | Select tool / drag | Selects all entities whose bounding box falls inside the drag rectangle |
-| Multi-select | Ctrl+click | Adds or removes a single entity from the current selection |
-| Select All | Ctrl+A | Selects all visible entities |
+| Select box | Drag from an empty spot | Left to right takes what is completely inside; right to left takes everything it touches |
+| Add or remove | Click / Shift+click | Click takes a whole outline in or out of the selection; Shift+click takes a single piece |
+| Select All | Ctrl+A or the **All** button | Selects all visible shapes |
 | Select by Layer | Layers panel | Click a layer name to select all entities on that layer |
-| Move (drag) | Select tool | Drag any selected entity or group to reposition |
-| Grip editing | Select tool | Yellow square grips on endpoints, cyan diamond grips on midpoints/centers move individual vertices; arc midpoint grip reshapes radius while keeping endpoints fixed |
+| Move (drag) | CAD tab | Press and drag from anywhere inside the selection's box |
+| Grip editing | One shape selected | Yellow square grips on endpoints and cyan diamond grips on midpoints/centers move individual points; the arc midpoint grip changes its radius and keeps its ends |
 | Rotate handle | Selection bbox | Blue circle above the selection bounding box; drag to rotate the selection around its centroid |
 | Scale handles | Selection bbox | Yellow squares at bounding box corners (visible when ≥2 entities selected); drag to scale uniformly |
 | Context Menu — Cut | Right-click | Copy selected entities to clipboard and delete them |
@@ -330,23 +339,23 @@ Accessed via the **Machine Setup** button (top toolbar, CAM mode) or **Ctrl+Shif
 
 ## Stock Configuration
 
-Located in the **Stock panel** (CAM mode, right sidebar).
+The **Stock tab** is the first tab on the right, and where a new project starts. Every workspace (the main board, and each inlay pocket and plug) has its own.
 
 | Feature | Description |
 |---|---|
-| Width / Length / Thickness | Stock dimensions with mm/inch toggle |
+| Width / Length / Thickness | Board size, in the units set by the IN / MM switch |
 | Z reference | Work-zero height; preset buttons: Stock Top / Stock Bottom |
 | Datum selector | 3×3 grid (TL/TC/TR, ML/MC/MR, BL/BC/BR) sets which corner/edge/center is the machine origin |
 | Stock bounds display | Shows computed stock min/max X, Y, Z in world coordinates |
 | WCS selector | G54–G59 work coordinate system dropdown |
-| Fit Stock to Part | Sizes stock to geometry bounds + 10 % margin and centers geometry |
+| Fit Stock to Part | Sizes the board to the drawing plus the **Stock Offset** on each side |
 | Move to Origin | Shifts all entities so the selected datum lands at (0, 0) |
 
 ---
 
 ## Text Engraving
 
-Text operations are created in the **Operations panel** (CAM mode) via **Add Operation → Text**.
+For most signs, use the **Text** tool on CAD (text boxes) and V-Carve the letters. This separate operation engraves, outlines or pockets text without putting it in the drawing; add it with **+** on the Ops tab.
 
 | Feature | Description |
 |---|---|
@@ -366,31 +375,31 @@ Text operations are created in the **Operations panel** (CAM mode) via **Add Ope
 
 Two linked operation types for producing fitted wood inlays.
 
-### Tapered Pocket
+### Passes, in cutting order
 
-| Feature | Description |
+| Pass | What it does |
 |---|---|
-| Pass 1 — Taper contour | V-bit tracing of the inlay boundary |
-| Pass 2 — Taper cleanup | V-bit cleanup of corners and residual material |
-| Pass 3 — Detail endmill | Small-endmill finishing of the floor |
-| Pass 4 — Bulk endmill | Large-endmill bulk clearance |
-| Per-pass controls | Enable/disable, tool selection, RPM, feed, plunge, wall stock |
-| Mirror X | Flips the pocket geometry horizontally (for book-matched inlays) |
-| Corner relief angle | V-bit corner relief cut angle |
-| Link to plug | Associates this pocket with its matching plug operation |
+| Taper Contour | Cuts the angled walls while there is solid wood behind them |
+| Taper Cleanup | Takes the last 0.005" off the walls, and the corners |
+| Bulk Endmill | Clears the big open areas |
+| Detail Endmill | Clears where the bulk end mill won't fit |
 
-### Tapered Plug
+Each pass has its own tool, RPM, feed, plunge and number of passes, and can be turned off.
 
-| Feature | Description |
+### The fit
+
+| Setting | Description |
 |---|---|
-| Same 4-pass structure as pocket | Taper contour, taper cleanup, detail endmill, bulk endmill |
-| Fit tolerance | Distance value controlling Z-raise to achieve tight / ideal / loose fit |
-| Engagement depth preview | Visual indicator (tight/ideal/loose) based on current tolerance |
-| Link to pocket | Associates this plug with its matching pocket operation |
+| Squeeze | How much bigger than the pocket the plug is on each side once it is clamped home. 0.005" to start; 0.003–0.007" is ideal. The same number gives the same fit with any bit angle |
+| Glue Gap | Space left under the plug for glue (0.02") |
+| Saw Gap | Space between the board and the plug's blank, to saw it off (0.075") |
+| Total plug depth | Pocket Depth − Glue Gap + Saw Gap |
+| Stands proud before clamping | How high the plug sits when dropped in by hand |
+| Mirror X / Mirror Y | Which way the plug is flipped over to glue it in |
 
 ### Inlay Wizard
 
-A 5-step guided workflow (**Machine → Inlay Wizard** or Ctrl+Shift+W) that creates a matched pocket+plug pair with all parameters pre-configured.
+A 5-step guided workflow (**⬡ Inlay** on the CAM toolbar, or Ctrl+Shift+W) that makes a pocket and one or more plugs, each in its own workspace tab. Settings can be saved as a preset. The Inlay Wizard Guide walks through it.
 
 ---
 
@@ -449,9 +458,7 @@ Located in the **G-Code tab** of the right sidebar (CAM mode).
 | Move count | Total number of G-code moves |
 | Line count | Total number of output lines |
 | Generate button | Recalculates G-code from all enabled operations |
-| Export — Single file | Save as `.nc` / `.gcode` / `.tap` / `.cnc` |
-| Export — Multi-file | Prompts for a base name then writes one file per tool change (suffixed `_T1`, `_T2`, etc.) |
-| Export — Inlay files | Generates separate `_pocket` and `_plug` files when inlay operations are present |
+| Export | One file per bit, or one per board with a toolchanger. See [Exported file names](#exported-file-names) |
 | Post processor settings | Inline controls for units, coolant, spindle delay, Safe Z, tool-change Z, line numbers, home-at-end |
 
 ---
@@ -476,7 +483,7 @@ Available in the **top toolbar** in CAD mode when an image is loaded.
 |---|---|
 | Import Reference Image | Loads a raster image (JPG/PNG/BMP/GIF/WEBP) as a semi-transparent underlay; auto-scales to ~200 mm wide |
 | Opacity slider | 5–80 % opacity for the image underlay |
-| Scale slider | 1–200 % scale relative to the imported size |
+| Width | The picture's real width; everything traced comes out to that size |
 | Clear image | Removes the reference image |
 | Auto-Trace | Turns the picture's dark shapes into closed outlines made of lines and true arcs, with sharp corners kept. Type the picture's Width first. Threshold picks itself (Auto) or drag it; Smooth irons out rough edges; Ignore specks leaves out dust. ✓ Apply Trace adds the outlines, selected, as one undo step |
 
@@ -513,7 +520,7 @@ Accessed from the **top toolbar** in CAD mode (require an active selection).
 |---|---|---|
 | Zoom In | Ctrl+Plus / scroll wheel | Zoom into the canvas |
 | Zoom Out | Ctrl+Minus / scroll wheel | Zoom out of the canvas |
-| Zoom to Fit | Ctrl+Shift+H | Frame all geometry and stock in the viewport |
+| Zoom to Fit | ⊡ button / Ctrl+Shift+H | Frame the drawing and its board |
 | Pan | Middle-click drag / Alt+drag | Pan the viewport |
 | Show Toolpaths | Top toolbar toggle | Show/hide calculated toolpath lines on canvas |
 | Show Rapids | Top toolbar toggle | Show/hide rapid (air) moves |
@@ -526,14 +533,15 @@ Accessed from the **top toolbar** in CAD mode (require an active selection).
 
 ---
 
-## CAD Mode vs CAM Mode
+## CAD, CAM and PLASMA
 
-Toggle between modes using the **✏ CAD / ⚙ CAM** button (top left of the toolbar).
+Pick a screen with the **✏ CAD / ⚙ CAM / ⚡ PLASMA** buttons (top left).
 
 | Mode | Available Features |
 |---|---|
-| **CAD mode** | Drawing tools, edit tools, measure, mirror, array, offset, layers, reference image, entity properties panel, entity grips, snap |
-| **CAM mode** | Operations panel, tool library, stock config, G-code panel, toolpath visualization, Z-level slider |
+| **CAD** | The only place the drawing is changed: drawing and edit tools, text boxes, measure, mirror, array, offset, layers, reference image and trace |
+| **CAM** | Router jobs: Stock, Tools, Ops and G-code tabs, inlays, Cut Preview, Z-level slider |
+| **PLASMA** | Plasma jobs: Nest, Materials, Machine, and the Sheet, Ops and G-code tabs |
 
 ---
 
@@ -549,6 +557,8 @@ Toggle between modes using the **✏ CAD / ⚙ CAM** button (top left of the too
 | Ctrl+Shift+S | Save Project As |
 | Ctrl+I | Import DXF |
 | Ctrl+Shift+D | Export DXF |
+| Ctrl+Shift+V | Import SVG |
+| Ctrl+Shift+E | Export SVG |
 | Ctrl+E | Export G-code |
 
 ### Edit
@@ -630,8 +640,6 @@ Toggle between modes using the **✏ CAD / ⚙ CAM** button (top left of the too
 
 ---
 
-*DMDCAM is developed by Mike Parnell. Built with Electron and React.*
-
 ## Exported file names
 
 Type a **Project name** (right of the workspace tabs), or save the project and its file name is used.
@@ -660,3 +668,19 @@ Where a shape is too wide for the V-bit to reach both walls at Max Depth, the mi
 ## Keeping toolpaths up to date
 
 The Stock tab comes first, and is where a new project starts. If the stock, a shape or a text is changed after calculating, the affected toolpaths are dropped and calculated again as soon as you leave the Stock tab or CAD. Export stops with a message if an operation that is turned on has not been calculated, instead of leaving it out of the file. Drag the panel's left edge to make it wider; double-click the edge to put it back.
+
+## Plasma
+
+| Feature | Description |
+|---|---|
+| ▦ Nest | Part list from the drawing or DXF/SVG files, with quantity (or Fill), material, priority and rotation, nested onto as many sheets as it takes. Parts can be moved, turned, bumped, locked and re-nested by hand; red means closer than the spacing asked for |
+| ⚡ Materials | Kerf, cut speed, lead-in, amps, volts, pierce delay and heights for each thickness |
+| ⚙ Machine | CommandCNC settings: which corner is X0 Y0, table size, heights, RS485 and air, and path rules that slow down with the THC off on small holes, tight curves and sharp corners |
+| 💾 Plasma G-code | One program per sheet, `Name-sheet1.tap`; cuts that aren't on a nested sheet go in `Name-loose.tap`. Curves are written as true G2/G3 arcs |
+| Checks | Duplicate lines are cut once. Warnings for lead-ins with no clear spot, outlines with a gap, materials with no amps, spots thinner than the kerf, and programs bigger than the table |
+
+The Plasma Setup & First Cut guide covers this start to finish.
+
+---
+
+*DMDCAM is developed by Mike Parnell. Built with Electron and React.*

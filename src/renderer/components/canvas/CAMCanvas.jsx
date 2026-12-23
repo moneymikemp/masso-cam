@@ -1309,6 +1309,12 @@ export default function CAMCanvas({ tracePreview = null }) {
     dispatch({ type: 'SET_VIEWPORT', payload: { zoom, panX: -((minX + maxX) / 2) * zoom, panY: ((minY + maxY) / 2) * zoom } });
   }, [entities, stockConfig, dispatch]);
 
+  // View → Zoom to Fit
+  useEffect(() => {
+    window.addEventListener('dmdcam-zoom-fit', fitView);
+    return () => window.removeEventListener('dmdcam-zoom-fit', fitView);
+  }, [fitView]);
+
   // Auto-fit on load
   useEffect(() => {
     if (bounds) fitView();

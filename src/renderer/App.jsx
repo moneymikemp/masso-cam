@@ -324,7 +324,7 @@ export default function App() {
         case 'menu-export-svg':       exportSvgFile(); break;
         case 'menu-export-dxf':       exportDxfFile(); break;
         case 'menu-export-gcode':     (plasmaMode && !cadMode ? exportPlasmaGcode() : exportGcode()); break;
-        case 'menu-zoom-fit':         dispatch({ type: 'RESET_VIEWPORT' }); break;
+        case 'menu-zoom-fit':         window.dispatchEvent(new Event('dmdcam-zoom-fit')); break; // the canvas knows its size
         case 'menu-toggle-toolpaths': dispatch({ type: 'TOGGLE_TOOLPATHS' }); break;
         case 'menu-toggle-rapids':    dispatch({ type: 'TOGGLE_RAPIDS' }); break;
         case 'menu-tool-library':     setModal('tool-library'); break;

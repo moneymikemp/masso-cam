@@ -1,6 +1,6 @@
 # DMDCAM
 
-A 2.5D CAM application for the Masso G3 CNC router. Import DXF files from AutoCAD, set up machining operations, and export Masso-compatible G-code.
+A 2.5D CAD/CAM program for the Masso G3 CNC router and CandCNC CommandCNC plasma tables. Draw or import a design, set up the cuts, check them on screen, and save the G-code. See [FEATURES.md](FEATURES.md) for everything it does.
 
 ## Features
 
@@ -17,15 +17,24 @@ A 2.5D CAM application for the Masso G3 CNC router. Import DXF files from AutoCA
 - **Slot** — Slot with ramp entry
 - **2D Chamfer** — Chamfer milling along contours
 - **Thread** — Helical thread milling
+- **V-Carve** — Letters and art carved in, or left standing with the background cut away; wide areas cleared with end mills
+- **Inlay** — Matched tapered pocket and plug, with a wizard and an on-screen fit check
+
+### Plasma
+- Nesting onto one or more sheets, with hand editing
+- Material library with kerf, speeds, amps and volts
+- CommandCNC programs, one per sheet, with true arcs and path rules
 
 ### CAD Input
 - DXF import (AutoCAD R12 through 2024)
 - Supports: Lines, Arcs, Circles, LWPolylines, Polylines, Splines, Ellipses
 - Layer management with visibility toggle
-- Entity selection by click (Ctrl+click multi-select)
+- Select by click, select box or the All button
+- Text boxes: text that fits its box, stays editable, and can be curved
+- SVG import, and image tracing to clean closed outlines
 
 ### Tool Library
-- Persistent SQLite database
+- Saved on your computer and shared by all projects
 - Multiple tool types (flat, ball, V-bit, upcut, downcut, etc.)
 - Per-material feeds & speeds presets
 - Default library included (8 common tools)
@@ -78,7 +87,7 @@ Option B — GitHub web upload:
 4. Unzip it — inside is `DMDCAM Setup X.X.X.exe`
 5. Run the installer on your Windows machine
 
-Every time you push changes, a new .exe is automatically built.
+A push to `main` builds the installer **and publishes it as a release**. To build a test installer from another branch, go to **Actions → Build Windows Installer → Run workflow** and pick the branch.
 
 ---
 
@@ -101,31 +110,16 @@ The installer will be in the `dist/` folder.
 
 ## Usage
 
-1. **Import DXF** — File → Import DXF (Ctrl+I)
-   - All layers appear in the left panel
-   - Toggle layer visibility with the eye icon
-   - Click a layer name to select all entities on it
+1. **Stock** — On the Stock tab, set the board size and which corner is X0 Y0.
+2. **Draw or import** — Draw on the CAD screen, or File → Import DXF (Ctrl+I).
+3. **Select** — On CAM, click shapes, drag a box around them, or press **All**.
+4. **Add an operation** — Click **+** on the Ops tab. The selected shapes are assigned to it. For an inlay, click **⬡ Inlay** instead.
+5. **Set it up** — Pick a tool from the library, then set depths and feeds.
+6. **Calculate** — Click **⟳ Calculate**. A green dot means it's ready. After that, changes recalculate by themselves.
+7. **Check it** — **◉ Cut Preview** shows the finished wood and any rapids that run through it.
+8. **Save** — **💾 G-code** saves the files, named after the project.
 
-2. **Select geometry** — Click entities on the canvas
-   - Ctrl+click to add to selection
-   - Click a layer name to select the whole layer
-
-3. **Add operation** — Click **+** in the Operations panel
-   - Choose operation type
-   - Selected entities are automatically assigned
-   - Or assign later with "← Assign X selected"
-
-4. **Configure** — Set tool, depths, feeds in the params panel below
-   - Pick a tool from the library for automatic feeds/speeds
-   - Or enter tool diameter and feeds manually
-
-5. **Calculate** — Click **⟳ Calculate** button
-   - Green dot = toolpath ready
-   - Orange dot = not yet calculated
-
-6. **Export** — Go to G-code tab
-   - Click **⟳ Generate** to preview
-   - Click **↓ Export .nc** to save
+For plasma, use the **⚡ PLASMA** screen: Import DXF → ▦ Nest → Apply → 💾 Plasma G-code.
 
 ---
 
