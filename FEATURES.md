@@ -90,6 +90,8 @@ When in polyline arc mode (`A`):
 
 The drawing is only changed on the **CAD** tab. On **CAM** and **PLASMA** you pick shapes: one click takes a whole outline (loose lines and arcs included) in or out of the selection, Shift+click takes a single piece. A click on empty space changes nothing; Esc or the Clear button empties the selection. On CAD, double-click adds the whole connected outline.
 
+**Picking several at once:** drag a box from an empty spot. Left to right takes only what is completely inside; right to left takes everything it touches. Hold Ctrl to take shapes out instead, Shift to start a box on top of the selection. Ctrl+A or the All button takes everything on the visible layers.
+
 To move things on CAD, press and drag from anywhere inside the selection's box (Shift keeps it straight, Esc puts it back). Right-click → Move is still there for exact point-to-point moves.
 
 **Text boxes:** pick T, drag a box and type. The text fills the box and stays inside it. Drag the box or its corners and it refits; double-click it later to change the words, font or size. Operations on the text pick up the new letters and need recalculating. Right-click → Turn into Plain Shapes to edit single letters (it can't be retyped after that).
@@ -646,3 +648,7 @@ Cuts follow the operation list. Cuts with the same bit are only grouped when not
 Taper Contour first, then Taper Cleanup (same bit), Bulk Endmill, Detail Endmill. The tapered walls are cut while there is solid wood behind them; clearing first lets small parts break off. The tapered bit eases in from a corner, or slopes down along the wall where there is no corner.
 
 Every bit has a **Passes** number (1 = full depth at once). The wizard starts with proven feeds: tapered bit 15 in/min at 20,000 rpm, 1/4" 30 in/min at 15,000, 1/8" 20 in/min at 18,000, 2 mm 10 in/min at 20,000.
+
+## V-Carve: clearing wide areas with end mills
+
+Where a shape is too wide for the V-bit to reach both walls at Max Depth, the middle is a flat floor. **Clear With → End mills** cuts that floor with a large end mill and, if ticked, a small one that only takes what the large one couldn't reach. The V-bit does the walls, corners and tight spots. It goes first by default so small raised pieces keep their support; Cut First changes that. Each bit gets its own file, or a tool change with a toolchanger.

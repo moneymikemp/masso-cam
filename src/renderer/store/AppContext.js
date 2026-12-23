@@ -808,7 +808,11 @@ export function getDefaultParams(type) {
     case 'trace':    return { safeZ: 25, topZ: 0, feedRate: 800, plungeRate: 300, depth: 0.5 };
     case 'slot':     return { ...base, toolDiameter: 6.35, rampEntry: true, rampAngle: 3 };
     case 'chamfer':  return { toolDiameter: 6.35, chamferAngle: 45, chamferWidth: 1.0, topZ: 0, safeZ: 25, feedRate: 800, plungeRate: 300, spindleRpm: 18000, stockToLeave: 0 };
-    case 'vcarve5':    return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, clearFlats: true, flatStepover: 0.5 };
+    case 'vcarve5':    return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, flatTool: 'vbit', flatFirst: 'vbit', flatStepover: 0.5,
+      passes: {
+        bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35, rpm: 15000, feed: 762, plunge: 337.82, depthPerPass: 0, leadInStyle: 'helical', wallStock: 0.05 },
+        detailEndmill: { enabled: false, toolId: null, diameter: 3.175, rpm: 18000, feed: 508, plunge: 254, depthPerPass: 0, leadInStyle: 'helical', wallStock: 0.05 },
+      } };
     case 'cornerlift': return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 300, spindleRpm: 18000, halfAngle: 15, tipDiameter: 0, maxDepth: 15, cornerAngle: 110 };
     case 'thread':        return { safeZ: 25, topZ: 0, feedRate: 400, plungeRate: 200, totalDepth: 15, toolDiameter: 6.35, pitch: 1.25, internal: true, direction: 'right', spindleRpm: 1000 };
     // Mike's proven inlay feeds (mm/min): one full-depth pass per bit.

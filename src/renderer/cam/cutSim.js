@@ -25,7 +25,7 @@ export function makeCutter({ R, tan = 0, tipR = 0, ball = false }) {
 export function cutterFor(op, sub, tools = []) {
   const p = op.params || {};
   const rad = deg => Math.tan(deg * Math.PI / 180);
-  if (sub) {
+  if (sub && sub.name !== 'V-Bit') {
     const pass = { 'Taper Contour': 'taperContour', 'Taper Cleanup': 'taperCleanup', 'Detail Endmill': 'detailEndmill', 'Bulk Endmill': 'bulkEndmill' }[sub.name];
     const v = p.passes?.[pass];
     if (v && /taper/i.test(pass)) {

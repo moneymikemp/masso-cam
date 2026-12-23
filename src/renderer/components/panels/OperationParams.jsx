@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { plugFit } from '../../cam/toolpath';
 import { useApp, appUnits } from '../../store/AppContext';
 import { loadFontFromArrayBuffer, textToGlyphContours, textToArcPolylines, getTextBounds } from '../../cam/textEngine';
+import { flatTool } from '../../cam/toolpath';
+import { vBit } from '../../cam/vcarveEngine';
 import { loadPlasmaMaterials, findThickness, paramsFromThickness } from '../../plasma/plasmaMaterials';
 
 const S = {
@@ -1028,14 +1030,46 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         </Field>
         {commonSpeeds}
         <div style={S.section}>Wide Areas</div>
-        <Field label="Clear Flat Areas" tip="Where the shape is too wide for the bit to reach both walls at Max Depth, clear the flat middle with the V-bit. Turn off if you will pocket it with an end mill.">
-          <input type="checkbox" checked={p.clearFlats ?? true} onChange={e => set('clearFlats', e.target.checked)} />
+        <Field label="Clear With" tip="Where the shape is too wide for the bit to reach both walls at Max Depth, the middle is a flat floor. End mills clear it fast and smooth, and the V-bit still does the walls, corners and tight spots. A V-bit alone is slow and leaves ridges.">
+          <Sel value={flatTool(p)} onChange={v => onChange({ params: { ...p, flatTool: v, clearFlats: v !== 'none' } })} options={[['endmill','End mills'],['vbit','V-bit only'],['none','Leave it']]} />
         </Field>
-        {(p.clearFlats ?? true) && (
+        {flatTool(p) === 'vbit' && (
           <Field label="Flat Stepover" unit={distUnit} tip="Spacing between passes on the flat floor. Smaller leaves a smoother floor. A V-bit leaves small ridges; the warning shows how high.">
             <NumInput value={toDisp(p.flatStepover ?? 0.5)} onChange={v => set('flatStepover', toMM(v))} min={isInch ? 0.002 : 0.05} step={isInch ? 0.005 : 0.1} />
           </Field>
         )}
+        {flatTool(p) === 'endmill' && <>
+          <Field label="Cut First" tip="V-bit first keeps small raised pieces from breaking off, because the wood around them is still there to hold them. End mill first is easier on the V-bit in hard wood.">
+            <Sel value={p.flatFirst || 'vbit'} onChange={v => set('flatFirst', v)} options={[['vbit','V-bit'],['endmill','End mills']]} />
+          </Field>
+          {[['bulkEndmill', 'Large End Mill', 6.35, 762, 337.82], ['detailEndmill', 'Small End Mill', 3.175, 508, 254]].map(([key, label, dia, feed, plunge]) => {
+            const q = p.passes?.[key] || {}, on = key === 'bulkEndmill' ? q.enabled !== false : q.enabled === true;
+            const put = changes => onChange({ params: { ...p, passes: { ...p.passes, [key]: { ...q, ...changes } } } });
+            const mills = tools.filter(t => ['flat','upcut','downcut','compression'].includes(t.type)), depth = vBit(p).depth;
+            const each = q.depthPerPass > 0 ? q.depthPerPass : depth;
+            return <React.Fragment key={key}>
+              <div style={{ ...S.section, display: 'flex', alignItems: 'center', gap: 5 }}>
+                <input type="checkbox" style={{ margin: 0, cursor: 'pointer' }} checked={on} onChange={e => put({ enabled: e.target.checked })} />
+                {label}
+              </div>
+              {on && <>
+                <Field label="Tool" tip={key === 'bulkEndmill' ? 'Clears as much of the flat area as it fits in.' : 'Follows the large one and only cuts what it could not reach.'}>
+                  <select style={S.select} value={q.toolId || ''} onChange={e => { const t = tools.find(x => String(x.id) === e.target.value); put({ toolId: e.target.value || null, ...(t?.diameter != null && { diameter: t.diameter }) }); }}>
+                    <option value="">Manual settings...</option>
+                    {mills.map(t => <option key={t.id} value={t.id}>{t.name} (⌀{toDisp(t.diameter)}{distUnit})</option>)}
+                  </select>
+                </Field>
+                <Field label="Diameter" unit={distUnit}><NumInput value={toDisp(q.diameter ?? dia)} onChange={v => put({ diameter: toMM(v) })} min={isInch ? 0.01 : 0.25} step={isInch ? 0.001 : 0.01} /></Field>
+                <Field label="Spindle RPM" unit="rpm"><NumInput value={q.rpm || 18000} onChange={v => put({ rpm: v })} step={100} /></Field>
+                <Field label="Feed Rate" unit={feedUnit}><NumInput value={toDisp(q.feed ?? feed)} onChange={v => put({ feed: toMM(v) })} step={isInch ? 2 : 50} /></Field>
+                <Field label="Plunge Rate" unit={feedUnit}><NumInput value={toDisp(q.plunge ?? plunge)} onChange={v => put({ plunge: toMM(v) })} step={fStep} /></Field>
+                <Field label="Passes" tip="How many steps it takes to get down to full depth.">
+                  <NumInput value={Math.max(1, Math.ceil(depth / (each || 1) - 1e-6))} onChange={v => { const n = Math.max(1, Math.round(v)); put({ depthPerPass: n > 1 ? depth / n : 0 }); }} min={1} step={1} />
+                </Field>
+              </>}
+            </React.Fragment>;
+          })}
+        </>}
       </>}
 
       {/* ── Corner Lift (Diagnostic) ── */}

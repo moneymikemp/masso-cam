@@ -25,6 +25,7 @@ import { roundedOffsetPolyline, isClockwise, stripClose, pointInPolygon, unionPo
 import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { traceImage, fitArcsToChain } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
+import { visibleShapes } from './cam/pick';
 import TextBoxPanel from './components/panels/TextBoxPanel';
 import CutPreview from './components/modals/CutPreview';
 import ToolLibraryModal from './components/panels/ToolLibraryModal';
@@ -295,7 +296,7 @@ export default function App() {
         case 'menu-open-project':     openProject(); break;
         case 'menu-save-project':     saveProject(false); break;
         case 'menu-save-project-as':  saveProject(true); break;
-        case 'menu-select-all':       if (box()) box().select(); else dispatch({ type: 'SELECT_ENTITIES', payload: entities.map(e => e.id) }); break;
+        case 'menu-select-all':       if (box()) box().select(); else dispatch({ type: 'SELECT_ENTITIES', payload: visibleShapes(entities, state.layers).map(e => e.id) }); break;
         case 'menu-import-image':     importRefImage(); break;
       }
     });
@@ -1176,7 +1177,7 @@ export default function App() {
             ))}
           </div>
           {selectedEntityIds.length > 0 && activePanelTab === 'operations' && (
-            <div style={S.selInfo}>{selectedEntityIds.length} selected · click adds or removes{cadMode ? '' : ' · Shift+click = one piece'}
+            <div style={S.selInfo}>{selectedEntityIds.length} selected · click or drag a box to add{cadMode ? '' : ' · Shift+click = one piece'}
               <button title="Clear the selection (Esc)" style={{ marginLeft:8, background:'none', border:'1px solid #3a3a60', borderRadius:3, color:'#9999cc', fontSize:10, padding:'1px 7px', cursor:'pointer' }}
                 onClick={() => dispatch({ type: 'SELECT_ENTITIES', payload: [] })}>Clear</button></div>
           )}

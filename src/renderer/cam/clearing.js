@@ -345,3 +345,17 @@ export function squareRapids(moves) {
   }
   return out;
 }
+
+// A slow plunge from safe height spends most of its time in air. Come down fast to
+// `near`, just above the wood, and only plunge from there.
+export function quickDown(moves, near) {
+  const out = [];
+  let x = null, y = null, z = null;
+  for (const m of moves) {
+    const nx = m.x ?? x, ny = m.y ?? y, nz = m.z ?? z;
+    if (m.type === 'feed' && nx === x && ny === y && z > near + 0.01 && nz < near - 0.01) out.push({ type: 'rapid', x, y, z: near });
+    out.push(m);
+    x = nx; y = ny; z = nz;
+  }
+  return out;
+}

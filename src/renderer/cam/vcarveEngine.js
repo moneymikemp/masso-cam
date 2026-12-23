@@ -491,21 +491,28 @@ export function routeGraph(nodes, maxBacktrack, tol) {
 
 // ── Operation ────────────────────────────────────────────────────────────────
 
+/** The bit's shape and how deep it goes: maxR = center to wall at full depth. */
+export function vBit(p) {
+  const tan = Math.tan(Math.max(1, Math.min(89, p.halfAngle ?? 15)) * Math.PI / 180);
+  const tipR = Math.max(0, (p.tipDiameter ?? 0) / 2);
+  const wanted = Math.abs(p.maxDepth ?? 15);
+  const reach = Math.max(0, ((p.toolDiameter || 6.35) / 2 - tipR) / tan);
+  const depth = Math.min(wanted, reach);
+  return { tan, tipR, wanted, reach, depth, maxR: tipR + depth * tan };
+}
+
 /**
  * loops: closed outlines [[{x,y},…],…] in mm. Nesting is automatic: a loop
  * inside another is an island, a loop inside that is solid again, and so on.
+ *
+ * own: { rings: [pts], step, until } when end mills clear the flats. The bit then cuts
+ * the walls, corners and these rings (the spots the end mills can't reach).
  */
-export function vcarveLoops(loops0, p) {
+export function vcarveLoops(loops0, p, own = null) {
   const moves = [], warnings = [];
   const topZ = p.topZ ?? 0, safeZ = p.safeZ ?? 25;
   const feed = p.feedRate ?? 1500, plunge = p.plungeRate ?? 300;
-  const tan = Math.tan(Math.max(1, Math.min(89, p.halfAngle ?? 15)) * Math.PI / 180);
-  const tipR = Math.max(0, (p.tipDiameter ?? 0) / 2);
-  const toolR = (p.toolDiameter || 6.35) / 2;
-  const wanted = Math.abs(p.maxDepth ?? 15);
-  const reach = Math.max(0, (toolR - tipR) / tan);
-  const depth = Math.min(wanted, reach);
-  const maxR = tipR + depth * tan;
+  const { tan, tipR, wanted, reach, depth, maxR } = vBit(p);
   if (depth <= 0) return { moves, warnings: ['V-Carve: the bit has no usable cutting depth. Check tool diameter, tip diameter and max depth.'] };
 
   const { nodes, loops } = buildCenterline(loops0);
@@ -514,13 +521,14 @@ export function vcarveLoops(loops0, p) {
   const zAt = r => topZ - Math.max(0, Math.min(depth, (r - tipR) / tan));
   const widest = nodes.reduce((m, n) => Math.max(m, n.r), 0);
   const cuts = [];
-  const flatStep = Math.max(0.05, p.flatStepover ?? 0.5);
+  const flatStep = own ? own.step : Math.max(0.05, p.flatStepover ?? 0.5);
 
   if (widest > maxR + 1e-6) {
     const outline = ClipperLib.Clipper.SimplifyPolygons(toPaths(loops), ClipperLib.PolyFillType.pftEvenOdd);
     const wall = inset(outline, maxR);
     const step = flatStep;
-    if (p.clearFlats ?? true) {
+    if (own) cuts.push(...own.rings.map(pts => ({ flat: true, pts })));
+    else if (p.clearFlats ?? true) {
       const rings = [];
       for (let d = maxR + step, k = 0; k < 5000; d += step, k++) {
         const ring = inset(outline, d);
@@ -530,7 +538,7 @@ export function vcarveLoops(loops0, p) {
       rings.reverse();   // middle outwards, wall pass last
       cuts.push(...rings.map(r => ({ flat: true, pts: fromPath(r) })));
       const ridge = Math.max(0, step / 2 - tipR) / tan;
-      if (ridge > 0.05) warnings.push(`V-Carve: flat areas are cleared with the V-bit at ${step.toFixed(2)} mm stepover, which leaves ridges about ${ridge.toFixed(2)} mm high. Use a smaller stepover, or turn off "Clear flat areas" and pocket them with an end mill.`);
+      if (ridge > 0.05) warnings.push(`V-Carve: flat areas are cleared with the V-bit at ${step.toFixed(2)} mm stepover, which leaves ridges about ${ridge.toFixed(2)} mm high. Use a smaller stepover, or set Clear With to End mills.`);
     } else {
       warnings.push('V-Carve: parts of this shape are wider than the bit can reach. Walls are cut, but the flat middle still needs a pocket pass.');
     }
@@ -540,8 +548,9 @@ export function vcarveLoops(loops0, p) {
 
   // Over cleared flats the centerline carries on at floor depth: it takes out the
   // ridges where the rings turn a corner, and saves lifts between branches.
-  const flatsToo = p.clearFlats ?? true;
-  const kept = trimGraph(nodes, tipR, maxR, flatsToo);
+  const flatsToo = !own && (p.clearFlats ?? true);
+  // With end mills it goes on only until the end mill has room, past the ridges in corners.
+  const kept = trimGraph(nodes, tipR, own ? Math.max(maxR, own.until) : maxR, flatsToo);
   if (tipR > 0 && !kept.length && !cuts.length) warnings.push('V-Carve: every part of this shape is narrower than the bit tip');
   const lines = routeGraph(kept, p.maxBacktrack ?? 40, 0.005);
   cuts.push(...lines.map(pts => ({ pts })));

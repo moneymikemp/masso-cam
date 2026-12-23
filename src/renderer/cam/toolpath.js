@@ -4,8 +4,8 @@ import { offsetPolyline, generateRasterPasses, polygonArea, isClockwise, stripCl
 import { circleToPoints, chordsFor, arcToPoints, polylineToPoints } from '../dxf/parser.js';
 import { generatePlasma, chainPieces } from './plasmaToolpath.js';
 import { dropCopies, dropOverlaps } from './duplicates.js';
-import { vcarveLoops, buildCenterline, trimGraph, routeGraph } from './vcarveEngine.js';
-import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids, thin } from './clearing.js';
+import { vcarveLoops, vBit, buildCenterline, trimGraph, routeGraph } from './vcarveEngine.js';
+import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids, quickDown, thin } from './clearing.js';
 
 // â”€â”€ Entry point â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -33,9 +33,11 @@ export function generateToolpath(operation, entities, context = {}) {
     note = `Safe Z (${safe}mm) is not above the stock top (${top}mm). Using ${raised}mm for this operation.`;
   }
   const r = buildToolpath(op, entities, context);
-  const out = { ...r, moves: squareRapids(r.moves || []) };
+  // V-carves and inlays lift hundreds of times, so coming down quickly saves minutes.
+  const tidy = list => (['vcarve5', 'taperedpocket', 'taperedplug'].includes(op.type) ? quickDown(squareRapids(list || []), top + 2.5) : squareRapids(list || []));
+  const out = { ...r, moves: tidy(r.moves) };
   if (r.subToolpaths) {
-    out.subToolpaths = r.subToolpaths.map(s => ({ ...s, moves: squareRapids(s.moves || []) }));
+    out.subToolpaths = r.subToolpaths.map(s => ({ ...s, moves: tidy(s.moves) }));
     if (r.subToolpaths.length) out.moves = out.subToolpaths.flatMap(s => s.moves);
   }
   if (note) out.warnings = [note, ...(r.warnings || [])];
@@ -771,9 +773,49 @@ function generateVCarve(op, entities) {
   if (!selected.length) return { moves: [], warnings: ['No entities found for selected IDs'] };
   const { loops, openPaths } = closedOutlines(selected);
   const open = openPaths.length;
-  const result = vcarveLoops(loops, op.params);
+  const result = flatTool(op.params) === 'endmill' ? vcarveWithEndmills(op, loops) : vcarveLoops(loops, op.params);
   if (open) result.warnings.push(`V-Carve: skipped ${open} open shape${open > 1 ? 's' : ''}. V-carving needs closed outlines.`);
   return result;
+}
+
+/** What clears the wide flat areas of a V-carve: 'vbit' | 'endmill' | 'none'. */
+export const flatTool = p => p.flatTool ?? (p.clearFlats === false ? 'none' : 'vbit');
+
+// V-bit for walls, corners and detail; end mills for the flat floor.
+function vcarveWithEndmills(op, loops) {
+  const p = op.params, { tan, tipR, depth, maxR } = vBit(p), warnings = [], mills = [];
+  const topZ = p.topZ ?? 0, safeZ = p.safeZ ?? 25;
+  const { bulkEndmill: be = {}, detailEndmill: de = {} } = p.passes || {};
+  if (depth <= 0) return vcarveLoops(loops, p);
+  const shapes = toRegion(loops), centersFor = d => insetRegion(shapes, d);
+  const foot = depth * tan, floor = centersFor(foot);
+  const { endmill, coveredSoFar } = endmillPasses({ centersFor, foot, floor, depth, topZ, safeZ, climb: p.climb, warnings, subToolpaths: mills, wallStock: 0.05 });
+  if (regionArea(centersFor(maxR)) > 0.01) {
+    endmill(be, 'Bulk Endmill', '#4499ff', 'bulkEndmill', 6.35, 762);
+    endmill({ ...de, enabled: de.enabled === true }, 'Detail Endmill', '#44ff88', 'detailEndmill', 3.175, 508);
+  } else warnings.push('V-Carve: nothing here is too wide for the V-bit, so the end mills have nothing to do.');
+
+  const smallest = de.enabled === true ? de.diameter || 3.175 : be.diameter || 6.35;
+
+  // Spots the end mills can't get into are left for the V-bit. Its tip is thin, so
+  // it takes close passes there (ridges under 0.15 mm) unless there is a lot to cover.
+  const covered = coveredSoFar();
+  const wide = Math.max(0.05, p.flatStepover ?? 0.5), fine = Math.min(wide, Math.max(0.05, 2 * (tipR + 0.15 * tan)));
+  const left = (r, extra) => {
+    const need = intersectRegion(covered.length ? subtractRegion(floor, covered) : floor, centersFor(maxR + r * 0.9 + extra));
+    return insetRegion(insetRegion(need, 0.03), -0.03); // drop hairline slivers
+  };
+  const step = Math.min(wide, Math.max(fine, regionArea(left(fine / 2, 0)) / 4000));
+  const rings = ringPasses(centersNear(centersFor(maxR), left(step / 2, 0), step / 2), step, p.climb).map(q => q.pts).filter(q => q.length > 1);
+  const ridge = Math.max(0, step / 2 - tipR) / tan;
+  if (rings.length && ridge > 0.2) warnings.push(`V-Carve: the end mill can't reach a good part of the flat area, so the V-bit clears it and leaves ridges about ${ridge.toFixed(2)} mm (${(ridge / 25.4).toFixed(3)}in) high. Add a smaller end mill.`);
+
+  const v = vcarveLoops(loops, p, { rings, step, until: mills.length ? foot + smallest / 2 : Infinity });
+  warnings.push(...v.warnings);
+  if (!mills.length) return { moves: v.moves, warnings };
+  const vPass = { name: 'V-Bit', color: '#ff8844', toolKey: op.toolId ?? 'vbit', toolDesc: `V-bit ${+(2 * (p.halfAngle ?? 15)).toFixed(2)} deg`, rpm: p.spindleRpm || 18000, moves: v.moves };
+  const subToolpaths = (p.flatFirst === 'endmill' ? [...mills, vPass] : [vPass, ...mills]).filter(q => q.moves.length);
+  return { moves: subToolpaths.flatMap(q => q.moves), subToolpaths, warnings };
 }
 
 // ── Corner Lift diagnostic ──────────────────────────────────────────────────
@@ -1149,6 +1191,35 @@ export function plugFit(p) {
   return { depth, sawGap, interference, press, lineDepth: depth - sawGap - press };
 }
 
+// Clears a flat floor at `depth` with end mills, biggest first; each one only cuts
+// what the ones before left. centersFor(d) = where a tool's center may be to stay d
+// from the drawn line, foot = how far the finished wall's foot is from that line,
+// floor = the flat area. Adds to subToolpaths and warnings.
+function endmillPasses({ centersFor, foot, floor, depth, topZ, safeZ, climb, warnings, subToolpaths, wallStock = 0.254 }) {
+  let covered = [];
+  const endmill = (pass, name, color, key, dia, prevDia) => {
+    if (pass.enabled === false) return;
+    const r = (pass.diameter || dia) / 2, moves = [];
+    const centers = centersFor(r + foot + (pass.wallStock ?? wallStock));
+    // Only cut what an earlier tool left.
+    let done = covered;
+    if (pass.restMachining && pass.prevDiameter > 0 && !covered.length) {
+      const pr = pass.prevDiameter / 2;
+      done = sweptRegion(centersFor(pr + foot + 0.254), pr);
+    }
+    const reachable = intersectRegion(sweptRegion(centers, r), floor);
+    const passes = ringPasses(done.length ? centersNear(centers, insetRegion(subtractRegion(reachable, done), 0.02), r) : centers, r * 2 * 0.45, climb);
+    const step = (pass.depthPerPass ?? (pass.diameter || dia)) || depth;
+    if (Math.min(step, depth) > r * 2 * 5) warnings.push(`${name}: ${(Math.min(step, depth) / 25.4).toFixed(3)}in in one pass is ${(Math.min(step, depth) / r / 2).toFixed(1)} times the width of this bit. Set a smaller Depth/Pass if it is too much for it.`);
+    emitPasses(moves, passes, centers, { levels: buildZPasses(topZ, depth, step), topZ, safeZ, feed: pass.feed || prevDia, plunge: pass.plunge || 300, toolR: r, entry: pass.leadInStyle === 'helical' ? 'helical' : pass.leadInStyle || 'plunge', helixR: pass.leadInArcRadius || r * 0.5 });
+    if (!moves.length && covered.length) return; // the bigger tool got it all
+    if (!moves.length) { warnings.push(`${name}: nothing to cut (too narrow for ⌀${(r * 2).toFixed(2)}mm, or already cleared)`); return; }
+    covered = covered.length ? toUnion(covered, reachable) : reachable;
+    subToolpaths.push({ name, color, toolKey: pass.toolId ?? key, toolDesc: `Endmill dia ${(r * 2).toFixed(3)}mm`, rpm: pass.rpm || 18000, moves });
+  };
+  return { endmill, coveredSoFar: () => covered };
+}
+
 function generateTapered(op, entities, context, boss) {
   const p = op.params, warnings = [], label = boss ? 'Tapered Plug' : 'Tapered Pocket';
   const fail = w => ({ moves: [], subToolpaths: [], warnings: [w] });
@@ -1196,28 +1267,8 @@ function generateTapered(op, entities, context, boss) {
   const centersFor = d => (boss ? subtractRegion(outer, insetRegion(shapes, -d)) : insetRegion(shapes, d));
 
   const floor = centersFor(foot);
-  let covered = [];
   const subToolpaths = [];
-  const endmill = (pass, name, color, key, dia, prevDia) => {
-    if (pass.enabled === false) return;
-    const r = (pass.diameter || dia) / 2, moves = [];
-    const centers = centersFor(r + foot + (pass.wallStock ?? 0.254));
-    // Only cut what an earlier tool left.
-    let done = covered;
-    if (pass.restMachining && pass.prevDiameter > 0 && !covered.length) {
-      const pr = pass.prevDiameter / 2;
-      done = sweptRegion(centersFor(pr + foot + 0.254), pr);
-    }
-    const reachable = intersectRegion(sweptRegion(centers, r), floor);
-    const passes = ringPasses(done.length ? centersNear(centers, insetRegion(subtractRegion(reachable, done), 0.02), r) : centers, r * 2 * 0.45, p.climb);
-    const step = (pass.depthPerPass ?? (pass.diameter || dia)) || depth;
-    if (Math.min(step, depth) > r * 2 * 5) warnings.push(`${name}: ${(Math.min(step, depth) / 25.4).toFixed(3)}in in one pass is ${(Math.min(step, depth) / r / 2).toFixed(1)} times the width of this bit. Set a smaller Depth/Pass if it is too much for it.`);
-    emitPasses(moves, passes, centers, { levels: buildZPasses(topZ, depth, step), topZ, safeZ, feed: pass.feed || prevDia, plunge: pass.plunge || 300, toolR: r, entry: pass.leadInStyle === 'helical' ? 'helical' : pass.leadInStyle || 'plunge', helixR: pass.leadInArcRadius || r * 0.5 });
-    if (!moves.length && covered.length) return; // the bigger tool got it all
-    if (!moves.length) { warnings.push(`${name}: nothing to cut (too narrow for ⌀${(r * 2).toFixed(2)}mm, or already cleared)`); return; }
-    covered = covered.length ? toUnion(covered, reachable) : reachable;
-    subToolpaths.push({ name, color, toolKey: pass.toolId ?? key, toolDesc: `Endmill dia ${(r * 2).toFixed(3)}mm`, rpm: pass.rpm || 18000, moves });
-  };
+  const { endmill, coveredSoFar } = endmillPasses({ centersFor, foot, floor, depth, topZ, safeZ, climb: p.climb, warnings, subToolpaths });
   endmill(be, 'Bulk Endmill', '#4499ff', 'bulkEndmill', 6.35, 1500);
   endmill(de, 'Detail Endmill', '#44ff88', 'detailEndmill', 1.5875, 800);
 
@@ -1272,6 +1323,7 @@ function generateTapered(op, entities, context, boss) {
     const flat = tip.tipR > 0 ? tip.tipR : 0.1; // floor width one trip really clears, each side
     // With no end mill in this operation, go by the bit that did (or will do) the clearing.
     const restDia = tk.prevDiameter ?? 1.5875;
+    const covered = coveredSoFar();
     let cleared = covered;
     if (be.enabled === false && de.enabled === false) {
       if (restDia > 0) {

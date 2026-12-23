@@ -5,6 +5,7 @@ import { circleToPoints, arcToPoints, polylineToPoints } from '../../dxf/parser'
 import { computeAutoTabPositions, mirrorEntitiesX, mirrorEntitiesY } from '../../cam/toolpath';
 import { cubicBezierToPolyline } from '../../cam/textEngine';
 import { TEXT_DEFAULTS, textIdOf, newTextId, singleText, withText, copyWithNewIds, boxCorners, inBox, dragCorner, loadFont, cachedFont, buildText, xformBox } from '../../cam/textBox';
+import { visibleShapes, pickInBox } from '../../cam/pick';
 import { lastTextStyle } from '../panels/TextBoxPanel';
 
 const COLORS = {
@@ -1055,6 +1056,8 @@ export default function CAMCanvas({ tracePreview = null }) {
   const [canvasDims, setCanvasDims] = useState({ w: 0, h: 0 });
   const [liveXf, setLiveXf] = useState(null); // drives overlay position during drag
   const dragRef = useRef(null); // { type, startWorld, cx, cy, startAngle } — stable drag state
+  const selBoxRef = useRef(null); // selection box: { x0, y0 (screen), click (what a plain click does), remove }
+  const [selBox, setSelBox] = useState(null); // the same while it is showing: { x0, y0, x1, y1 }
   const boxDragRef = useRef(null); // text box: { mode: 'move' | 'corner', sx, sy, startWorld, spec, last }
   const [overSel, setOverSel] = useState(false); // pointer is where a drag would move the selection
   const xfRef  = useRef(null); // current live transform applied in drawEntities
@@ -2517,22 +2520,25 @@ export default function CAMCanvas({ tracePreview = null }) {
       if (hit && !cadMode) {
         // CAM / PLASMA: a click takes the whole outline in or out of the
         // selection. Shift+click: just that piece. (2nd half of a double-click: nothing.)
-        if (e.detail < 2) {
+        if (e.detail < 2) startSelBox(e, () => {
           const ids = e.shiftKey ? [hit.id] : textIdOf(hit) ? withText(hit, entities) : findConnectedEntities(hit, entities, layers);
           const all = ids.every(id => selectedEntityIds.includes(id));
           dispatch({ type: 'SELECT_ENTITIES', payload: all ? selectedEntityIds.filter(id => !ids.includes(id)) : [...new Set([...selectedEntityIds, ...ids])] });
-        }
-      } else if (cadMode) {
+        });
+      } else if (!cadMode) {
+        startSelBox(e, null); // a near miss must not throw away a long selection; Esc clears it
+      } else {
         // CAD: press and drag from anywhere in the selection's box to move it.
         // Let go without moving and it was a click: picks, or clears.
         const target = hit || textAt(world);
         const picked = target && selectedEntityIds.includes(target.id);
         const click = target ? () => toggleWhole(target) : () => dispatch({ type: 'SELECT_ENTITIES', payload: [] });
-        if (e.ctrlKey || e.shiftKey) { if (target) click(); }
+        if (e.ctrlKey || e.shiftKey) startSelBox(e, target ? click : null);
         else if (picked || overSelection(world)) startDrag(e, 'move', { pending: picked ? () => {} : click, sx: e.clientX, sy: e.clientY });
+        else if (!hit) startSelBox(e, click); // bare drawing (or the space inside a text's box)
         else {
           click();
-          if (target && !selectedEntityIds.length) startDrag(e, 'move', { pending: () => {}, sx: e.clientX, sy: e.clientY });
+          if (!selectedEntityIds.length) startDrag(e, 'move', { pending: () => {}, sx: e.clientX, sy: e.clientY });
         }
       }
     }
@@ -2550,7 +2556,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       return;
     }
 
-    if (dragRef.current || boxDragRef.current) return; // the window's handler has it
+    if (dragRef.current || boxDragRef.current || selBoxRef.current) return; // the window's handler has it
 
     // Drag an existing tab marker
     if (draggingTabRef.current) {
@@ -3074,6 +3080,12 @@ export default function CAMCanvas({ tracePreview = null }) {
     }
 
     // Transform drag (move/scale/rotate handles)
+    const sb = selBoxRef.current;
+    if (sb) {
+      if (sb.shown || Math.hypot(cx - sb.x0, cy - sb.y0) > 5) { sb.shown = { x0: sb.x0, y0: sb.y0, x1: cx, y1: cy }; setSelBox(sb.shown); }
+      return;
+    }
+
     const bd = boxDragRef.current;
     if (bd) {
       const p = c2w(cx, cy);
@@ -3132,6 +3144,15 @@ export default function CAMCanvas({ tracePreview = null }) {
         }
       }
       setDrawPhase(p => p + 1);
+      return;
+    }
+
+    const sb = selBoxRef.current;
+    if (sb) {
+      selBoxRef.current = null;
+      setSelBox(null);
+      if (sb.shown) boxSelect(sb.shown, sb.remove);
+      else sb.click?.();
       return;
     }
 
@@ -3241,8 +3262,14 @@ export default function CAMCanvas({ tracePreview = null }) {
       }
 
       if (inputFocused) return;
+      // A window open over the drawing keeps the keys to itself.
+      const over = () => {
+        const r = canvasRef.current?.getBoundingClientRect(), at = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !at || !canvasRef.current.parentElement.contains(at);
+      };
 
       if (e.key === 'Escape') {
+        if (selBoxRef.current) { selBoxRef.current = null; setSelBox(null); return; }
         if (dragRef.current) { dragRef.current = null; xfRef.current = null; setLiveXf(null); return; }
         if (textEdit) { boxDragRef.current = null; dispatch({ type: 'SET_TEXT_EDIT', payload: null }); return; }
         if (contextMenu) { setContextMenu(null); return; }
@@ -3259,9 +3286,12 @@ export default function CAMCanvas({ tracePreview = null }) {
           return;
         }
         // Nothing left to cancel: clear the selection, unless a window is open over the drawing.
-        const r = canvasRef.current?.getBoundingClientRect();
-        const over = r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        if (selectedEntityIds.length && over && canvasRef.current.parentElement.contains(over)) dispatch({ type: 'SELECT_ENTITIES', payload: [] });
+        if (selectedEntityIds.length && !over()) dispatch({ type: 'SELECT_ENTITIES', payload: [] });
+        return;
+      }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a' && !over()) {
+        e.preventDefault(); // or the Edit menu's Select All runs as well
+        selectAll();
         return;
       }
       if (e.key === 'Delete' && selectedEntityIds.length > 0) {
@@ -3282,7 +3312,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput, cadMode, textEdit]);
+  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput, cadMode, textEdit, entities, layers]);
 
   // Leaving CAD drops whatever edit was half done.
   useEffect(() => {
@@ -3409,6 +3439,34 @@ export default function CAMCanvas({ tracePreview = null }) {
       return true;
     }
     return false;
+  }
+
+  function startSelBox(e, click) {
+    const r = canvasRef.current.getBoundingClientRect();
+    document.activeElement?.blur?.(); // finish whatever was being typed in a panel
+    selBoxRef.current = { x0: e.clientX - r.left, y0: e.clientY - r.top, click, remove: e.ctrlKey };
+    e.preventDefault();
+  }
+
+  function selectAll() {
+    const ids = visibleShapes(entities, layers).map(e => e.id);
+    dispatch({ type: 'SELECT_ENTITIES', payload: ids });
+    showStatus(`Selected ${ids.length}`);
+  }
+
+  // Left to right: only what is completely inside. Right to left: all it touches.
+  function boxSelect({ x0, y0, x1, y1 }, remove) {
+    const a = c2w(x0, y0), b = c2w(x1, y1), crossing = x1 < x0;
+    const box = { minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x), minY: Math.min(a.y, b.y), maxY: Math.max(a.y, b.y) };
+    let ids = pickInBox(visibleShapes(entities, layers), box, crossing);
+    if (crossing && !cadMode) { // CAM / PLASMA work on whole outlines, as a click does
+      const got = new Set(ids), byId = new Map(entities.map(e => [e.id, e]));
+      for (const id of ids) { const e = byId.get(id); if (!['line', 'arc', 'polyline'].includes(e.type) || e.closed) continue; for (const c of findConnectedEntities(e, entities, layers)) got.add(c); }
+      ids = [...got];
+    }
+    const mine = new Set(ids);
+    dispatch({ type: 'SELECT_ENTITIES', payload: remove ? selectedEntityIds.filter(id => !mine.has(id)) : [...new Set([...selectedEntityIds, ...ids])] });
+    showStatus(ids.length ? `${remove ? 'Took out' : 'Added'} ${ids.length}` : crossing ? 'Nothing touched by that box' : 'Nothing completely inside that box (drag right to left to take what it touches)');
   }
 
   // Point-by-point editing is for one shape at a time; text is edited as text.
@@ -3573,6 +3631,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       />
       {/* Toolbar overlays */}
       <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', gap: 4 }}>
+        <CanvasButton title="Select everything (Ctrl+A). Or drag a box: left to right takes what is inside it, right to left takes what it touches. Hold Ctrl to take shapes out" onClick={selectAll}><span style={{ fontSize: 11 }}>All</span></CanvasButton>
         <CanvasButton title="Zoom Fit" onClick={fitView}>⊡</CanvasButton>
         <CanvasButton title="Zoom In" onClick={() => dispatch({ type: 'SET_VIEWPORT', payload: { zoom: viewport.zoom * 1.4 } })}>+</CanvasButton>
         <CanvasButton title="Zoom Out" onClick={() => dispatch({ type: 'SET_VIEWPORT', payload: { zoom: viewport.zoom / 1.4 } })}>−</CanvasButton>
@@ -3829,6 +3888,11 @@ export default function CAMCanvas({ tracePreview = null }) {
           <strong>Text</strong> — drag a box for it · Esc to cancel
         </div>
       )}
+      {selBox && (() => {
+        const crossing = selBox.x1 < selBox.x0;
+        return <div data-sel-box="1" style={{ position: 'absolute', left: Math.min(selBox.x0, selBox.x1), top: Math.min(selBox.y0, selBox.y1), width: Math.abs(selBox.x1 - selBox.x0), height: Math.abs(selBox.y1 - selBox.y0), pointerEvents: 'none', boxSizing: 'border-box',
+          border: crossing ? '1.5px dashed #55dd88' : '1.5px solid #66aaff', background: crossing ? 'rgba(80,220,130,0.12)' : 'rgba(90,150,255,0.12)' }} />;
+      })()}
       {liveXf?.type === 'move' && (
         <div style={{ position: 'absolute', bottom: 40, left: 8, background: 'rgba(10,30,60,0.88)', color: '#88ccff', padding: '3px 10px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', fontFamily: 'monospace' }}>
           Moved X {(liveXf.dx / (isInch ? 25.4 : 1)).toFixed(3)} Y {(liveXf.dy / (isInch ? 25.4 : 1)).toFixed(3)} · Shift = straight · Esc = put back
