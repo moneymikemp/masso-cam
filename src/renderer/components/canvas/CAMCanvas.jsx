@@ -1939,33 +1939,15 @@ export default function CAMCanvas({ tracePreview = null }) {
   }
 
   function drawTracePreview(ctx) {
-    if (!tracePreview?.length) return;
+    if (!tracePreview?.outlines.length) return;
     ctx.save();
-    ctx.strokeStyle = 'rgba(0, 220, 255, 0.75)';
-    ctx.lineWidth = 1.5;
     ctx.setLineDash([]);
-    for (const chain of tracePreview) {
-      if (!chain.length) continue;
-      for (const seg of chain) {
-        ctx.beginPath();
-        if (seg.type === 'line') {
-          const s = w2c(seg.start.x, seg.start.y);
-          const e = w2c(seg.end.x, seg.end.y);
-          ctx.moveTo(s.x, s.y);
-          ctx.lineTo(e.x, e.y);
-        } else if (seg.type === 'arc') {
-          const pts = arcToPoints(seg.center, seg.radius, seg.startAngle, seg.endAngle, 32);
-          if (pts.length < 2) continue;
-          const first = w2c(pts[0].x, pts[0].y);
-          ctx.moveTo(first.x, first.y);
-          for (let k = 1; k < pts.length; k++) {
-            const p = w2c(pts[k].x, pts[k].y);
-            ctx.lineTo(p.x, p.y);
-          }
-        }
-        ctx.stroke();
-      }
-    }
+    ctx.strokeStyle = '#00ccff';
+    ctx.lineWidth = 1.5;
+    for (const o of tracePreview.outlines) drawEntity(ctx, { type: 'polyline', closed: true, vertices: o.vertices });
+    // A dot at each joint shows how clean the outline is.
+    ctx.fillStyle = '#ffffff';
+    if (viewport.zoom > 1.5) for (const o of tracePreview.outlines) for (const v of o.vertices) { const q = w2c(v.x, v.y); ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3); }
     ctx.restore();
   }
 
@@ -3670,7 +3652,7 @@ export default function CAMCanvas({ tracePreview = null }) {
           {statusMsg}
         </div>
       )}
-      {entities.length === 0 && (
+      {entities.length === 0 && !refImage && (
         <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', color: '#555577', textAlign: 'center', pointerEvents: 'none' }}>
           <div style={{ fontSize: 48, marginBottom: 12 }}>📐</div>
           <div style={{ fontSize: 16, fontFamily: 'sans-serif' }}>Import a DXF file to begin</div>

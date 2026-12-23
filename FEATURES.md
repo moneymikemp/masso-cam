@@ -478,7 +478,7 @@ Available in the **top toolbar** in CAD mode when an image is loaded.
 | Opacity slider | 5–80 % opacity for the image underlay |
 | Scale slider | 1–200 % scale relative to the imported size |
 | Clear image | Removes the reference image |
-| Auto-Trace | Edge-detection processing that converts the image to polyline entities (lines and arcs) on the canvas; reports outline and vertex counts |
+| Auto-Trace | Turns the picture's dark shapes into closed outlines made of lines and true arcs, with sharp corners kept. Type the picture's Width first. Threshold picks itself (Auto) or drag it; Smooth irons out rough edges; Ignore specks leaves out dust. ✓ Apply Trace adds the outlines, selected, as one undo step |
 
 ---
 

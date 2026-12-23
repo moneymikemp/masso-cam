@@ -23,7 +23,7 @@ import PartListModal from './components/modals/PartListModal';
 import { offsetEntity } from './cam/offsetEngine';
 import { roundedOffsetPolyline, isClockwise, stripClose, pointInPolygon, unionPolygons } from './cam/offset';
 import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
-import { traceImage, fitArcsToChain } from './cam/traceEngine';
+import { imageGray, autoThreshold, traceGray, placeTrace } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
 import { visibleShapes } from './cam/pick';
 import TextBoxPanel from './components/panels/TextBoxPanel';
@@ -161,13 +161,25 @@ const S = {
   statusBar: { height:22, background:'#0a0a18', borderTop:'1px solid #1a1a38', display:'flex', alignItems:'center', padding:'0 10px', fontSize:10, color:'#555577', flexShrink:0 },
   main: { flex:1, display:'flex', overflow:'hidden' },
   leftPanel: { width:200, flexShrink:0, borderRight:'1px solid #2a2a50', display:'flex', flexDirection:'column', overflow:'hidden' },
-  canvas: { flex:1, overflow:'hidden' },
+  canvas: { flex:1, overflow:'hidden', position: 'relative' },
   rightPanel: { width:290, flexShrink:0, borderLeft:'1px solid #2a2a50', display:'flex', flexDirection:'column', overflow:'hidden' },
   tabBar: { display:'flex', borderBottom:'1px solid #2a2a50', flexShrink:0 },
   tab: (active) => ({ flex:1, padding:'5px 4px', textAlign:'center', cursor:'pointer', fontSize:10, color: active ? '#aaaaff' : '#555577', background: active ? '#1a1a38' : 'transparent', borderBottom: active ? '2px solid #5555cc' : '2px solid transparent', fontWeight: active ? 600 : 400 }),
   selInfo: { padding:'4px 8px', fontSize:10, color:'#555577', borderBottom:'1px solid #1a1a38' },
   unitBadge: { fontSize:10, color:'#5555aa', border:'1px solid #2a2a50', borderRadius:3, padding:'1px 5px', marginLeft:4 },
 };
+
+// The reference image's real width. Typing does not resize it until the number is whole.
+function RefWidth({ mm, isInch, onChange }) {
+  const [typed, setTyped] = useState(null), k = isInch ? 25.4 : 1;
+  const done = () => { const v = parseFloat(typed); if (v > 0) onChange(v * k); setTyped(null); };
+  return <>
+    <input type="text" inputMode="decimal" title="How wide the whole picture is on the drawing" value={typed ?? +(mm / k).toFixed(isInch ? 3 : 1)}
+      style={{ width:56, background:'#0d0d20', border:'1px solid #3a3a70', color:'#dde', borderRadius:3, padding:'2px 5px', fontSize:11 }}
+      onChange={e => setTyped(e.target.value)} onBlur={() => typed != null && done()} onKeyDown={e => { if (e.key === 'Enter') { done(); e.target.blur(); } }} />
+    <span>{isInch ? 'in' : 'mm'}</span>
+  </>;
+}
 
 export default function App() {
   const { state, dispatch, getProject } = useApp();
@@ -184,10 +196,11 @@ export default function App() {
   const [offsetModal, setOffsetModal] = useState(null); // null | { distance: '', direction: 'both' }
   const [wcsPopover, setWcsPopover] = useState(null); // workspace id whose settings are open
   const refImageElRef = useRef(null); // cached HTMLImageElement for tracing
-  const [traceThreshold, setTraceThreshold] = useState(50);  // 10-90 → 0.10-0.90
-  const [traceSmooth, setTraceSmooth] = useState(20);        // 1-80 → RDP tolerance
-  const [traceArcFit, setTraceArcFit] = useState(50);        // 0 = lines only; 1-100 → arc tolerance
-  const [tracePreview, setTracePreview] = useState(null);    // live preview: Array<Array<{type,...}>>
+  const [traceThreshold, setTraceThreshold] = useState(null); // 5-95 %, null = automatic
+  const [traceSmooth, setTraceSmooth] = useState(25);         // 0-100
+  const [traceSpeck, setTraceSpeck] = useState(12);           // pixels: smaller shapes are ignored
+  const [tracePreview, setTracePreview] = useState(null);    // live preview: { outlines (mm), threshold } or { error }
+  const grayRef = useRef(null); // the image's grey levels: { img, gray, w, h, scale }
   const [traceOn, setTraceOn] = useState(false);             // auto-trace is opt-in: off = image only, to draw over by hand
 
   useEffect(() => {
@@ -202,31 +215,25 @@ export default function App() {
   }, [dispatch]);
   useEffect(() => { loadPlasmaOrigin(); }, [loadPlasmaOrigin]);
 
-  // Live trace preview — re-runs whenever threshold, smooth, arcFit, or the reference image changes.
-  // tracePreview shape: Array<Array<{type:'line',start,end} | {type:'arc',center,radius,startAngle,endAngle}>>
+  // Live trace preview. The tracing is in pixels, so moving or resizing the image doesn't repeat it.
+  const imageUrl = refImage?.dataUrl;
+  const [traced, setTraced] = useState(null);
   useEffect(() => {
-    if (!traceOn || !refImage || !refImageElRef.current) { setTracePreview(null); return; }
+    if (!traceOn || !imageUrl) { setTraced(null); return undefined; }
     const timer = setTimeout(() => {
+      const img = refImageElRef.current;
+      if (!img) return;
       try {
-        const threshold = traceThreshold / 100;
-        const simplify  = 0.05 + (traceSmooth / 80) * 2.95;
-        const chains = traceImage(refImageElRef.current, refImage, threshold, simplify);
-        if (!chains.length) { setTracePreview(null); return; }
-        if (traceArcFit > 0) {
-          // arcTolerance: 0.15mm at slider=1 (tight — only clear circles), 1.5mm at slider=100 (loose).
-          // 0.15mm floor matches typical smoothing-induced vertex noise; 90° span cap prevents sweeping arcs.
-          const arcTol = 0.15 + (traceArcFit / 100) * 1.35;
-          setTracePreview(chains.map(verts => fitArcsToChain(verts, arcTol, 10, { maxWindow: 10, maxSpanDeg: 90 })));
-        } else {
-          // Pure lines: convert each consecutive pair of chain points to a line segment
-          setTracePreview(chains.map(chain =>
-            chain.slice(0, -1).map((pt, i) => ({ type: 'line', start: pt, end: chain[i + 1] }))
-          ));
-        }
-      } catch { setTracePreview(null); }
+        if (grayRef.current?.img !== img) grayRef.current = { img, ...imageGray(img) };
+        const { gray, w, h, scale } = grayRef.current, threshold = traceThreshold == null ? autoThreshold(gray) : traceThreshold / 100;
+        setTraced({ outlines: traceGray(gray, w, h, { threshold, smooth: traceSmooth / 100, speck: traceSpeck }), scale, threshold });
+      } catch (e) { setTraced({ outlines: [], error: e.message }); }
     }, 60);
     return () => clearTimeout(timer);
-  }, [traceOn, refImage, traceThreshold, traceSmooth, traceArcFit]);
+  }, [traceOn, imageUrl, traceThreshold, traceSmooth, traceSpeck]);
+  useEffect(() => {
+    setTracePreview(traced && refImage ? { ...traced, outlines: placeTrace(traced.outlines, traced.scale, refImage) } : null);
+  }, [traced, refImage]);
 
   // Load a project file passed as CLI argument (file association double-click at launch)
   useEffect(() => {
@@ -676,26 +683,18 @@ export default function App() {
   }, [dispatch]);
 
   const runAutoTrace = useCallback(() => {
-    if (!tracePreview?.length) {
-      dispatch({ type: 'SET_STATUS', payload: 'No trace preview — load an image and adjust sliders first' });
+    const outlines = tracePreview?.outlines || [];
+    if (!outlines.length) {
+      dispatch({ type: 'SET_STATUS', payload: 'Nothing traced yet: adjust Threshold until the cyan outlines show' });
       return;
     }
-    // Commit exactly what the preview shows: line/arc segments from each chain.
-    let lineCount = 0, arcCount = 0;
-    const newEntities = [];
-    for (const chain of tracePreview) {
-      for (const seg of chain) {
-        if (seg.type === 'line') {
-          newEntities.push({ id: uuid(), type: 'line', layer: '0', start: seg.start, end: seg.end });
-          lineCount++;
-        } else if (seg.type === 'arc') {
-          newEntities.push({ id: uuid(), type: 'arc', layer: '0', center: seg.center, radius: seg.radius, startAngle: seg.startAngle, endAngle: seg.endAngle });
-          arcCount++;
-        }
-      }
-    }
-    dispatch({ type: 'ADD_ENTITIES', payload: newEntities });
-    dispatch({ type: 'SET_STATUS', payload: `Traced ${tracePreview.length} outline${tracePreview.length !== 1 ? 's' : ''}: ${lineCount} lines, ${arcCount} arcs` });
+    // Exactly what the preview shows, one closed outline per shape.
+    const added = outlines.map(o => ({ id: uuid(), type: 'polyline', layer: '0', closed: true, vertices: o.vertices }));
+    dispatch({ type: 'ADD_ENTITIES', payload: added });
+    dispatch({ type: 'SELECT_ENTITIES', payload: added.map(e => e.id) });
+    setTraceOn(false);
+    const pieces = added.flatMap(e => e.vertices), arcs = pieces.filter(v => v.bulge).length;
+    dispatch({ type: 'SET_STATUS', payload: `Traced ${added.length} closed outline${added.length === 1 ? '' : 's'} (${arcs} arcs, ${pieces.length - arcs} lines). ✕ Img takes the picture away.` });
   }, [tracePreview, dispatch]);
 
   function runOffset(distance, direction) {
@@ -945,39 +944,18 @@ export default function App() {
             <div style={{ width:1, background:'#2a2a50', margin:'0 2px' }} />
             <button title="Import reference image (JPG/PNG)" style={S.tbBtn} onClick={importRefImage}>🖼 Ref Img</button>
             {refImage && <>
-              <button title={traceOn ? 'Hide the auto-trace preview (draw over the image by hand)' : 'Auto-trace the image — shows a cyan preview to tune, then ⟳ Apply Trace'}
+              <button title={traceOn ? 'Hide the auto-trace preview (draw over the image by hand)' : 'Auto-trace the image — shows the outlines in cyan to tune, then ✓ Apply Trace'}
                 style={{ ...S.tbBtn, ...(traceOn ? { background:'#10303a', borderColor:'#00aacc', color:'#00ccff' } : {}) }}
                 onClick={() => setTraceOn(t => !t)}
               >✎ Trace{traceOn ? ' ✓' : ''}</button>
-              {traceOn && <button
-                title="Apply trace to drawing — adds the cyan preview outlines as entities"
-                style={{ ...S.tbBtn, borderColor:'#3a5a3a', color:'#88cc88' }}
-                onClick={runAutoTrace}
-              >⟳ Apply Trace</button>}
               <button title="Clear reference image" style={{ ...S.tbBtn, borderColor:'#5a3a3a', color:'#cc8888' }} onClick={() => { dispatch({ type:'SET_REF_IMAGE', payload:null }); refImageElRef.current = null; setTracePreview(null); setTraceOn(false); }}>✕ Img</button>
               <span style={{ fontSize:10, color:'#556688', display:'flex', alignItems:'center', gap:4 }}>
                 <span>Opacity</span>
                 <input type="range" min={5} max={80} value={Math.round((refImage.opacity??0.35)*100)} style={{ width:80, accentColor:'#5566aa' }}
                   onChange={e => dispatch({ type:'UPDATE_REF_IMAGE', payload:{ opacity: +e.target.value/100 } })} />
-                <span>Scale</span>
-                <input type="range" min={1} max={200} value={Math.round((refImage.mmPerPixel||0.1)*100)} style={{ width:80, accentColor:'#5566aa' }}
-                  onChange={e => dispatch({ type:'UPDATE_REF_IMAGE', payload:{ mmPerPixel: +e.target.value/100 } })} />
-                {traceOn && <>
-                <span style={{ color:'#00ccff' }}>Threshold</span>
-                <input type="range" min={10} max={90} value={traceThreshold} style={{ width:90, accentColor:'#00aacc' }}
-                  onChange={e => setTraceThreshold(+e.target.value)}
-                  title={`Pixel threshold: ${traceThreshold}% — lower = tighter (dark pixels only), higher = looser (includes lighter pixels)`} />
-                <span style={{ color:'#00ccff', minWidth:24 }}>{traceThreshold}%</span>
-                <span style={{ color:'#00ccff' }}>Smooth</span>
-                <input type="range" min={1} max={80} value={traceSmooth} style={{ width:80, accentColor:'#00aacc' }}
-                  onChange={e => setTraceSmooth(+e.target.value)}
-                  title="Smooth — left = tight pixel-hugging outline (may staircase), right = smoother curves with more simplification" />
-                <span style={{ color:'#00ccff' }}>Arc Fit</span>
-                <input type="range" min={0} max={100} value={traceArcFit} style={{ width:90, accentColor:'#00aacc' }}
-                  onChange={e => setTraceArcFit(+e.target.value)}
-                  title={traceArcFit === 0 ? 'Arc Fit: off — straight lines only' : `Arc Fit: ${traceArcFit}% — arc tolerance ${(0.15 + traceArcFit/100*1.35).toFixed(2)} mm`} />
-                <span style={{ color:'#00ccff', minWidth:20 }}>{traceArcFit === 0 ? 'off' : traceArcFit}</span>
-                </>}
+                <span>Width</span>
+                <RefWidth mm={(refImage.mmPerPixel || 0.1) * (refImageElRef.current?.naturalWidth || 1)} isInch={isInch}
+                  onChange={mm => dispatch({ type:'UPDATE_REF_IMAGE', payload:{ mmPerPixel: mm / (refImageElRef.current?.naturalWidth || 1) } })} />
               </span>
             </>}
           </>}
@@ -1167,7 +1145,25 @@ export default function App() {
           </div>
           {cadMode && <CADToolsPanel />}
         </div>
-        <div style={S.canvas}>{view3d && !cadMode ? <ThreeCanvas /> : <CAMCanvas tracePreview={tracePreview} />}</div>
+        <div style={S.canvas}>{view3d && !cadMode ? <ThreeCanvas /> : <CAMCanvas tracePreview={tracePreview} />}
+          {cadMode && traceOn && refImage && <div data-trace-bar="1" style={{ position:'absolute', left:8, top:8, zIndex:6, display:'flex', flexWrap:'wrap', gap:8, alignItems:'center', maxWidth:'calc(100% - 160px)', padding:'6px 10px', background:'rgba(14,20,40,0.94)', border:'1px solid #00809a', borderRadius:5, fontSize:11 }}>
+                <span style={{ color:'#00ccff' }}>Threshold</span>
+                <input type="range" min={5} max={95} value={Math.round((tracePreview?.threshold ?? 0.5) * 100)} style={{ width:90, accentColor:'#00aacc' }}
+                  onChange={e => setTraceThreshold(+e.target.value)}
+                  title="How dark counts as part of the shape. Lower = thinner shapes, higher = fatter" />
+                <button style={{ ...S.tbBtn, padding:'2px 6px', ...(traceThreshold == null ? { borderColor:'#00aacc', color:'#00ccff' } : {}) }} title="Let the app find the best split between dark and light" onClick={() => setTraceThreshold(null)}>Auto</button>
+                <span style={{ color:'#00ccff' }}>Smooth</span>
+                <input type="range" min={0} max={100} value={traceSmooth} style={{ width:80, accentColor:'#00aacc' }}
+                  onChange={e => setTraceSmooth(+e.target.value)}
+                  title="Left follows every wiggle. Right irons out rough edges and uses fewer, longer arcs" />
+                <span style={{ color:'#00ccff' }}>Ignore specks</span>
+                <input type="range" min={2} max={300} value={traceSpeck} style={{ width:70, accentColor:'#00aacc' }}
+                  onChange={e => setTraceSpeck(+e.target.value)}
+                  title={`Leaves out anything smaller than ${traceSpeck} pixels`} />
+                <span style={{ color: tracePreview?.error ? '#ff8866' : '#00ccff' }}>{tracePreview?.error ? `Could not trace: ${tracePreview.error}` : tracePreview ? `${tracePreview.outlines.length} outlines` : ''}</span>
+                <button style={{ ...S.tbBtn, background:'#1c4a2c', borderColor:'#4a9a5a', color:'#aaffbb' }} title="Add these outlines to the drawing" onClick={runAutoTrace}>✓ Apply Trace</button>
+          </div>}
+        </div>
         <div style={S.rightPanel}>
           <div style={S.tabBar}>
             {cadMode && <div style={S.tab(activePanelTab === 'props')} onClick={() => dispatch({ type: 'SET_PANEL_TAB', payload: 'props' })}>Props</div>}

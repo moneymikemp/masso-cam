@@ -1,323 +1,240 @@
-// Marching-squares auto-trace: converts a reference image to polyline entities.
-// Also exports fitArcsToChain() which post-processes vertex chains into line/arc segments.
+// Image trace: a picture's dark/light edges → closed outlines of lines and arcs.
+//
+//  1. Grey levels, lightly blurred. The edge is where the grey crosses the
+//     threshold, found between pixels: soft edge pixels say where it really is.
+//  2. Follow each edge all the way round. Every loop closes, also at the picture's rim.
+//  3. Find the sharp corners and put back the point the blur rounded off.
+//  4. Between corners, the fewest lines and arcs that stay within tolerance. Each
+//     starts exactly where the last ended, so an outline is one closed polyline.
+//
+// Works in pixels with Y up, scaled to mm at the very end.
 
-// ── Kasa least-squares circle fit ────────────────────────────────────────────
+const hyp = Math.hypot;
 
-function solve3x3(A, b) {
-  const M = A.map((row, i) => [...row, b[i]]);
-  for (let col = 0; col < 3; col++) {
-    let maxRow = col;
-    for (let row = col + 1; row < 3; row++) if (Math.abs(M[row][col]) > Math.abs(M[maxRow][col])) maxRow = row;
-    [M[col], M[maxRow]] = [M[maxRow], M[col]];
-    if (Math.abs(M[col][col]) < 1e-12) return null;
-    for (let row = col + 1; row < 3; row++) {
-      const f = M[row][col] / M[col][col];
-      for (let j = col; j <= 3; j++) M[row][j] -= f * M[col][j];
+function blur(src, w, h, sigma) {
+  const r = Math.max(1, Math.ceil(sigma * 2.5)), k = [];
+  let sum = 0;
+  for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); sum += v; }
+  const pass = (a, dx, dy) => {
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) s += k[i + r] * a[Math.max(0, Math.min(h - 1, y + i * dy)) * w + Math.max(0, Math.min(w - 1, x + i * dx))];
+      out[y * w + x] = s / sum;
+    }
+    return out;
+  };
+  return pass(pass(src, 1, 0), 0, 1);
+}
+
+/** The grey level (0..1) that best splits a picture into dark and light (Otsu). */
+export function autoThreshold(gray) {
+  const hist = new Float64Array(256);
+  for (const v of gray) hist[Math.max(0, Math.min(255, Math.round(v * 255)))]++;
+  let all = 0;
+  for (let i = 0; i < 256; i++) all += i * hist[i];
+  let n0 = 0, s0 = 0, best = -1, from = 128, to = 128;
+  for (let i = 0; i < 255; i++) {
+    n0 += hist[i]; s0 += i * hist[i];
+    const n1 = gray.length - n0;
+    if (!n0 || !n1) continue;
+    const d = s0 / n0 - (all - s0) / n1, v = n0 * n1 * d * d;
+    if (v > best * (1 + 1e-9)) { best = v; from = to = i; } else if (v >= best * (1 - 1e-9)) to = i; // flat top: take its middle
+  }
+  return Math.max(0.05, Math.min(0.95, (from + to + 1) / 2 / 255));
+}
+
+// Closed loops where the grey crosses `iso`.
+function edgeLoops(g, w, h, iso) {
+  const next = new Map(), at = new Map();
+  const cross = (a, b) => Math.max(0.001, Math.min(0.999, (iso - a) / (b - a)));
+  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+    const i = y * w + x, a = g[i], b = g[i + 1], c = g[i + w + 1], d = g[i + w];
+    const code = (a < iso ? 8 : 0) | (b < iso ? 4 : 0) | (c < iso ? 2 : 0) | (d < iso ? 1 : 0);
+    if (code === 0 || code === 15) continue;
+    // Edges of the cell: top, right, bottom, left. Each crossing has one id shared by both cells.
+    const id = [2 * i, 2 * (i + 1) + 1, 2 * (i + w), 2 * i + 1];
+    const put = e => { if (!at.has(id[e])) at.set(id[e], e === 0 ? { x: x + cross(a, b), y } : e === 1 ? { x: x + 1, y: y + cross(b, c) } : e === 2 ? { x: x + cross(d, c), y: y + 1 } : { x, y: y + cross(a, d) }); };
+    const go = (e, f) => { put(e); put(f); next.set(id[e], id[f]); }; // dark stays on the same side
+    const mid = (a + b + c + d) / 4 < iso;
+    switch (code) {
+      case 1: go(3, 2); break; case 2: go(2, 1); break; case 3: go(3, 1); break; case 4: go(1, 0); break;
+      case 5: if (mid) { go(3, 0); go(1, 2); } else { go(3, 2); go(1, 0); } break;
+      case 6: go(2, 0); break; case 7: go(3, 0); break; case 8: go(0, 3); break; case 9: go(0, 2); break;
+      case 10: if (mid) { go(0, 1); go(2, 3); } else { go(0, 3); go(2, 1); } break;
+      case 11: go(0, 1); break; case 12: go(1, 3); break; case 13: go(1, 2); break; default: go(2, 3);
     }
   }
-  const x = [0, 0, 0];
-  for (let i = 2; i >= 0; i--) {
-    x[i] = M[i][3];
-    for (let j = i + 1; j < 3; j++) x[i] -= M[i][j] * x[j];
-    x[i] /= M[i][i];
+  const loops = [];
+  for (const start of [...next.keys()]) {
+    if (!next.has(start)) continue;
+    const loop = [];
+    let k = start;
+    while (next.has(k)) { const n = next.get(k); next.delete(k); loop.push(at.get(k)); k = n; }
+    if (loop.length > 3) loops.push(loop);
   }
-  return x;
+  return loops;
 }
 
-function fitCircleLS(pts) {
-  const n = pts.length;
-  if (n < 3) return null;
-  let sxx=0, sxy=0, sx=0, syy=0, sy=0;
-  let sx3=0, sxy2=0, sx2y=0, sy3=0;
-  for (const { x, y } of pts) {
-    const x2 = x*x, y2 = y*y;
-    sxx+=x2; sxy+=x*y; sx+=x; syy+=y2; sy+=y;
-    sx3+=x2*x; sxy2+=x*y2; sx2y+=x2*y; sy3+=y2*y;
-  }
-  const sol = solve3x3([[sxx,sxy,sx],[sxy,syy,sy],[sx,sy,n]], [sx3+sxy2, sx2y+sy3, sxx+syy]);
-  if (!sol) return null;
-  const [B, C, D] = sol;
-  const cx = B/2, cy = C/2;
-  const r2 = cx*cx + cy*cy + D;
-  if (r2 <= 0) return null;
-  const r = Math.sqrt(r2);
-  let rms = 0;
-  for (const { x, y } of pts) { const d = Math.hypot(x-cx, y-cy) - r; rms += d*d; }
-  return { cx, cy, r, residual: Math.sqrt(rms / n) };
-}
+const areaOf = p => { let s = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) s += p[j].x * p[i].y - p[i].x * p[j].y; return s / 2; };
 
-// Unwrap atan2 angles so consecutive values differ by at most π (handles 0/2π crossings).
-function unwrapAngles(angles) {
-  const out = [angles[0]];
-  for (let k = 1; k < angles.length; k++) {
-    let diff = angles[k] - out[k - 1];
-    while (diff >  Math.PI) diff -= 2 * Math.PI;
-    while (diff < -Math.PI) diff += 2 * Math.PI;
-    out.push(out[k - 1] + diff);
+// Evenly spaced points round a loop.
+function resample(loop, step) {
+  let len = 0;
+  const cum = [0], n = loop.length;
+  for (let i = 0; i < n; i++) { const a = loop[i], b = loop[(i + 1) % n]; len += hyp(b.x - a.x, b.y - a.y); cum.push(len); }
+  const m = Math.max(8, Math.round(len / step)), out = [];
+  for (let k = 0, i = 0; k < m; k++) {
+    const s = len * k / m;
+    while (i < n - 1 && cum[i + 1] <= s) i++;
+    const a = loop[i], b = loop[(i + 1) % n], t = (s - cum[i]) / (cum[i + 1] - cum[i] || 1);
+    out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
   }
   return out;
 }
 
-// Convert an array of {x,y} vertices (world mm) into a mix of line and arc segments.
-// arcTolerance: max RMS deviation (mm) from a fitted circle to consider the segment an arc.
-// minArcDeg: minimum arc span in degrees to emit an arc entity (avoids trivial arcs).
-export function fitArcsToChain(vertices, arcTolerance = 1.0, minArcDeg = 15, { maxWindow = 14, maxSpanDeg = 150 } = {}) {
-  const n = vertices.length;
-  if (n < 2) return [];
-  const result = [];
-  const MAX_WINDOW  = maxWindow;
-  const MAX_SPAN_DEG = maxSpanDeg;
-  let i = 0;
-
-  while (i < n - 1) {
-    let arcEmitted = false;
-
-    if (i + 3 < n) {
-      // Need >=4 points — 3 always define a circle, so residual is meaningless with exactly 3
-      const initFit = fitCircleLS(vertices.slice(i, i + 4));
-      if (initFit && initFit.residual < arcTolerance) {
-        let arcEnd = i + 3;
-        let bestFit = initFit;
-        while (arcEnd + 1 < n && (arcEnd - i) < MAX_WINDOW) {
-          const extFit = fitCircleLS(vertices.slice(i, arcEnd + 2));
-          if (!extFit || extFit.residual >= arcTolerance) break;
-          bestFit = extFit;
-          arcEnd++;
-        }
-
-        // Phase-unwrap the angle of each vertex around the fitted center.
-        // This reliably gives the true CW/CCW direction and span without
-        // the midpoint heuristic that misfires on near-full-circle windows.
-        const rawAngles = [];
-        for (let k = i; k <= arcEnd; k++) {
-          rawAngles.push(Math.atan2(vertices[k].y - bestFit.cy, vertices[k].x - bestFit.cx));
-        }
-        const unwrapped = unwrapAngles(rawAngles);
-        const totalAngle = unwrapped[unwrapped.length - 1] - unwrapped[0]; // + = CCW, - = CW
-        const spanDeg = Math.abs(totalAngle) * 180 / Math.PI;
-
-        // Reject if the angular sequence reverses direction (3 deg slack per step)
-        const dir = totalAngle >= 0 ? 1 : -1;
-        const isMonotone = unwrapped.every((v, idx) =>
-          idx === 0 || dir * (v - unwrapped[idx - 1]) >= -0.052);
-
-        if (isMonotone && spanDeg >= minArcDeg && spanDeg <= MAX_SPAN_DEG) {
-          // Verify the arc actually passes near the geometric midpoint of the data.
-          // If it doesn't, the fitted circle is concave-side-up and the arc would
-          // cut through the interior of the shape instead of following the boundary.
-          const midAngle = rawAngles[0] + totalAngle / 2;
-          const arcMidX  = bestFit.cx + bestFit.r * Math.cos(midAngle);
-          const arcMidY  = bestFit.cy + bestFit.r * Math.sin(midAngle);
-          const midIdx   = Math.round((i + arcEnd) / 2);
-          const midDist  = Math.hypot(vertices[midIdx].x - arcMidX, vertices[midIdx].y - arcMidY);
-
-          if (midDist <= arcTolerance * 4) {
-            let startAngle, endAngle;
-            if (totalAngle >= 0) {
-              startAngle = rawAngles[0];
-              endAngle   = startAngle + totalAngle;
-            } else {
-              // CW arc — flip to CCW representation (swap and ensure endAngle > startAngle)
-              startAngle = rawAngles[rawAngles.length - 1];
-              endAngle   = rawAngles[0];
-              while (endAngle < startAngle) endAngle += 2 * Math.PI;
-            }
-            result.push({ type: 'arc', center: { x: bestFit.cx, y: bestFit.cy }, radius: bestFit.r, startAngle, endAngle });
-            i = arcEnd;
-            arcEmitted = true;
-          }
-        }
-      }
-    }
-
-    if (!arcEmitted) {
-      result.push({ type: 'line', start: vertices[i], end: vertices[i + 1] });
-      i++;
-    }
-  }
-
-  // Snap consecutive arc/line junction endpoints to close tiny fitting-residual gaps.
-  // Only snaps when the gap is small and the angle adjustment is small, to avoid
-  // creating near-full-circle arcs when the unwrapped angle crosses a 2π boundary.
-  for (let k = 0; k < result.length - 1; k++) {
-    const curr = result[k], next = result[k + 1];
-    if (curr.type === 'line' && next.type === 'line') continue;
-    const currEnd  = curr.type === 'line'
-      ? curr.end
-      : { x: curr.center.x + curr.radius * Math.cos(curr.endAngle),   y: curr.center.y + curr.radius * Math.sin(curr.endAngle) };
-    const nextStart = next.type === 'line'
-      ? next.start
-      : { x: next.center.x + next.radius * Math.cos(next.startAngle), y: next.center.y + next.radius * Math.sin(next.startAngle) };
-    const gapDist = Math.hypot(currEnd.x - nextStart.x, currEnd.y - nextStart.y);
-    if (gapDist > arcTolerance * 3) continue; // skip large gaps — fitting error, not rounding
-    const jx = (currEnd.x + nextStart.x) / 2, jy = (currEnd.y + nextStart.y) / 2;
-    if (curr.type === 'arc') {
-      let ea = Math.atan2(jy - curr.center.y, jx - curr.center.x);
-      while (ea <= curr.startAngle) ea += 2 * Math.PI;
-      if (Math.abs(ea - curr.endAngle) < 0.12) result[k] = { ...curr, endAngle: ea }; // <~7° only
-    } else {
-      result[k] = { ...curr, end: { x: jx, y: jy } };
-    }
-    if (next.type === 'arc') {
-      let sa = Math.atan2(jy - next.center.y, jx - next.center.x);
-      // Normalize sa to be within π of the original startAngle to avoid wrapping artifacts
-      while (sa < next.startAngle - Math.PI) sa += 2 * Math.PI;
-      while (sa > next.startAngle + Math.PI) sa -= 2 * Math.PI;
-      if (Math.abs(sa - next.startAngle) < 0.12) result[k + 1] = { ...next, startAngle: sa };
-    } else {
-      result[k + 1] = { ...next, start: { x: jx, y: jy } };
-    }
-  }
-
-  return result;
+// Straight line through some points: { x, y, ux, uy }, pointing from first to last.
+function lineThrough(pts) {
+  let x = 0, y = 0, xx = 0, xy = 0, yy = 0;
+  for (const p of pts) { x += p.x; y += p.y; }
+  x /= pts.length; y /= pts.length;
+  for (const p of pts) { xx += (p.x - x) ** 2; xy += (p.x - x) * (p.y - y); yy += (p.y - y) ** 2; }
+  const t = Math.atan2(2 * xy, xx - yy) / 2, f = pts[0], l = pts[pts.length - 1];
+  let ux = Math.cos(t), uy = Math.sin(t);
+  if (ux * (l.x - f.x) + uy * (l.y - f.y) < 0) { ux = -ux; uy = -uy; }
+  return { x, y, ux, uy };
 }
 
-// Weighted moving-average smooth: blurs pixel-grid staircase artifacts before RDP.
-// Endpoints are held fixed so chain start/end don't drift.
-function smoothChain(pts, passes = 3) {
-  let cur = pts;
-  for (let p = 0; p < passes; p++) {
-    const out = [cur[0]];
-    for (let i = 1; i < cur.length - 1; i++) {
-      out.push({
-        x: (cur[i - 1].x + cur[i].x * 2 + cur[i + 1].x) / 4,
-        y: (cur[i - 1].y + cur[i].y * 2 + cur[i + 1].y) / 4,
-      });
-    }
-    out.push(cur[cur.length - 1]);
-    cur = out;
+// Sharp corners of a loop: [{ i, x, y }], x/y being the true point of the corner.
+function findCorners(p, step, sigma, minTurn) {
+  const n = p.length, gap = Math.max(1, Math.round((0.5 + 0.7 * sigma) / step)), arm = gap + Math.max(3, Math.round(2 / step)); // short arms: square ends only a few pixels wide have two corners
+  if (n < arm * 3) return [];
+  const at = i => p[((i % n) + n) % n], sides = [];
+  for (let i = 0; i < n; i++) {
+    const a = [], b = [];
+    for (let k = arm; k >= gap; k--) a.push(at(i - k));
+    for (let k = gap; k <= arm; k++) b.push(at(i + k));
+    const A = lineThrough(a), B = lineThrough(b);
+    sides.push({ A, B, turn: Math.abs(Math.atan2(A.ux * B.uy - A.uy * B.ux, A.ux * B.ux + A.uy * B.uy)) });
   }
-  return cur;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const s = sides[i];
+    if (s.turn < minTurn) continue;
+    let top = true;
+    for (let k = 1; k <= gap + 2 && top; k++) if (sides[(i + k) % n].turn > s.turn || sides[(i - k + n) % n].turn >= s.turn) top = false;
+    if (!top) continue;
+    const { A, B } = s, d = A.ux * B.uy - A.uy * B.ux;
+    let q = p[i];
+    if (Math.abs(d) > 0.15) {
+      const t = ((B.x - A.x) * B.uy - (B.y - A.y) * B.ux) / d, c = { x: A.x + A.ux * t, y: A.y + A.uy * t };
+      // The blur can only have rounded off so much; farther out it is not a corner at all.
+      if (hyp(c.x - q.x, c.y - q.y) < 0.4 + hyp(sigma, 0.3) / Math.max(0.25, Math.cos(s.turn / 2))) q = c;
+    }
+    out.push({ i, x: q.x, y: q.y });
+  }
+  return out;
 }
 
-// Edge midpoints in cell-local coords (x: 0=left 1=right, y: 0=top 1=bottom)
-const EDGE_MID = [[0.5,0],[1,0.5],[0.5,1],[0,0.5]];
-
-// Marching squares lookup: idx = (TL<<3)|(TR<<2)|(BR<<1)|BL
-// Each entry is a list of [e1,e2] pairs indicating which edge midpoints to connect.
-const MS_SEGS = [
-  [],              // 0  0000
-  [[2, 3]],        // 1  0001 BL
-  [[1, 2]],        // 2  0010 BR
-  [[1, 3]],        // 3  0011 BR,BL
-  [[0, 1]],        // 4  0100 TR
-  [[0, 1],[2, 3]], // 5  0101 TR,BL saddle
-  [[0, 2]],        // 6  0110 TR,BR
-  [[0, 3]],        // 7  0111 TR,BR,BL
-  [[0, 3]],        // 8  1000 TL
-  [[0, 2]],        // 9  1001 TL,BL
-  [[0, 3],[1, 2]], // 10 1010 TL,BR saddle
-  [[0, 1]],        // 11 1011 TL,BR,BL
-  [[1, 3]],        // 12 1100 TL,TR
-  [[1, 2]],        // 13 1101 TL,TR,BL
-  [[2, 3]],        // 14 1110 TL,TR,BR
-  [],              // 15 1111
-];
-
-function rdp(pts, tol) {
-  if (pts.length < 3) return pts;
-  const s = pts[0], e = pts[pts.length - 1];
-  const dx = e.x - s.x, dy = e.y - s.y, len = Math.hypot(dx, dy);
-  let maxDist = 0, maxIdx = 0;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const d = len < 1e-9
-      ? Math.hypot(pts[i].x - s.x, pts[i].y - s.y)
-      : Math.abs((pts[i].x - s.x) * dy - (pts[i].y - s.y) * dx) / len;
-    if (d > maxDist) { maxDist = d; maxIdx = i; }
+// Best line or arc from pts[i] to pts[j]: { bulge, err }, or null when outside tol.
+function joinOf(pts, i, j, tol) {
+  const a = pts[i], b = pts[j], c = hyp(b.x - a.x, b.y - a.y) / 2;
+  if (j - i < 2) return { bulge: 0, err: 0 };
+  if (c < 1e-6) return null;
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, ux = (b.x - a.x) / 2 / c, uy = (b.y - a.y) / 2 / c;
+  const every = Math.max(1, Math.floor((j - i) / 40)), q = [];
+  let far = 0, sy = 0, num = 0, den = 0, out = 0;
+  for (let k = i + 1; k < j; k += every) {
+    const dx = pts[k].x - mx, dy = pts[k].y - my, x = dx * ux + dy * uy, y = dy * ux - dx * uy;
+    q.push([x, y]); far = Math.max(far, Math.abs(y)); out = Math.max(out, Math.abs(x) - c);
+    sy += y; num += y * (x * x + y * y - c * c); den += y * y;
   }
-  if (maxDist > tol) {
-    const L = rdp(pts.slice(0, maxIdx + 1), tol);
-    const R = rdp(pts.slice(maxIdx), tol);
-    return [...L.slice(0, -1), ...R];
-  }
-  return [s, e];
+  if (far <= tol * 0.7 && out < tol) return { bulge: 0, err: far / tol };
+  if (!(den > 0)) return null;
+  const k = num / den / 2, r = hyp(c, k), side = Math.sign(sy) || 1, sag = k + side * r; // height of the arc's middle over the chord
+  if (Math.abs(sag) > c * 0.95) return null; // always under half a circle: safe on any controller
+  let err = 0;
+  for (const [x, y] of q) { err = Math.max(err, Math.abs(hyp(x, y - k) - r), y * side < -tol ? Infinity : 0); if (err > tol) return null; }
+  return { bulge: -sag / c, err: err / tol };
 }
 
-export function traceImage(imgEl, refImage, threshold = 0.5, simplifyTolerance = 1.5) {
-  const MAX_DIM = 1200;
-  const sd = Math.min(1, MAX_DIM / Math.max(imgEl.naturalWidth || 1, imgEl.naturalHeight || 1));
-  const pw = Math.max(2, Math.round(imgEl.naturalWidth * sd));
-  const ph = Math.max(2, Math.round(imgEl.naturalHeight * sd));
-
-  const oc = document.createElement('canvas');
-  oc.width = pw; oc.height = ph;
-  const ctx = oc.getContext('2d');
-  ctx.drawImage(imgEl, 0, 0, pw, ph);
-  const { data } = ctx.getImageData(0, 0, pw, ph);
-
-  const binary = new Uint8Array(pw * ph);
-  for (let i = 0; i < pw * ph; i++) {
-    const lum = (data[i*4]*0.299 + data[i*4+1]*0.587 + data[i*4+2]*0.114) / 255;
-    binary[i] = lum < threshold ? 1 : 0;
+// The cheapest chain of lines and arcs through an open run of points.
+function fitRun(pts, tol, hop) {
+  const at = [];
+  for (let i = 0; i < pts.length - 1; i += hop) at.push(i);
+  if (at.length > 1 && pts.length - 1 - at[at.length - 1] < hop / 2) at.pop();
+  at.push(pts.length - 1);
+  const m = at.length, cost = new Array(m).fill(Infinity), from = new Array(m), how = new Array(m);
+  cost[0] = 0;
+  for (let s = 0; s < m - 1; s++) for (let e = s + 1, miss = 0; e < m && miss < 6; e++) {
+    const f = joinOf(pts, at[s], at[e], tol);
+    if (!f) { miss++; continue; }
+    miss = 0;
+    const c = cost[s] + (f.bulge ? 1.1 : 1) + 0.6 * f.err * f.err;
+    if (c < cost[e]) { cost[e] = c; from[e] = s; how[e] = f.bulge; }
   }
+  const out = [];
+  for (let e = m - 1; e > 0; e = from[e]) out.push({ x: pts[at[from[e]]].x, y: pts[at[from[e]]].y, bulge: how[e] });
+  return out.reverse(); // vertices with the bulge of the piece that follows; the end point is left to the next run
+}
 
-  // Generate marching-squares segments (pixel coords)
-  const segs = [];
-  for (let y = 0; y < ph - 1; y++) {
-    for (let x = 0; x < pw - 1; x++) {
-      const TL = binary[y * pw + x];
-      const TR = binary[y * pw + x + 1];
-      const BR = binary[(y+1) * pw + x + 1];
-      const BL = binary[(y+1) * pw + x];
-      const idx = (TL<<3)|(TR<<2)|(BR<<1)|BL;
-      for (const [e1, e2] of MS_SEGS[idx]) {
-        segs.push({ x1: x+EDGE_MID[e1][0], y1: y+EDGE_MID[e1][1], x2: x+EDGE_MID[e2][0], y2: y+EDGE_MID[e2][1] });
-      }
-    }
+/**
+ * gray: w*h levels, 0 black .. 1 white. Returns closed outlines in pixels, Y up:
+ * [{ vertices: [{ x, y, bulge }], area }].
+ *   threshold  0..1, null = automatic
+ *   smooth     0..1, how much roughness to iron out
+ *   speck      ignore anything smaller than this many pixels
+ */
+export function traceGray(gray, w, h, { threshold = null, smooth = 0.25, speck = 12 } = {}) {
+  const iso = threshold ?? autoThreshold(gray), sigma = 0.5 + smooth * 1.2, tol = 0.22 + smooth * 0.8;
+  // A rim of background all round, so a shape that runs off the picture still closes.
+  let dark = 0, count = 0;
+  for (let x = 0; x < w; x++) for (const y of [0, h - 1]) { count++; if (gray[y * w + x] < iso) dark++; }
+  for (let y = 0; y < h; y++) for (const x of [0, w - 1]) { count++; if (gray[y * w + x] < iso) dark++; }
+  const back = dark * 2 > count ? 0 : 1, rim = 3, W = w + 2 * rim, H = h + 2 * rim;
+  const big = new Float32Array(W * H).fill(back);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) big[(y + rim) * W + x + rim] = gray[y * w + x];
+
+  const out = [], step = 0.5;
+  for (const raw of edgeLoops(blur(big, W, H, sigma), W, H, iso)) {
+    const loop = raw.map(q => ({ x: q.x - rim + 0.5, y: h - (q.y - rim + 0.5) })); // pixel centers are at .5
+    const area = Math.abs(areaOf(loop));
+    if (area < Math.max(2, speck)) continue;
+    const p = resample(loop, step), n = p.length, corners = findCorners(p, step, sigma, 42 * Math.PI / 180);
+    const cut = Math.round((0.4 + sigma) / step), vertices = [];
+    const runs = [];
+    if (!corners.length) runs.push([...p, p[0]]);
+    else corners.forEach((c, k) => {
+      const d = corners[(k + 1) % corners.length], len = (d.i - c.i + n) % n || n, run = [{ x: c.x, y: c.y }];
+      for (let s = cut; s <= len - cut; s++) run.push(p[(c.i + s) % n]); // skip what the blur rounded off
+      run.push({ x: d.x, y: d.y });
+      runs.push(run);
+    });
+    for (const run of runs) vertices.push(...fitRun(run, tol, 2));
+    if (vertices.length < 2) continue;
+    out.push({ vertices, area });
   }
-  if (!segs.length) return [];
+  return out;
+}
 
-  // Build endpoint adjacency map for chain connection
-  const PREC = 100;
-  const key = (x, y) => `${Math.round(x*PREC)},${Math.round(y*PREC)}`;
-  const adjMap = new Map(); // endpoint key → [{idx, thisEnd: 0=start 1=end}]
-  for (let i = 0; i < segs.length; i++) {
-    const k1 = key(segs[i].x1, segs[i].y1);
-    const k2 = key(segs[i].x2, segs[i].y2);
-    if (!adjMap.has(k1)) adjMap.set(k1, []);
-    if (!adjMap.has(k2)) adjMap.set(k2, []);
-    adjMap.get(k1).push({ idx: i, thisEnd: 0 });
-    adjMap.get(k2).push({ idx: i, thisEnd: 1 });
-  }
+/** An image's grey levels, see-through parts counting as white paper. */
+export function imageGray(img, maxDim = 1600) {
+  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const w = Math.max(2, Math.round(img.naturalWidth * scale)), h = Math.max(2, Math.round(img.naturalHeight * scale));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+  const { data } = ctx.getImageData(0, 0, w, h), gray = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) gray[i] = (data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114) / 255;
+  return { gray, w, h, scale };
+}
 
-  const used = new Uint8Array(segs.length);
-  const chains = [];
-
-  for (let i = 0; i < segs.length; i++) {
-    if (used[i]) continue;
-    used[i] = 1;
-    const s = segs[i];
-    const chain = [{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }];
-
-    let ext = true;
-    while (ext) {
-      ext = false;
-      const last = chain[chain.length - 1];
-      const k = key(last.x, last.y);
-      for (const { idx, thisEnd } of (adjMap.get(k) || [])) {
-        if (used[idx]) continue;
-        used[idx] = 1;
-        chain.push(thisEnd === 0 ? { x: segs[idx].x2, y: segs[idx].y2 } : { x: segs[idx].x1, y: segs[idx].y1 });
-        ext = true;
-        break;
-      }
-    }
-
-    if (chain.length >= 3) chains.push(chain);
-  }
-
-  // Scale to world coords and simplify
-  const mmPP = (refImage.mmPerPixel || 0.1) / sd;
-  const ox = refImage.x || 0;
-  const oy = refImage.y || 0;
-  const result = [];
-  for (const chain of chains) {
-    const simplified = rdp(smoothChain(chain, 2), simplifyTolerance);
-    if (simplified.length < 2) continue;
-    result.push(simplified.map(pt => ({
-      x: ox + pt.x * mmPP,
-      y: oy + (ph - pt.y) * mmPP,
-    })));
-  }
-  return result;
+/** Outlines in mm where the reference image lies: [{ vertices, area (mm²) }]. */
+export function placeTrace(outlines, scale, refImage) {
+  const k = (refImage.mmPerPixel || 0.1) / scale, ox = refImage.x || 0, oy = refImage.y || 0;
+  return outlines.map(o => ({ area: o.area * k * k, vertices: o.vertices.map(v => ({ x: ox + v.x * k, y: oy + v.y * k, bulge: v.bulge })) }));
 }

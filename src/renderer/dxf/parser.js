@@ -482,7 +482,7 @@ export function polylineToPoints(vertices, closed) {
     // true arc tangent so corner detection can use it instead of the short chord.
     const prevI = (i - 1 + vertices.length) % vertices.length;
     const prevV = vertices[prevI];
-    const hasPrevBulge = !SKIP_BULGE && prevV.bulge !== 0 && (i > 0 || closed);
+    const hasPrevBulge = !SKIP_BULGE && !!prevV.bulge && (i > 0 || closed);
     if (hasPrevBulge) {
       const { cx, cy } = _bulgeCenter(prevV, v, prevV.bulge);
       const t = _arcTangent(cx, cy, v.x, v.y, prevV.bulge > 0);
@@ -494,7 +494,7 @@ export function polylineToPoints(vertices, closed) {
     // Include the last vertex's bulge when the polyline is closed — it creates
     // the arc that connects the last vertex back to vertex[0].
     const hasNext = i < vertices.length - 1 || closed;
-    if (!SKIP_BULGE && v.bulge !== 0 && hasNext) {
+    if (!SKIP_BULGE && !!v.bulge && hasNext) {
       const next = vertices[(i + 1) % vertices.length];
 
       // Attach the true outgoing arc tangent at v so corner detection works at
@@ -521,7 +521,7 @@ function _bulgeCenter(p1, p2, bulge) {
   const dx = p2.x - p1.x, dy = p2.y - p1.y;
   const perpX = -dy / dist, perpY = dx / dist;
   const d    = Math.sqrt(Math.max(0, r * r - (dist / 2) * (dist / 2)));
-  const sign = bulge > 0 ? 1 : -1;
+  const sign = (bulge > 0 ? 1 : -1) * (Math.abs(bulge) > 1 ? -1 : 1); // past half a circle the center is on the arc's own side
   return { cx: midX + sign * d * perpX, cy: midY + sign * d * perpY };
 }
 
@@ -548,7 +548,7 @@ function bulgeToPts(p1, p2, bulge) {
   const d    = Math.sqrt(Math.max(0, r * r - (dist / 2) * (dist / 2)));
   // Positive bulge: center is on the LEFT of the chord (CCW arc sweeps toward it)
   // Negative bulge: center is on the RIGHT of the chord (CW arc sweeps away from it)
-  const sign = bulge > 0 ? 1 : -1;
+  const sign = (bulge > 0 ? 1 : -1) * (Math.abs(bulge) > 1 ? -1 : 1); // past half a circle the center is on the arc's own side
   const cx   = midX + sign * d * perpX;
   const cy   = midY + sign * d * perpY;
   const startAngle = Math.atan2(p1.y - cy, p1.x - cx);
