@@ -1211,7 +1211,7 @@ function endmillPasses({ centersFor, foot, floor, depth, topZ, safeZ, climb, war
     const passes = ringPasses(done.length ? centersNear(centers, insetRegion(subtractRegion(reachable, done), 0.02), r) : centers, r * 2 * 0.45, climb);
     const step = (pass.depthPerPass ?? (pass.diameter || dia)) || depth;
     if (Math.min(step, depth) > r * 2 * 5) warnings.push(`${name}: ${(Math.min(step, depth) / 25.4).toFixed(3)}in in one pass is ${(Math.min(step, depth) / r / 2).toFixed(1)} times the width of this bit. Set a smaller Depth/Pass if it is too much for it.`);
-    emitPasses(moves, passes, centers, { levels: buildZPasses(topZ, depth, step), topZ, safeZ, feed: pass.feed || prevDia, plunge: pass.plunge || 300, toolR: r, entry: pass.leadInStyle === 'helical' ? 'helical' : pass.leadInStyle || 'plunge', helixR: pass.leadInArcRadius || r * 0.5 });
+    emitPasses(moves, passes, centers, { levels: buildZPasses(topZ, depth, step), topZ, safeZ, feed: pass.feed || prevDia, plunge: pass.plunge || 300, toolR: r, entry: pass.leadInStyle === 'helical' ? 'helical' : pass.leadInStyle || 'plunge', helixR: pass.leadInArcRadius || r * 0.5, open: covered.length ? insetRegion(covered, r + 0.02) : [] });
     if (!moves.length && covered.length) return; // the bigger tool got it all
     if (!moves.length) { warnings.push(`${name}: nothing to cut (too narrow for ⌀${(r * 2).toFixed(2)}mm, or already cleared)`); return; }
     covered = covered.length ? toUnion(covered, reachable) : reachable;

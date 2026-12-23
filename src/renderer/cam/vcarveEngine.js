@@ -24,6 +24,7 @@
 
 import Delaunator from 'delaunator';
 import ClipperLib from 'clipper-lib';
+import { neighbours, startable, containsTest } from './clearing';
 
 const MISS_TOL = 0.01;      // mm of outline a dropped branch may leave uncut
 const CORNER_DEG = 8;       // turn that counts as a corner a branch can run out to
@@ -489,6 +490,9 @@ export function routeGraph(nodes, maxBacktrack, tol) {
   return cuts;
 }
 
+const SLIDE = 12; // mm: farther than this, lifting is quicker
+const least = list => list.reduce((m, v) => (v < m ? v : m), Infinity);
+
 // ── Operation ────────────────────────────────────────────────────────────────
 
 /** The bit's shape and how deep it goes: maxR = center to wall at full depth. */
@@ -521,11 +525,13 @@ export function vcarveLoops(loops0, p, own = null) {
   const zAt = r => topZ - Math.max(0, Math.min(depth, (r - tipR) / tan));
   const widest = nodes.reduce((m, n) => Math.max(m, n.r), 0);
   const cuts = [];
+  let ground = null; // where the bit may be at full depth
   const flatStep = own ? own.step : Math.max(0.05, p.flatStepover ?? 0.5);
 
   if (widest > maxR + 1e-6) {
     const outline = ClipperLib.Clipper.SimplifyPolygons(toPaths(loops), ClipperLib.PolyFillType.pftEvenOdd);
     const wall = inset(outline, maxR);
+    ground = inset(outline, maxR - 0.005);
     const step = flatStep;
     if (own) cuts.push(...own.rings.map(pts => ({ flat: true, pts })));
     else if (p.clearFlats ?? true) {
@@ -579,30 +585,59 @@ export function vcarveLoops(loops0, p, own = null) {
     });
     return best;
   };
-  const flats = cuts.filter(c => c.flat).map(c => c.pts);
-  while (flats.length) {
-    let pick = 0, hit = nearestOn(flats[0], at ?? flats[0][0]);
-    if (at) for (let i = 1; i < flats.length && hit.d > flatStep * 1.001; i++) {
-      const h = nearestOn(flats[i], at);
-      if (h.d <= flatStep * 1.001) { pick = i; hit = h; }
+  const flats = cuts.filter(c => c.flat).map((c, id) => {
+    const xs = c.pts.map(q => q.x), ys = c.pts.map(q => q.y);
+    return { id, pts: c.pts, closed: true, x0: least(xs), x1: -least(xs.map(v => -v)), y0: least(ys), y1: -least(ys.map(v => -v)) };
+  });
+  const near = neighbours(flats, flatStep * 1.001), order = startable(near), waiting = new Set(flats);
+  // Close by, with flat floor all the way: going across is quicker than lifting.
+  const onFloor = ground ? containsTest(ground) : () => false;
+  const across = (a, b) => {
+    const d = hyp(b.x - a.x, b.y - a.y), n = Math.max(1, Math.ceil(d / 0.1));
+    if (d > SLIDE) return false;
+    for (let i = 0; i <= n; i++) if (!onFloor(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false;
+    return true;
+  };
+  let last = null;
+  while (waiting.size) {
+    let r = null, hit = { d: Infinity };
+    if (last) for (const n of near[last.id]) if (waiting.has(flats[n])) { const h = nearestOn(flats[n].pts, at); if (h.d < hit.d) { hit = h; r = flats[n]; } }
+    const beside = hit.d <= flatStep * 1.001;
+    if (!beside) {
+      r = null; hit = { d: Infinity };
+      const from = at ?? flats[0].pts[0];
+      for (const c of waiting) {
+        if (!order.ready(c.id) || hyp(Math.max(c.x0 - from.x, 0, from.x - c.x1), Math.max(c.y0 - from.y, 0, from.y - c.y1)) >= hit.d) continue;
+        const h = nearestOn(c.pts, from);
+        if (h.d < hit.d) { hit = h; r = c; }
+      }
     }
-    const [r] = flats.splice(pick, 1);
+    waiting.delete(r); order.done(r.id); last = r;
     const s = { x: hit.x, y: hit.y };
-    const ring = [s, ...r.slice(hit.i + 1), ...r.slice(0, hit.i + 1), s];
+    const ring = [s, ...r.pts.slice(hit.i + 1), ...r.pts.slice(0, hit.i + 1), s];
     // One stepover apart: everything between is flat floor, so stay down.
-    if (at && hit.d <= flatStep * 1.001) {
+    if (at && (beside || across(at, s))) {
       for (const q of ring) moves.push({ type: 'feed', x: q.x, y: q.y, z: floor, f: feed });
       at = s;
     } else emit(ring, floor);
   }
   const rest = cuts.filter(c => !c.flat);
-  let here = at ?? { x: Infinity };
+  // Lines can be cut from either end; r of a point is its distance to the wall.
+  const deep = q => (q.r ?? maxR) >= maxR - 1e-6;
+  let here = at;
   while (rest.length) {
-    let bi = 0, bd = Infinity;
-    if (isFinite(here.x)) rest.forEach((c, i) => { const d = hyp(c.pts[0].x - here.x, c.pts[0].y - here.y); if (d < bd) { bd = d; bi = i; } });
-    else rest.forEach((c, i) => { if (c.pts[0].x < bd) { bd = c.pts[0].x; bi = i; } });
-    const [c] = rest.splice(bi, 1);
-    emit(c.pts);
+    let bi = 0, bd = Infinity, flip = false;
+    rest.forEach((c, i) => {
+      const a = c.pts[0], b = c.pts[c.pts.length - 1];
+      const da = here ? hyp(a.x - here.x, a.y - here.y) : a.x, db = here ? hyp(b.x - here.x, b.y - here.y) : b.x;
+      if (da < bd) { bd = da; bi = i; flip = false; }
+      if (db < bd) { bd = db; bi = i; flip = true; }
+    });
+    const [c] = rest.splice(bi, 1), pts = flip ? [...c.pts].reverse() : c.pts;
+    if (at && deep(at) && deep(pts[0]) && across(at, pts[0])) {
+      for (const q of pts) moves.push({ type: 'feed', x: q.x, y: q.y, z: zAt(q.r), f: feed });
+      at = pts[pts.length - 1];
+    } else emit(pts);
     here = at;
   }
   lift();

@@ -60,7 +60,7 @@ export function regionContains(region, x, y) {
 }
 
 // Same test for many points: edges are sorted into bands of Y once.
-function containsTest(region) {
+export function containsTest(region) {
   let lo = Infinity, hi = -Infinity, count = 0;
   for (const p of region) for (const q of p) { lo = Math.min(lo, q.Y); hi = Math.max(hi, q.Y); count++; }
   if (!count) return () => false;
@@ -227,11 +227,51 @@ export function cutPath(moves, path, start, z, from, { ramp = 0, feed, plunge, k
 // ── Clearing ─────────────────────────────────────────────────────────────────
 
 /**
+ * Which passes run alongside each other: near[i] = the others within `reach`.
+ * paths: [{ pts, closed }].
+ */
+export function neighbours(paths, reach) {
+  const near = paths.map(() => new Set()), grid = new Map(), pts = [];
+  paths.forEach((p, id) => {
+    const n = p.pts.length;
+    for (let i = 0; i < (p.closed ? n : n - 1); i++) {
+      const a = p.pts[i], b = p.pts[(i + 1) % n], k = Math.max(1, Math.ceil(hyp(b.x - a.x, b.y - a.y) / (reach / 2)));
+      for (let j = 0; j < k; j++) pts.push({ x: a.x + (b.x - a.x) * j / k, y: a.y + (b.y - a.y) * j / k, id });
+    }
+    if (!p.closed && n) pts.push({ ...p.pts[n - 1], id });
+  });
+  const key = (x, y) => x * 73856093 + y * 19349663;
+  for (const q of pts) { const k = key(Math.floor(q.x / reach), Math.floor(q.y / reach)); (grid.get(k) || grid.set(k, []).get(k)).push(q); }
+  const r2 = (reach * 1.04) ** 2; // the points are up to half a reach apart along a path
+  for (const q of pts) {
+    const cx = Math.floor(q.x / reach), cy = Math.floor(q.y / reach);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of grid.get(key(cx + i, cy + j)) || []) {
+      if (o.id > q.id && !near[q.id].has(o.id) && (o.x - q.x) ** 2 + (o.y - q.y) ** 2 <= r2) { near[q.id].add(o.id); near[o.id].add(q.id); }
+    }
+  }
+  return near;
+}
+
+/**
+ * Keeps track of which passes may be started after a lift. `near` as above; the
+ * list is in cutting order. A pass is ready once no pass beside it that comes
+ * earlier in the list is still waiting, so each pocket is cut in its own order
+ * while the tool is free to do whichever pocket is closest.
+ */
+export function startable(near) {
+  const waiting = near.map((set, i) => { let n = 0; for (const j of set) if (j < i) n++; return n; });
+  return { ready: i => waiting[i] === 0, done: i => { for (const j of near[i]) if (j > i) waiting[j]--; } };
+}
+
+/**
  * Cuts every pass at every level.
+ * open: where the tool can already move freely at full depth (cleared before by
+ * another tool). It travels there without lifting, and comes down there instead
+ * of working its way into solid wood.
  * centers: region the tool center must stay in (used to decide where it may
  * slide to the next pass without lifting).
  */
-export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, plunge, toolR, entry = 'plunge', ramp = 3, helixR = 0, insideOut = false, alternate = false }) {
+export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, plunge, toolR, entry = 'plunge', ramp = 3, helixR = 0, insideOut = false, alternate = false, open = [] }) {
   if (!passes.length) return;
   const inside = containsTest(insetRegion(centers, -0.01));
   const reach = toolR * 2 * 1.2;
@@ -242,6 +282,27 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
     for (let i = 0; i <= n; i++) if (!inside(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false;
     return true;
   };
+  const free = open.length ? containsTest(open) : null;
+  const allFree = (a, b) => {
+    if (!free) return false;
+    const n = Math.max(1, Math.ceil(hyp(b.x - a.x, b.y - a.y) / (toolR * 0.2)));
+    for (let i = 0; i <= n; i++) if (!free(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false;
+    return true;
+  };
+  // A spot close to p where the tool can drop straight down, with a clear run to p.
+  const dropIn = p => {
+    if (!free) return null;
+    if (free(p.x, p.y)) return p;
+    for (let r = toolR * 0.25; r <= toolR * 4; r += toolR * 0.25) for (let k = 0; k < 24; k++) {
+      const q = { x: p.x + r * Math.cos(k * Math.PI / 12), y: p.y + r * Math.sin(k * Math.PI / 12) };
+      if (!free(q.x, q.y)) continue;
+      const n = Math.ceil(r / (toolR * 0.2));
+      let ok = true;
+      for (let i = 0; i <= n && ok; i++) ok = inside(q.x + (p.x - q.x) * i / n, q.y + (p.y - q.y) * i / n);
+      if (ok) return q;
+    }
+    return null;
+  };
   const items = passes.map(p => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const q of p.pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
@@ -250,6 +311,8 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
   // Quick test that saves measuring passes that are nowhere near.
   const boxDist = (it, q) => hyp(Math.max(it.x0 - q.x, 0, q.x - it.x1), Math.max(it.y0 - q.y, 0, q.y - it.y1));
   if (insideOut) items.reverse();
+  items.forEach((it, i) => { it.id = i; });
+  const near = neighbours(items, reach);
   // Nearest distance along a pass to a point; open passes may only be entered at an end.
   const nearest = (it, q) => {
     if (!it.closed) {
@@ -271,7 +334,7 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
 
   let prev = topZ;
   for (const z of levels) {
-    const left = [...items];
+    const left = [...items], order = startable(near);
     let at = null, count = 0;
     while (left.length) {
       let pick = 0, hit = { s: 0, flip: false }, slide = false;
@@ -285,9 +348,20 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
             if (canSlide(at, p)) { bd = h.d; pick = i; hit = h; slide = true; }
           }
         }
-        if (!slide) hit = nearest(left[0], at);
+        if (!slide) {
+          // Lifting (or crossing cleared ground): on to the closest pocket that is ready.
+          bd = Infinity;
+          for (let i = 0; i < left.length; i++) {
+            if (!order.ready(left[i].id) || boxDist(left[i], at) >= bd) continue;
+            const h = nearest(left[i], at);
+            if (h.d < bd) { bd = h.d; pick = i; hit = h; }
+          }
+          const it = left[pick], p = it.closed ? it.path.at(hit.s) : (hit.flip ? it.pts[it.pts.length - 1] : it.pts[0]);
+          if (allFree(at, p)) slide = true;
+        }
       }
       const [it] = left.splice(pick, 1);
+      order.done(it.id);
       let path = it.path, s0 = hit.s;
       if (hit.flip) path = measured([...it.pts].reverse(), false);
       if (alternate && count % 2 === 1 && it.closed) { path = measured([...it.pts].reverse(), true); s0 = path.len - s0; }
@@ -301,6 +375,15 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
       }
       if (at) moves.push({ type: 'rapid', x: at.x, y: at.y, z: safeZ });
       let end;
+      const down = prev > z ? dropIn(p) : null;
+      if (down) {
+        moves.push({ type: 'rapid', x: down.x, y: down.y, z: safeZ });
+        moves.push({ type: 'feed', x: down.x, y: down.y, z, f: plunge });
+        if (down !== p) moves.push({ type: 'feed', x: p.x, y: p.y, z, f: feed });
+        end = cutPath(moves, path, path.closed ? s0 : 0, z, z, { feed, plunge });
+        at = path.at(end);
+        continue;
+      }
       if (entry === 'helical' && helixR > 0) {
         const r = Math.min(helixR, toolR * 0.9);
         // The helix is cut around the start point, if it fits.
