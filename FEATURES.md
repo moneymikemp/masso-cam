@@ -94,7 +94,7 @@ The drawing is only changed on the **CAD** tab. On **CAM** and **PLASMA** you pi
 
 To move things on CAD, press and drag from anywhere inside the selection's box (Shift keeps it straight, Esc puts it back). Right-click → Move is still there for exact point-to-point moves.
 
-**Text boxes:** pick T, drag a box and type. The text fills the box and stays inside it. Drag the box or its corners and it refits; double-click it later to change the words, font or size. Operations on the text pick up the new letters and need recalculating. Right-click → Turn into Plain Shapes to edit single letters (it can't be retyped after that).
+**Text boxes:** pick T, drag a box and type. The text fills the box and stays inside it. Drag the box or its corners and it refits; double-click it later to change the words, font or size. **Curve** bends it up over an arch or down round the bottom, up to most of a full circle; with Set height you can type the radius to match a round sign. Operations on the text pick up the new letters and are recalculated. Right-click → Turn into Plain Shapes to edit single letters (it can't be retyped after that).
 
 | Feature | Where | Description |
 |---|---|---|

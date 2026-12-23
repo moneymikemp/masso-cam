@@ -5,14 +5,15 @@
 // is `<text id>-<n>`: copies made by other tools get new ids and are plain shapes.
 //
 // spec: { id, text, fontPath, fontName, fit, height, align, valign, spacing,
-//         cx, cy, w, h, angle }   lengths mm, angle radians, spacing % of letter size
+//         arc, cx, cy, w, h, angle }   lengths mm, angle radians, spacing % of letter size
+//   arc     how far round the text runs, degrees: + arches up, - hangs down, 0 straight
 //   fit 'fill'    as big as fits, in proportion
 //       'stretch' exactly the box, wide and tall
 //       'height'  capital letters `height` tall, smaller only if they would not fit
 
 import { loadFontFromArrayBuffer, pathToArcPolylines } from './textEngine';
 
-export const TEXT_DEFAULTS = { text: '', fontPath: '', fontName: '', fit: 'fill', height: 12.7, align: 'center', valign: 'middle', spacing: 0, angle: 0 };
+export const TEXT_DEFAULTS = { text: '', fontPath: '', fontName: '', fit: 'fill', height: 12.7, align: 'center', valign: 'middle', spacing: 0, angle: 0, arc: 0 };
 
 export const textIdOf = e => (e?.textBox && String(e.id).startsWith(`${e.textBox.id}-`) ? e.textBox.id : null);
 export const newTextId = () => `txt${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -72,6 +73,37 @@ export async function loadFont(path) {
   return font;
 }
 
+// Bend straight lines of glyphs round a circle. Letters are turned, not distorted, and
+// keep their gaps on the tight side of the curve, where they would run into each
+// other. Several lines share one center.
+// Returns one block { paths, x1, x2, y1, y2 } and the radius of the widest line.
+function bend(lines, degrees, cap) {
+  const up = degrees > 0, sweep = Math.min(350, Math.abs(degrees)) * Math.PI / 180;
+  const width = l => l.x2 - l.x1, main = lines.reduce((m, l) => (width(l) > width(m) ? l : m));
+  const middle = l => l.base - cap / 2;
+  // The innermost line needs some room of its own round the center.
+  const inner = lines.reduce((m, l) => Math.max(m, up ? middle(l) - middle(main) : middle(main) - middle(l)), 0);
+  const R = Math.max(width(main) / sweep + cap / 2, inner + cap), cy = middle(main) + (up ? R : -R);
+  const paths = [];
+  for (const l of lines) {
+    const r = Math.abs(cy - middle(l)), mid = (l.x1 + l.x2) / 2;
+    for (const p of l.paths) {
+      const b = p.getBoundingBox(), xm = (b.x1 + b.x2) / 2, t = (xm - mid) / (r - cap / 2), a = up ? t : -t, c = cos(a), s = sin(a);
+      const px = r * sin(t), py = cy - (up ? 1 : -1) * r * cos(t);
+      const go = (x, y) => { const dx = x - xm, dy = y - middle(l); return [px + dx * c - dy * s, py + dx * s + dy * c]; };
+      const q = Object.create(Object.getPrototypeOf(p));
+      q.commands = p.commands.map(k => {
+        const n = { ...k };
+        for (const [X, Y] of [['x', 'y'], ['x1', 'y1'], ['x2', 'y2']]) if (k[X] !== undefined) [n[X], n[Y]] = go(k[X], k[Y]);
+        return n;
+      });
+      paths.push(q);
+    }
+  }
+  const b = paths.map(p => p.getBoundingBox());
+  return { radius: R, length: width(main), line: { paths, x1: Math.min(...b.map(q => q.x1)), x2: Math.max(...b.map(q => q.x2)), y1: Math.min(...b.map(q => q.y1)), y2: Math.max(...b.map(q => q.y2)) } };
+}
+
 const EM = 100; // layout size; scaled to the box before arcs are fitted
 
 /** { entities, letterHeight, shrunk } for a spec. No entities when there is nothing to draw. */
@@ -80,14 +112,16 @@ export function buildText(font, spec, layer = '0') {
   const units = font.unitsPerEm, os2 = font.tables?.os2 || {};
   const cap = (os2.sCapHeight || units * 0.7) / units * EM;
   const pitch = ((os2.sTypoAscender ?? font.ascender) - (os2.sTypoDescender ?? font.descender) + (os2.sTypoLineGap ?? 0)) / units * EM;
-  const lines = [];
+  let lines = [];
   spec.text.replace(/\s+$/, '').split('\n').forEach((t, i) => {
     const paths = font.getPaths(t.trimEnd(), 0, i * pitch, EM, { letterSpacing: (spec.spacing || 0) / 100 }).filter(p => p.commands?.length);
     if (!paths.length) return;
     const b = paths.map(p => p.getBoundingBox());
-    lines.push({ paths, x1: Math.min(...b.map(q => q.x1)), x2: Math.max(...b.map(q => q.x2)), y1: Math.min(...b.map(q => q.y1)), y2: Math.max(...b.map(q => q.y2)) });
+    lines.push({ paths, base: i * pitch, x1: Math.min(...b.map(q => q.x1)), x2: Math.max(...b.map(q => q.x2)), y1: Math.min(...b.map(q => q.y1)), y2: Math.max(...b.map(q => q.y2)) });
   });
   if (!lines.length) return none;
+  const curve = spec.arc ? bend(lines, spec.arc, cap) : null;
+  if (curve) lines = [curve.line];
   const W = Math.max(...lines.map(l => l.x2 - l.x1)), top = Math.min(...lines.map(l => l.y1)), H = Math.max(...lines.map(l => l.y2)) - top;
   if (!(W > 0 && H > 0)) return none;
   let sx = spec.w / W, sy = spec.h / H, shrunk = false;
@@ -110,7 +144,8 @@ export function buildText(font, spec, layer = '0') {
       }
     }
   }
-  return { entities, letterHeight: cap * sy, shrunk };
+  // radius and length: the curve through the middle of the capitals, and the text along it.
+  return { entities, letterHeight: cap * sy, shrunk, ...(curve && sx === sy && { radius: curve.radius * sx, length: curve.length * sx }) };
 }
 
 /** The box of a text after a move / scale / rotate (pt maps a point). */

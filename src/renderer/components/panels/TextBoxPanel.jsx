@@ -64,7 +64,8 @@ export default function TextBoxPanel() {
   }, [spec, layer, dispatch]);
 
   const done = () => {
-    try { const { fontPath, fontName, fit, height, align, valign, spacing } = spec; localStorage.setItem(LAST, JSON.stringify({ fontPath, fontName, fit, height, align, valign, spacing })); } catch { /* only a convenience */ }
+    try { const { fontPath, fontName, fit, height, align, valign, spacing } = spec; localStorage.setItem(LAST, JSON.stringify({ fontPath, fontName, fit, height, align, valign, spacing })); // not the curve: that belongs to one design
+      } catch { /* only a convenience */ }
     dispatch({ type: 'COMMIT_TEXT' });
   };
   const cancel = () => dispatch({ type: 'SET_TEXT_EDIT', payload: null });
@@ -84,6 +85,24 @@ export default function TextBoxPanel() {
       <div style={S.label}>Size</div>
       {pick('fit', [['fill', 'Fill box', 'As big as fits in the box'], ['stretch', 'Stretch', 'Stretch to the full width and height'], ['height', 'Set height', 'Letters of a set height']])}
       {spec.fit === 'height' && <><div style={S.label}>Capital letter height ({unit})</div><Num value={show(spec.height)} min={0.001} onChange={v => set({ height: v * k })} /></>}
+      <div style={S.label}>Curve</div>
+      <div style={S.row}>
+        <button style={S.btn(!spec.arc)} title="A straight line" onClick={() => set({ arc: 0 })}>Straight</button>
+        <button style={S.btn(spec.arc > 0)} title="Over the top, like a rainbow" onClick={() => set({ arc: Math.abs(spec.arc) || 90 })}>⌒ Up</button>
+        <button style={S.btn(spec.arc < 0)} title="Round the bottom, like a smile" onClick={() => set({ arc: -Math.abs(spec.arc) || -90 })}>⌣ Down</button>
+      </div>
+      {!!spec.arc && <>
+        <div style={{ ...S.row, alignItems: 'center', marginTop: 5 }}>
+          <input type="range" min={5} max={350} value={Math.abs(spec.arc)} style={{ flex: 1, minWidth: 0, accentColor: '#6a6aff' }} title="How far round the circle the text runs"
+            onChange={e => set({ arc: Math.sign(spec.arc) * +e.target.value })} />
+          <div style={{ width: 52 }}><Num value={+Math.abs(spec.arc).toFixed(1)} min={1} onChange={v => set({ arc: Math.sign(spec.arc) * Math.min(350, v) })} /></div>
+          <span style={{ fontSize: 11 }}>°</span>
+        </div>
+        {spec.fit === 'height' && info.radius > 0 && <>
+          <div style={S.label}>Radius, to the middle of the letters ({unit})</div>
+          <Num value={show(info.radius)} min={0.01} onChange={v => set({ arc: Math.sign(spec.arc) * Math.max(1, Math.min(350, info.length / Math.max(0.01, v * k - info.letterHeight / 2) * 180 / Math.PI)) })} />
+        </>}
+      </>}
       <div style={S.label}>Position in the box</div>
       {pick('align', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']])}
       <div style={{ height: 4 }} />
@@ -97,7 +116,7 @@ export default function TextBoxPanel() {
       <Num value={spec.spacing} onChange={v => set({ spacing: v })} />
       <div style={{ ...S.info, ...(info.error || info.shrunk ? { color: '#ffaa77' } : {}) }}>
         {info.error || (info.letterHeight > 0
-          ? `Capital letters: ${show(info.letterHeight)} ${unit} tall${info.shrunk ? ', the most that fits' : ''}`
+          ? `Capital letters: ${show(info.letterHeight)} ${unit} tall${info.shrunk ? ', the most that fits' : ''}${info.radius ? `. Curve radius ${show(info.radius)} ${unit}` : ''}`
           : 'Drag the box or its corners on the drawing.')}
       </div>
       <div style={{ ...S.row, marginTop: 12 }}>
