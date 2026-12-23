@@ -1038,7 +1038,7 @@ export default function App() {
             <button style={{ ...S.tbBtn, ...(state.showRapids ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_RAPIDS' })}>↗ Rapids</button>
             <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
             <button style={S.tbBtn} onClick={() => setModal('profiles')} title="Machine profiles &amp; post processor settings">
-              Post <span style={S.unitBadge}>{unitsLabel}</span>
+              Post <span style={S.unitBadge}>{postConfig?.units === 'inch' ? 'INCH' : 'MM'}</span>
             </button>
             <button style={S.tbBtn} onClick={() => setModal('profiles')}>Machine</button>
           </>}

@@ -3664,10 +3664,10 @@ export default function CAMCanvas({ tracePreview = null }) {
           {statusMsg}
         </div>
       )}
-      {entities.length === 0 && !refImage && (
+      {entities.length === 0 && !refImage && !textEdit && (!activeTool || activeTool === 'select') && (
         <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', color: '#555577', textAlign: 'center', pointerEvents: 'none' }}>
           <div style={{ fontSize: 48, marginBottom: 12 }}>📐</div>
-          <div style={{ fontSize: 16, fontFamily: 'sans-serif' }}>Import a DXF file to begin</div>
+          <div style={{ fontSize: 16, fontFamily: 'sans-serif' }}>Draw on the CAD screen, or import a DXF</div>
           <div style={{ fontSize: 12, marginTop: 6, opacity: 0.6 }}>File → Import DXF  or  Ctrl+I</div>
         </div>
       )}
