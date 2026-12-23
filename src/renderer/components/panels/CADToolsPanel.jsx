@@ -22,7 +22,7 @@ const TOOL_GROUPS = [
       { key: 'bezier',   label: '∿',  title: 'Bezier — 4 clicks: start · ctrl 1 · ctrl 2 · end' },
       { key: 'polygon',  label: '⬡',  title: 'Polygon — click center, set sides, click radius' },
       { key: 'mirror',   label: '⇔',  title: 'Mirror — select entities, click two axis points  [M]' },
-      { key: 'text',     label: 'T',   title: 'Add Text — place arc-fitted text as CAD geometry' },
+      { key: 'text',     label: 'T',   title: 'Text — drag a box, then type. Double-click text to change it later' },
     ],
   },
   {

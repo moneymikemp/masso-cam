@@ -1,3 +1,4 @@
+import { followText, textIdOf } from '../cam/textBox';
 import React, { createContext, useContext, useReducer, useCallback, useEffect } from 'react';
 import { v4 as uuid } from 'uuid';
 
@@ -179,6 +180,10 @@ const initialState = {
   // Sheets laid out by Part List → Apply: [{ id, name, x, y, w, l }] (mm, world)
   nestSheets: [],
 
+  // The text box being drawn, edited or resized on CAD:
+  // { id, spec, layer, entities (its letters so far), open (panel showing), isNew }
+  textEdit: null,
+
   // Undo/redo for entity edits (snapshots of entities array, capped at 50)
   entityHistory: [],
   entityFuture: [],
@@ -198,7 +203,7 @@ function reducer(state, action) {
 
     case 'SET_DXF': {
       const { entities, layers, bounds } = action.payload;
-      return { ...state, entities, layers, bounds, selectedEntityIds: [], entityHistory: [], entityFuture: [], dirty: true };
+      return { ...state, entities, layers, bounds, selectedEntityIds: [], entityHistory: [], entityFuture: [], textEdit: null, dirty: true };
     }
 
     case 'SET_STL_BOUNDS':
@@ -449,6 +454,32 @@ function reducer(state, action) {
         dirty: true,
       };
     }
+    case 'SET_TEXT_EDIT': return { ...state, textEdit: action.payload, activeTool: 'select' };
+    case 'PATCH_TEXT_EDIT': {
+      const { spec, entities } = action.payload;
+      if (!state.textEdit) return state;
+      return { ...state, textEdit: { ...state.textEdit, ...(entities && { entities }), ...(spec && { spec: { ...state.textEdit.spec, ...spec } }) } };
+    }
+    // Finish the text: its new letters take the old ones' place, as one undo step.
+    case 'COMMIT_TEXT': {
+      const t = state.textEdit;
+      if (!t) return state;
+      const base = { ...state, textEdit: null };
+      const old = state.entities.filter(e => textIdOf(e) === t.id);
+      if (!t.entities.length) return base; // nothing typed: leave the drawing alone
+      const at = old.length ? state.entities.indexOf(old[0]) : state.entities.length;
+      const rest = state.entities.filter(e => textIdOf(e) !== t.id);
+      const entities = [...rest.slice(0, at), ...t.entities, ...rest.slice(at)];
+      return {
+        ...base, entities,
+        layers: state.layers['0'] ? state.layers : { ...state.layers, 0: { name: '0', color: '#4488ff', visible: true } },
+        operations: followText(state.operations, state.entities, entities),
+        selectedEntityIds: t.entities.map(e => e.id),
+        entityHistory: [...state.entityHistory.slice(-49), state.entities],
+        entityFuture: [],
+        dirty: true,
+      };
+    }
     case 'DELETE_ENTITIES': {
       const ids = new Set(action.payload);
       if (!ids.size) return state;
@@ -467,6 +498,8 @@ function reducer(state, action) {
       return {
         ...state,
         entities: prev,
+        operations: followText(state.operations, state.entities, prev),
+        textEdit: null,
         entityHistory: state.entityHistory.slice(0, -1),
         entityFuture: [state.entities, ...state.entityFuture.slice(0, 49)],
         selectedEntityIds: [],
@@ -479,6 +512,8 @@ function reducer(state, action) {
       return {
         ...state,
         entities: next,
+        operations: followText(state.operations, state.entities, next),
+        textEdit: null,
         entityHistory: [...state.entityHistory.slice(-49), state.entities],
         entityFuture: state.entityFuture.slice(1),
         selectedEntityIds: [],
@@ -492,8 +527,9 @@ function reducer(state, action) {
     case 'PLASMA_MATERIALS_SAVED': return { ...state, plasmaMaterialsVersion: (state.plasmaMaterialsVersion || 0) + 1 };
     case 'SET_SCREEN': {
       const cad = action.payload === 'cad';
+      const from = state.textEdit ? reducer(state, { type: 'COMMIT_TEXT' }) : state;
       return {
-        ...state, cadMode: cad, plasmaMode: action.payload === 'plasma',
+        ...from, cadMode: cad, plasmaMode: action.payload === 'plasma',
         // Drawing tools and Props belong to CAD: put them away on the way out.
         activeTool: cad ? state.activeTool : 'select',
         activePanelTab: !cad && state.activePanelTab === 'props' ? 'operations' : state.activePanelTab,
@@ -652,6 +688,7 @@ function reducer(state, action) {
         entityFuture: [],
         previewEntities: [],
         refImage: null,
+        textEdit: null,
         dirty: false,
       };
     }

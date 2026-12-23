@@ -4,6 +4,8 @@ import { useApp, appUnits, plasmaZero, rectCorner } from '../../store/AppContext
 import { circleToPoints, arcToPoints, polylineToPoints } from '../../dxf/parser';
 import { computeAutoTabPositions, mirrorEntitiesX, mirrorEntitiesY } from '../../cam/toolpath';
 import { cubicBezierToPolyline } from '../../cam/textEngine';
+import { TEXT_DEFAULTS, textIdOf, newTextId, singleText, withText, copyWithNewIds, boxCorners, inBox, dragCorner, loadFont, cachedFont, buildText, xformBox } from '../../cam/textBox';
+import { lastTextStyle } from '../panels/TextBoxPanel';
 
 const COLORS = {
   background: '#1a1a2e',
@@ -64,7 +66,8 @@ function applyXform(entity, xf) {
     case 'arc':      return { ...entity, center: pt(entity.center), radius: r,
       startAngle: xf.type==='rotate' ? entity.startAngle + xf.a : entity.startAngle,
       endAngle:   xf.type==='rotate' ? entity.endAngle   + xf.a : entity.endAngle };
-    case 'polyline': return { ...entity, vertices: (entity.vertices||[]).map(v => ({ ...v, ...pt(v) })) }; // keeps bulge (arc segments)
+    case 'polyline': return { ...entity, vertices: (entity.vertices||[]).map(v => ({ ...v, ...pt(v) })), // keeps bulge (arc segments)
+      ...(entity.textBox && { textBox: xformBox(entity.textBox, xf, pt) }) };
     case 'ellipse': {
       const newCenter = pt(entity.center);
       const s = (xf.type === 'scale') ? xf.s : 1;
@@ -1043,7 +1046,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     statusTimerRef.current = setTimeout(() => setStatusMsg(''), 2000);
   }
 
-  const { viewport, entities, layers, operations: allOperations, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, bounds, stockConfig, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, postConfig, activeTool, gridSnap, refImage, previewEntities, zSliderPos, activeWorkspaceId, nestSheets } = state;
+  const { viewport, entities, layers, operations: allOperations, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, bounds, stockConfig, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, postConfig, activeTool, gridSnap, refImage, previewEntities, zSliderPos, activeWorkspaceId, nestSheets, textEdit } = state;
   const plasmaScreen = !!state.plasmaMode && !state.cadMode;
   const cadMode = !!state.cadMode; // the drawing can only be changed on the CAD tab
   const operations = allOperations.filter(op => !op.workspaceId || op.workspaceId === activeWorkspaceId);
@@ -1052,6 +1055,8 @@ export default function CAMCanvas({ tracePreview = null }) {
   const [canvasDims, setCanvasDims] = useState({ w: 0, h: 0 });
   const [liveXf, setLiveXf] = useState(null); // drives overlay position during drag
   const dragRef = useRef(null); // { type, startWorld, cx, cy, startAngle } — stable drag state
+  const boxDragRef = useRef(null); // text box: { mode: 'move' | 'corner', sx, sy, startWorld, spec, last }
+  const [overSel, setOverSel] = useState(false); // pointer is where a drag would move the selection
   const xfRef  = useRef(null); // current live transform applied in drawEntities
   const onDragMoveRef = useRef(null);
   const onDragUpRef   = useRef(null);
@@ -1492,6 +1497,8 @@ export default function CAMCanvas({ tracePreview = null }) {
       const layer = layers[entity.layer];
       if (layer && !layer.visible) continue;
 
+      if (textEdit && textIdOf(entity) === textEdit.id) continue; // drawn below, as edited so far
+
       const isSelected = selectedEntityIds.includes(entity.id);
       const isHovered = hoveredEntityId === entity.id;
 
@@ -1508,7 +1515,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       drawEntity(ctx, drawn);
 
       // Grip handles on selected entities (select tool only)
-      if (isSelected && cadMode && activeTool === 'select') {
+      if (isSelected && cadMode && activeTool === 'select' && gripsOn(entity)) {
         const grips = getEntityGrips(drawn);
         const sz = 7;
         for (const grip of grips) {
@@ -1535,6 +1542,11 @@ export default function CAMCanvas({ tracePreview = null }) {
           }
         }
       }
+    }
+
+    if (textEdit) {
+      ctx.strokeStyle = COLORS.entitySelected; ctx.lineWidth = 2; ctx.setLineDash([]);
+      for (const e of textEdit.entities) drawEntity(ctx, e);
     }
 
     // Snap indicator during grip drag
@@ -1568,7 +1580,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       }
       case 'polyline': {
         if (!entity.vertices?.length) break;
-        const pts = polylineToPoints(entity.vertices, false);
+        const pts = polylineToPoints(entity.vertices, !!entity.closed);
         if (!pts.length) break;
         const first = w2c(pts[0].x, pts[0].y);
         ctx.moveTo(first.x, first.y);
@@ -2085,6 +2097,7 @@ export default function CAMCanvas({ tracePreview = null }) {
         }
         break;
       }
+      case 'text':
       case 'rect': {
         if (pts.length < 1) break;
         let dx = cur.x - pts[0].x, dy = cur.y - pts[0].y;
@@ -2338,7 +2351,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     drawSnapIndicator(ctx, cur, snapType);
   }
 
-  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, cadMode, state.plasmaTable]);
+  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, cadMode, state.plasmaTable, textEdit]);
 
   // Mouse events
   const onMouseDown = useCallback((e) => {
@@ -2454,6 +2467,14 @@ export default function CAMCanvas({ tracePreview = null }) {
       return;
     }
 
+    // ── Text box being edited: drag it or a corner; a click outside finishes ─
+    if (textEdit?.open && e.button === 0) {
+      e.preventDefault(); // keep typing where it was
+      if (textEdit.spec && inBox(textEdit.spec, world)) boxDragRef.current = { mode: 'move', startWorld: world, spec: textEdit.spec };
+      else dispatch({ type: 'COMMIT_TEXT' });
+      return;
+    }
+
     // ── Drawing tools ──────────────────────────────────────────────────────
     if (activeTool !== 'select' && e.button === 0) {
       onDrawClickRef.current?.(world, e.shiftKey, cx, cy);
@@ -2464,7 +2485,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     if (cadMode && e.button === 0 && activeTool === 'select' && selectedEntityIds.length > 0) {
       const snapR = 10 / viewport.zoom;
       for (const entity of entities) {
-        if (!selectedEntityIds.includes(entity.id)) continue;
+        if (!selectedEntityIds.includes(entity.id) || !gripsOn(entity)) continue;
         for (const grip of getEntityGrips(entity)) {
           if (Math.hypot(grip.x - world.x, grip.y - world.y) < snapR) {
             let arcMid = null, arcOther = null;
@@ -2497,24 +2518,25 @@ export default function CAMCanvas({ tracePreview = null }) {
         // CAM / PLASMA: a click takes the whole outline in or out of the
         // selection. Shift+click: just that piece. (2nd half of a double-click: nothing.)
         if (e.detail < 2) {
-          const ids = e.shiftKey ? [hit.id] : findConnectedEntities(hit, entities, layers);
+          const ids = e.shiftKey ? [hit.id] : textIdOf(hit) ? withText(hit, entities) : findConnectedEntities(hit, entities, layers);
           const all = ids.every(id => selectedEntityIds.includes(id));
           dispatch({ type: 'SELECT_ENTITIES', payload: all ? selectedEntityIds.filter(id => !ids.includes(id)) : [...new Set([...selectedEntityIds, ...ids])] });
         }
-      } else if (hit) {
-        if (selectedEntityIds.includes(hit.id) && selectedEntityIds.length > 0 && !e.ctrlKey && !e.shiftKey) {
-          // Click on already-selected entity → start move drag
-          startDrag(e, 'move', {});
-        } else {
-          // Click any entity: toggle in/out of selection (additive by default)
-          dispatch({ type: 'TOGGLE_ENTITY_SELECT', payload: hit.id });
+      } else if (cadMode) {
+        // CAD: press and drag from anywhere in the selection's box to move it.
+        // Let go without moving and it was a click: picks, or clears.
+        const target = hit || textAt(world);
+        const picked = target && selectedEntityIds.includes(target.id);
+        const click = target ? () => toggleWhole(target) : () => dispatch({ type: 'SELECT_ENTITIES', payload: [] });
+        if (e.ctrlKey || e.shiftKey) { if (target) click(); }
+        else if (picked || overSelection(world)) startDrag(e, 'move', { pending: picked ? () => {} : click, sx: e.clientX, sy: e.clientY });
+        else {
+          click();
+          if (target && !selectedEntityIds.length) startDrag(e, 'move', { pending: () => {}, sx: e.clientX, sy: e.clientY });
         }
-      } else if (cadMode && !e.ctrlKey) {
-        // Not on CAM / PLASMA: a near miss would throw away a long selection. Esc clears it there.
-        dispatch({ type: 'SELECT_ENTITIES', payload: [] });
       }
     }
-  }, [viewport, c2w, dispatch, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, operations, selectedEntityIds, activeTool, entities, layers, cadMode]);
+  }, [viewport, c2w, dispatch, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, operations, selectedEntityIds, activeTool, entities, layers, cadMode, textEdit]);
 
   const onMouseMove = useCallback((e) => {
     const canvas = canvasRef.current;
@@ -2527,6 +2549,8 @@ export default function CAMCanvas({ tracePreview = null }) {
       dispatch({ type: 'SET_VIEWPORT', payload: { panX: e.clientX - panStart.x, panY: e.clientY - panStart.y } });
       return;
     }
+
+    if (dragRef.current || boxDragRef.current) return; // the window's handler has it
 
     // Drag an existing tab marker
     if (draggingTabRef.current) {
@@ -2556,7 +2580,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       const snapR = 10 / viewport.zoom;
       let near = false;
       outer: for (const ent of entities) {
-        if (!selectedEntityIds.includes(ent.id)) continue;
+        if (!selectedEntityIds.includes(ent.id) || !gripsOn(ent)) continue;
         for (const g of getEntityGrips(ent)) {
           if (Math.hypot(g.x - world.x, g.y - world.y) < snapR) { near = true; break outer; }
         }
@@ -2565,7 +2589,9 @@ export default function CAMCanvas({ tracePreview = null }) {
     } else if (nearGrip) {
       setNearGrip(false);
     }
-  }, [isPanning, panStart, viewport, c2w, dispatch, operations, entities, selectedEntityIds, activeTool, nearGrip, cadMode]);
+    const over = cadMode && activeTool === 'select' && (textEdit?.open ? inBox(textEdit.spec, world) : selectedEntityIds.length > 0 && overSelection(world));
+    if (over !== overSel) setOverSel(over);
+  }, [isPanning, panStart, viewport, c2w, dispatch, operations, entities, selectedEntityIds, activeTool, nearGrip, cadMode, overSel, textEdit]);
 
   const onMouseUp = useCallback(() => {
     setIsPanning(false);
@@ -2584,7 +2610,8 @@ export default function CAMCanvas({ tracePreview = null }) {
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
     const world = c2w(e.clientX - rect.left, e.clientY - rect.top);
-    const hit = findEntityAt(world, 10 / viewport.zoom);
+    const hit = findEntityAt(world, 10 / viewport.zoom) || textAt(world);
+    if (textIdOf(hit)) { editText(hit); return; }
     if (!hit || !['line', 'arc', 'polyline'].includes(hit.type)) return;
 
     const connectedIds = findConnectedEntities(hit, entities, layers);
@@ -2666,6 +2693,16 @@ export default function CAMCanvas({ tracePreview = null }) {
           drawStateRef.current = { tool: 'rect', pts: [], dragging: false };
         }
         break;
+      case 'text': {
+        if (ds.pts.length === 0) { drawStateRef.current = { ...ds, pts: [snapped] }; break; }
+        const a = ds.pts[0], w = Math.abs(snapped.x - a.x), h = Math.abs(snapped.y - a.y);
+        if (w < 4 / viewport.zoom || h < 4 / viewport.zoom) break;
+        const id = newTextId();
+        dispatch({ type: 'SELECT_ENTITIES', payload: [] });
+        dispatch({ type: 'SET_TEXT_EDIT', payload: { id, isNew: true, open: true, layer: '0', entities: [],
+          spec: { ...TEXT_DEFAULTS, ...lastTextStyle(), id, text: '', cx: (a.x + snapped.x) / 2, cy: (a.y + snapped.y) / 2, w, h } } });
+        break;
+      }
       case 'polygon': {
         if (ds.pts.length === 0) {
           lastClickScr.current = { x: screenX ?? 0, y: screenY ?? 0 };
@@ -3037,12 +3074,31 @@ export default function CAMCanvas({ tracePreview = null }) {
     }
 
     // Transform drag (move/scale/rotate handles)
+    const bd = boxDragRef.current;
+    if (bd) {
+      const p = c2w(cx, cy);
+      const spec = bd.mode === 'move'
+        ? { ...bd.spec, cx: bd.spec.cx + p.x - bd.startWorld.x, cy: bd.spec.cy + p.y - bd.startWorld.y }
+        : dragCorner(bd.spec, bd.sx, bd.sy, p, 4 / viewport.zoom);
+      bd.last = spec;
+      if (textEdit?.open) dispatch({ type: 'PATCH_TEXT_EDIT', payload: { spec: { cx: spec.cx, cy: spec.cy, w: spec.w, h: spec.h } } });
+      else if (cachedFont(spec.fontPath)) showResized(spec, bd.layer);
+      return;
+    }
+
     const dr = dragRef.current;
     if (dr) {
       const cur = c2w(cx, cy);
       let xf;
       if (dr.type === 'move') {
+        // A click that shakes a little is still a click.
+        if (dr.pending) { if (Math.hypot(e.clientX - dr.sx, e.clientY - dr.sy) < 4) return; dr.pending = null; }
         xf = { type: 'move', dx: cur.x - dr.startWorld.x, dy: cur.y - dr.startWorld.y };
+        if (gridSnap) {
+          const b = dr.from || (dr.from = selBoundsOf(entities, selectedEntityIds));
+          if (b) { xf.dx = Math.round((b.minX + xf.dx) / 10) * 10 - b.minX; xf.dy = Math.round((b.minY + xf.dy) / 10) * 10 - b.minY; }
+        }
+        if (e.shiftKey) { if (Math.abs(xf.dx) > Math.abs(xf.dy)) xf.dy = 0; else xf.dx = 0; }
       } else if (dr.type === 'scale') {
         const orig = Math.hypot(dr.startWorld.x - dr.cx, dr.startWorld.y - dr.cy) || 1;
         const now  = Math.hypot(cur.x - dr.cx, cur.y - dr.cy);
@@ -3079,10 +3135,31 @@ export default function CAMCanvas({ tracePreview = null }) {
       return;
     }
 
+    const bd = boxDragRef.current;
+    if (bd) {
+      boxDragRef.current = null;
+      if (!textEdit?.open && bd.last) {
+        loadFont(bd.last.fontPath).then(font => {
+          if (!font) { showStatus(`${bd.last.fontName || 'The font'} is not on this computer: double-click the text to pick another, or right-click → Scale`); return; }
+          showResized(bd.last, bd.layer);
+          dispatch({ type: 'COMMIT_TEXT' });
+        }).catch(() => showStatus('That font could not be read'));
+      }
+      return;
+    }
+
+    // A text box drawn by dragging: letting go is the second corner.
+    const ds = drawStateRef.current;
+    if (ds?.tool === 'text' && ds.pts.length === 1 && previewRef.current) {
+      const p = w2c(previewRef.current.cur.x, previewRef.current.cur.y), q = w2c(ds.pts[0].x, ds.pts[0].y);
+      if (Math.hypot(p.x - q.x, p.y - q.y) > 8) { onDrawClickRef.current(previewRef.current.cur, false); return; }
+    }
+
     // Transform drag commit
     const dr = dragRef.current;
     if (dr) {
       dragRef.current = null;
+      if (dr.pending) { dr.pending(); return; }
       const xf = xfRef.current;
       xfRef.current = null;
       setLiveXf(null);
@@ -3166,6 +3243,8 @@ export default function CAMCanvas({ tracePreview = null }) {
       if (inputFocused) return;
 
       if (e.key === 'Escape') {
+        if (dragRef.current) { dragRef.current = null; xfRef.current = null; setLiveXf(null); return; }
+        if (textEdit) { boxDragRef.current = null; dispatch({ type: 'SET_TEXT_EDIT', payload: null }); return; }
         if (contextMenu) { setContextMenu(null); return; }
         if (transformInput) { setTransformInput(null); return; }
         if (cmdModeRef.current) { setCmdModeSync(null); return; }
@@ -3203,7 +3282,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput, cadMode]);
+  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput, cadMode, textEdit]);
 
   // Leaving CAD drops whatever edit was half done.
   useEffect(() => {
@@ -3245,10 +3324,7 @@ export default function CAMCanvas({ tracePreview = null }) {
       showStatus('Paste — click to place');
     } else {
       const offset = 10;
-      const pasted = cb.map(e => {
-        const shifted = applyXform(e, { type: 'move', dx: offset, dy: offset });
-        return { ...shifted, id: uuid() };
-      });
+      const pasted = copyWithNewIds(cb.map(e => applyXform(e, { type: 'move', dx: offset, dy: offset })), uuid);
       dispatch({ type: 'ADD_ENTITIES', payload: pasted });
       dispatch({ type: 'SELECT_ENTITIES', payload: pasted.map(e => e.id) });
       showStatus(`Pasted ${pasted.length} entit${pasted.length === 1 ? 'y' : 'ies'}`);
@@ -3325,10 +3401,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     }
     if (cm.type === 'pasteDest') {
       const dx = world.x - cm.base.x, dy = world.y - cm.base.y;
-      const pasted = cm.entities.map(e => {
-        const shifted = applyXform(e, { type: 'move', dx, dy });
-        return { ...shifted, id: uuid() };
-      });
+      const pasted = copyWithNewIds(cm.entities.map(e => applyXform(e, { type: 'move', dx, dy })), uuid);
       dispatch({ type: 'ADD_ENTITIES', payload: pasted });
       dispatch({ type: 'SELECT_ENTITIES', payload: pasted.map(e => e.id) });
       setCmdModeSync(null);
@@ -3336,6 +3409,42 @@ export default function CAMCanvas({ tracePreview = null }) {
       return true;
     }
     return false;
+  }
+
+  // Point-by-point editing is for one shape at a time; text is edited as text.
+  function gripsOn(entity) { return selectedEntityIds.length === 1 && !textIdOf(entity); }
+
+  function toggleWhole(entity) {
+    const ids = withText(entity, entities), all = ids.every(id => selectedEntityIds.includes(id));
+    dispatch({ type: 'SELECT_ENTITIES', payload: all ? selectedEntityIds.filter(id => !ids.includes(id)) : [...new Set([...selectedEntityIds, ...ids])] });
+  }
+
+  function overSelection(world) {
+    const b = selBoundsOf(entities, selectedEntityIds), m = 4 / viewport.zoom;
+    return !!b && world.x >= b.minX - m && world.x <= b.maxX + m && world.y >= b.minY - m && world.y <= b.maxY + m;
+  }
+
+  // Text can be picked anywhere in its box, not just on a letter's outline.
+  function textAt(world) {
+    return [...entities].reverse().find(e => textIdOf(e) && layers[e.layer]?.visible !== false && inBox(e.textBox, world)) || null;
+  }
+
+  function editText(entity) {
+    const id = textIdOf(entity), own = entities.filter(e => textIdOf(e) === id);
+    setContextMenu(null);
+    dispatch({ type: 'SELECT_ENTITIES', payload: own.map(e => e.id) });
+    dispatch({ type: 'SET_TEXT_EDIT', payload: { id, spec: entity.textBox, layer: entity.layer || '0', entities: own, open: true } });
+  }
+
+  // A corner dragged with the panel closed: the letters refit as the box changes.
+  function showResized(spec, layer) {
+    dispatch({ type: 'SET_TEXT_EDIT', payload: { id: spec.id, spec, layer, entities: buildText(cachedFont(spec.fontPath), spec, layer).entities, open: false } });
+  }
+
+  function startCorner(e, spec, layer, sx, sy) {
+    e.preventDefault(); e.stopPropagation();
+    boxDragRef.current = { mode: 'corner', sx, sy, spec, layer };
+    loadFont(spec.fontPath).catch(() => {});
   }
 
   function startDrag(e, type, extra) {
@@ -3374,7 +3483,8 @@ export default function CAMCanvas({ tracePreview = null }) {
         return Math.hypot(pt.x - cx, pt.y - cy) < tol;
       }
       case 'polyline': {
-        const pts = polylineToPoints(entity.vertices, false);
+        const pts = polylineToPoints(entity.vertices, !!entity.closed);
+        if (entity.closed && pts.length > 2) pts.push(pts[0]); // the side back to the start can be clicked too
         for (let i = 0; i < pts.length - 1; i++) {
           const dx = pts[i+1].x - pts[i].x;
           const dy = pts[i+1].y - pts[i].y;
@@ -3430,12 +3540,19 @@ export default function CAMCanvas({ tracePreview = null }) {
     return { x: (selBnds.minX + selBnds.maxX) / 2, y: (selBnds.minY + selBnds.maxY) / 2 };
   }, [selBnds]);
 
+  // The text whose box is on screen: the one being edited, or the one selected (following a live move).
+  const pickedText = cadMode && !textEdit ? singleText(entities, selectedEntityIds) : null;
+  const textShown = textEdit || (pickedText && (() => {
+    const e = entities.find(q => textIdOf(q) === pickedText);
+    return { spec: liveXf ? applyXform(e, liveXf).textBox : e.textBox, layer: e.layer || '0' };
+  })());
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', background: COLORS.background }}>
       <canvas
         ref={canvasRef}
         style={{ width: '100%', height: '100%', display: 'block',
-          cursor: isPanning ? 'grabbing' : nearGrip ? 'pointer' : (tabPlacementActive || dogboneSelectionActive || textPlacementActive) ? 'cell' : activeTool !== 'select' ? 'crosshair' : 'default' }}
+          cursor: isPanning ? 'grabbing' : nearGrip ? 'pointer' : overSel && cadMode && activeTool === 'select' ? 'move' : (tabPlacementActive || dogboneSelectionActive || textPlacementActive) ? 'cell' : activeTool !== 'select' ? 'crosshair' : 'default' }}
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
@@ -3707,8 +3824,36 @@ export default function CAMCanvas({ tracePreview = null }) {
         );
       })()}
 
+      {activeTool === 'text' && (
+        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(10,30,60,0.88)', color: '#88ccff', padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: '1px solid rgba(80,160,255,0.4)', whiteSpace: 'nowrap' }}>
+          <strong>Text</strong> — drag a box for it · Esc to cancel
+        </div>
+      )}
+      {liveXf?.type === 'move' && (
+        <div style={{ position: 'absolute', bottom: 40, left: 8, background: 'rgba(10,30,60,0.88)', color: '#88ccff', padding: '3px 10px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', fontFamily: 'monospace' }}>
+          Moved X {(liveXf.dx / (isInch ? 25.4 : 1)).toFixed(3)} Y {(liveXf.dy / (isInch ? 25.4 : 1)).toFixed(3)} · Shift = straight · Esc = put back
+        </div>
+      )}
+
+      {/* ── Text box: outline and corners ─────────────────────────────────────── */}
+      {cadMode && textShown && (() => {
+        const pts = boxCorners(textShown.spec).map(c => ({ ...c, ...w2c(c.x, c.y) }));
+        return (
+          <>
+            <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
+              <polygon points={pts.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#88ccff" strokeDasharray="5 4" />
+            </svg>
+            {pts.map(p => (
+              <div key={`${p.sx}${p.sy}`} title="Resize the box: the text refits" data-text-corner={`${p.sx},${p.sy}`}
+                style={{ position: 'absolute', left: p.x - 6, top: p.y - 6, width: 12, height: 12, background: '#88ccff', border: '1.5px solid #fff', cursor: p.sx === p.sy ? 'nesw-resize' : 'nwse-resize', boxSizing: 'border-box', zIndex: 5 }}
+                onMouseDown={e => startCorner(e, textShown.spec, textShown.layer, p.sx, p.sy)} />
+            ))}
+          </>
+        );
+      })()}
+
       {/* ── Entity transform overlay ─────────────────────────────────────────── */}
-      {cadMode && overlayScreen && selectedEntityIds.length > 0 && !tabPlacementActive && !dogboneSelectionActive && !textPlacementActive && (() => {
+      {cadMode && overlayScreen && selectedEntityIds.length > 0 && !textEdit && !tabPlacementActive && !dogboneSelectionActive && !textPlacementActive && (() => {
         const { left, top, width, height, cx, cy } = overlayScreen;
         const handleSize = 10;
         const hs = handleSize / 2;
@@ -3732,7 +3877,7 @@ export default function CAMCanvas({ tracePreview = null }) {
             />
 
             {/* Scale corner handles — hidden for single-entity selection (grips handle editing) */}
-            {selectedEntityIds.length > 1 && scaleCorners.map(({ key, x, y }) => (
+            {selectedEntityIds.length > 1 && !textShown && scaleCorners.map(({ key, x, y }) => (
               <div
                 key={key}
                 title="Scale"
@@ -3796,6 +3941,15 @@ export default function CAMCanvas({ tracePreview = null }) {
         const divSt = { borderTop:'1px solid #2a2a50', margin:'2px 0' };
         return (
           <div style={mnuSt} data-ctx-menu="1">
+            {pickedText && <>
+              <CtxItem label="Edit Text…" onClick={() => editText(entities.find(e => textIdOf(e) === pickedText))} />
+              <CtxItem label="Turn into Plain Shapes" onClick={() => {
+                setContextMenu(null);
+                dispatch({ type: 'TRANSFORM_ENTITIES', payload: entities.filter(e => textIdOf(e) === pickedText).map(e => ({ ...e, textBox: undefined })) });
+                showStatus('Now plain shapes: each letter can be changed on its own, but not retyped');
+              }} />
+              <div style={divSt} />
+            </>}
             {hasSel && <>
               <CtxItem label="Cut"                  onClick={ctxCut} />
               <CtxItem label="Copy"                 onClick={ctxCopy} />

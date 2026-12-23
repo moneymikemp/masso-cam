@@ -96,7 +96,7 @@ function fitQuadArcs(x0,y0,x1,y1,x2,y2, tol, depth, out) {
 // Convert one opentype.js Path to arc-polylines in CNC Y-up coords.
 // Returns [{vertices:[{x,y,bulge}], closed}].
 // bulge on vertex i controls the arc from vertex i to vertex i+1.
-function pathToArcPolylines(path, tol) {
+export function pathToArcPolylines(path, tol) {
   const polys = [];
   let verts = null;
   let px = 0, py = 0;

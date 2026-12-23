@@ -25,7 +25,7 @@ import { roundedOffsetPolyline, isClockwise, stripClose, pointInPolygon, unionPo
 import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { traceImage, fitArcsToChain } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
-import CadTextPanel from './components/panels/CadTextPanel';
+import TextBoxPanel from './components/panels/TextBoxPanel';
 import CutPreview from './components/modals/CutPreview';
 import ToolLibraryModal from './components/panels/ToolLibraryModal';
 import MachineProfilesModal from './components/panels/MachineProfilesModal';
@@ -311,7 +311,7 @@ export default function App() {
     const onKey = (ev) => {
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (!cadMode || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      if (!cadMode || ev.ctrlKey || ev.altKey || ev.metaKey || state.textEdit) return;
       // A / L / C / 3 are handled inside the polyline tool itself — don't intercept them here
       if (activeTool === 'polyline') return;
       const tool = TOOL_KEYS[ev.key.toLowerCase()];
@@ -323,7 +323,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [cadMode, activeTool, selectedEntityIds, dispatch, isInch]);
+  }, [cadMode, activeTool, selectedEntityIds, dispatch, isInch, state.textEdit]);
 
   const importDxf = useCallback(async () => {
     try {
@@ -892,7 +892,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {activeTool === 'text' && <CadTextPanel />}
+      {cadMode && state.textEdit?.open && <TextBoxPanel />}
       {modal === 'cut-preview' && <CutPreview state={state} isInch={isInch} onClose={() => setModal(null)} />}
       {modal === 'inlay-wizard' && (
         <InlayWizard

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp, appUnits } from '../../store/AppContext';
+import { singleText } from '../../cam/textBox';
 
 const MM_PER_INCH = 25.4;
 
@@ -67,6 +68,19 @@ export default function CADPropertiesPanel() {
 
   if (sel.length === 0) {
     return <div style={S.empty}>No entity selected.<br />Use the Select tool (▲) and click an entity to view and edit its properties.</div>;
+  }
+
+  const textId = singleText(entities, selectedEntityIds);
+  if (textId) {
+    const { textBox, layer } = sel[0];
+    return (
+      <div style={S.wrap}>
+        <div style={S.entityType}>Text</div>
+        <div style={S.multiInfo}>{textBox.text.split('\n').map((l, i) => <div key={i}>{l}</div>)}{textBox.fontName}</div>
+        <button style={{ padding: '6px 10px', background: '#33338a', color: '#fff', border: '1px solid #6a6aff', borderRadius: 4, cursor: 'pointer', fontSize: 12 }}
+          onClick={() => dispatch({ type: 'SET_TEXT_EDIT', payload: { id: textId, spec: textBox, layer, entities: sel, open: true } })}>Edit Text</button>
+      </div>
+    );
   }
 
   if (sel.length > 1) {
