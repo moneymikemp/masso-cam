@@ -4,7 +4,7 @@ import { offsetPolyline, generateRasterPasses, polygonArea, isClockwise, stripCl
 import { circleToPoints, chordsFor, arcToPoints, polylineToPoints } from '../dxf/parser.js';
 import { generatePlasma, chainPieces } from './plasmaToolpath.js';
 import { dropCopies, dropOverlaps } from './duplicates.js';
-import { generateRelief } from './relief.js';
+import { bitWords, generateRelief, modelOutline, modelSize, reliefBits } from './relief.js';
 import { vcarveLoops, vBit, buildCenterline, trimGraph, routeGraph } from './vcarveEngine.js';
 import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids, quickDown, thin } from './clearing.js';
 
@@ -67,7 +67,7 @@ function buildToolpath(operation, entities, context) {
     case 'cornerlift':    return generateCornerLift(operation, entities, context);
     case 'dogbone':       return generateDogbone(operation, entities);
     case 'text':          return generateText(operation, entities);
-    case 'stlraster':     return generateRelief(operation, { model: context.stlModel, tools: context.tools, stock: context.board });
+    case 'stlraster':     return generateCarving(operation, { model: context.stlModel, tools: context.tools, stock: context.board });
     default:             return { moves: [], warnings: ['Unknown operation: ' + type] };
   }
 }
@@ -1834,4 +1834,31 @@ function generateText(op) {
   }
 
   return { moves, warnings, contours: allContours };
+}
+
+// 3D Raster: carve the model, then cut it out of the board.
+function generateCarving(op, ctx) {
+  const p = op.params || {}, { model, stock } = ctx;
+  const carves = p.roughEnabled || p.finishEnabled !== false;
+  const r = carves || !p.cutOut ? generateRelief(op, ctx) : { moves: [], subToolpaths: [], warnings: [] };
+  if (!p.cutOut || !model || !stock) return r;
+  const warnings = [...r.warnings], out = extra => ({ ...r, warnings: [...warnings, ...extra] });
+  if (!(stock.thickness > 0)) return out(['Not cut out: set the board thickness on the Stock tab.']);
+  const { cut, rough } = reliefBits(op, ctx.tools), dia = cut.cutter.R * 2, gap = Math.max(0, p.cutGap ?? 0);
+  if (cut.cutter.ball || cut.cutter.tan > 0) warnings.push('Cut Out needs a flat end mill. Pick one for it.');
+  const cx = (stock.x0 + stock.x1) / 2, cy = (stock.y0 + stock.y1) / 2, { w, l } = modelSize(model);
+  const ents = modelOutline(model, cx, cy).map((pts, i) => ({ id: `edge${i}`, type: 'polyline', closed: true, vertices: pts.map(q => ({ ...q, bulge: 0 })) }));
+  if (!ents.length) return out(['Not cut out: the model has no outside edge to follow.']);
+  const room = Math.min(stock.x1 - stock.x0 - w, stock.y1 - stock.y0 - l) / 2, need = dia + gap + 6;
+  if (room < need - 0.01) warnings.push(`There is not enough wood around the model to hold it while it is cut out. Set Stock Offset on the Stock tab to at least ${(Math.ceil(need / 25.4 * 8) / 8).toFixed(3)}" (${Math.ceil(need)} mm).`);
+  const c = generateContour({ ...op, selectedIds: ents.map(e => e.id), params: {
+    topZ: p.topZ ?? 0, safeZ: p.safeZ, toolDiameter: dia, cutSide: 'outside', stockToLeave: gap, climb: true,
+    totalDepth: stock.thickness + Math.max(0, p.cutBelow ?? 0), depthPerPass: p.cutDepthPerPass > 0 ? p.cutDepthPerPass : stock.thickness * 2,
+    feedRate: p.cutFeedRate ?? p.feedRate, plungeRate: p.plungeRate, leadInStyle: 'ramp', rampAngle: 3,
+    tabs: p.cutTabs !== false, tabMode: 'auto', tabCount: p.cutTabCount ?? 4, tabWidth: p.cutTabWidth ?? 6.35, tabHeight: p.cutTabHeight ?? 3.175, tabProfile: 'flat',
+  } }, ents);
+  if (p.cutTabs === false) warnings.push('Cut Out has no tabs, so the piece will be loose at the end of the cut.');
+  const sub = { name: 'Cut Out', color: '#cc44ff', toolKey: cut.key, toolDesc: bitWords(cut.cutter), rpm: (cut === rough ? p.spindleRpm : p.cutRpm ?? p.spindleRpm) || 18000, moves: c.moves };
+  const subToolpaths = [...r.subToolpaths, sub].filter(s => s.moves.length);
+  return { moves: subToolpaths.flatMap(s => s.moves), subToolpaths, warnings: [...warnings, ...c.warnings] };
 }

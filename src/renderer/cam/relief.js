@@ -7,6 +7,7 @@
 // Heights: 0 = the top of the model. It sits `drop` below the top of the board.
 
 import { createSim, makeCutter } from './cutSim';
+import { blur, edgeLoops } from './traceEngine';
 
 const EMPTY = -1e9;
 const TOL = 0.01; // mm
@@ -58,7 +59,12 @@ export function reliefBits(op, tools = []) {
   const finish = own
     ? { tool: fTool, key: p.finishToolId || 'relief-finish', cutter: reliefCutter({ tool: fTool, diameter: p.finishToolDiameter, shape: p.finishShape, tipDia: p.finishTipDia, taper: p.finishTaper }) }
     : rough;
-  return { rough, finish };
+  // Cutting the finished piece out: the roughing bit unless another is picked.
+  const cTool = p.cutToolId === 'typed' ? null : find(p.cutToolId);
+  const cut = cTool || p.cutToolId === 'typed'
+    ? { tool: cTool, key: cTool ? p.cutToolId : 'relief-cut', cutter: reliefCutter({ tool: cTool, diameter: p.cutToolDiameter, shape: 'flat' }) }
+    : rough;
+  return { rough, finish, cut };
 }
 
 export const bitWords = c => {
@@ -99,6 +105,49 @@ export function heightGrid(model, cx, cy, box, res, pad) {
     }
   }
   return { z, W, H, x0, y0, res, pad, nx, ny };
+}
+
+/**
+ * The model's outside edge seen from above, as closed loops of points in mm.
+ * Holes through it are left out: this is for cutting the whole piece free.
+ */
+export function modelOutline(model, cx, cy) {
+  const { w, l } = modelSize(model), res = Math.max(0.12, Math.sqrt(w * l / 3e6));
+  const g = heightGrid(model, cx, cy, { x0: cx - w / 2, x1: cx + w / 2, y0: cy - l / 2, y1: cy + l / 2 }, res, 5);
+  const gray = Float32Array.from(g.z, v => (v === EMPTY ? 1 : 0));
+  const area = p => { let s = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) s += p[j].x * p[i].y - p[i].x * p[j].y; return Math.abs(s / 2); };
+  const within = (q, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i].y > q.y) !== (p[j].y > q.y) && q.x < (p[j].x - p[i].x) * (q.y - p[i].y) / (p[j].y - p[i].y) + p[i].x) c = !c; return c; };
+  const loops = edgeLoops(blur(gray, g.W, g.H, 0.8), g.W, g.H, 0.5)
+    .map(p => p.map(q => ({ x: g.x0 + q.x * res, y: g.y0 + q.y * res })))
+    .map(p => ({ p, a: area(p) })).filter(o => o.a > 10).sort((a, b) => b.a - a.a);
+  const out = [];
+  for (const { p } of loops) if (!out.some(big => within(p[0], big))) out.push(simplify(p, 0.04));
+  return out;
+}
+
+// Closed loop with fewer points, none further than tol from the original.
+function simplify(p, tol) {
+  const n = p.length, keep = new Uint8Array(n);
+  let far = 0;
+  for (let i = 1; i < n; i++) if (Math.hypot(p[i].x - p[0].x, p[i].y - p[0].y) > Math.hypot(p[far].x - p[0].x, p[far].y - p[0].y)) far = i;
+  keep[0] = keep[far] = 1;
+  const todo = [[0, far], [far, n]];
+  while (todo.length) {
+    const [i, j] = todo.pop(), a = p[i], b = p[j % n], ex = b.x - a.x, ey = b.y - a.y, L2 = ex * ex + ey * ey || 1e-12;
+    let worst = tol, at = -1;
+    for (let k = i + 1; k < j; k++) { const t = Math.max(0, Math.min(1, ((p[k].x - a.x) * ex + (p[k].y - a.y) * ey) / L2)), d = Math.hypot(p[k].x - a.x - t * ex, p[k].y - a.y - t * ey); if (d > worst) { worst = d; at = k; } }
+    if (at > 0) { keep[at] = 1; todo.push([i, at], [at, j]); }
+  }
+  return p.filter((_, i) => keep[i]);
+}
+
+/** How far down the carving goes, top to lowest spot seen from above, as a share of the model's height. */
+export function carvedShare(model) {
+  const m = { ...model, scale: 1, zScale: 1 }, res = Math.max(m.w, m.l) / 400;
+  const g = heightGrid(m, 0, 0, { x0: -m.w / 2, x1: m.w / 2, y0: -m.l / 2, y1: m.l / 2 }, res, 0);
+  let low = 0;
+  for (const v of g.z) if (v !== EMPTY && v < low) low = v;
+  return m.h > 0 ? -low / m.h : 0;
 }
 
 // Points closer than tol to a straight line go. pts: { s, z }.

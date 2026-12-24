@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { modelSize } from '../../cam/relief';
+import { ModelFields } from './OperationParams';
 import { useApp, appUnits } from '../../store/AppContext';
 import { getBounds } from '../../dxf/parser';
 
@@ -272,6 +273,13 @@ export default function StockPanel() {
       updates.length = newL;
       updates.stockOriginX = gMinX - offMM + datumXFrac(stockConfig.datum) * newW;
       updates.stockOriginY = gMinY - offMM + datumYFrac(stockConfig.datum) * newL;
+    } else if (stlSize) {
+      // Only a 3D model: it stays in the middle of the board, and so does the board.
+      const { width: w0, length: l0, datum, stockOriginX: ox, stockOriginY: oy } = stockConfig;
+      updates.width = stlSize.w + 2 * offMM;
+      updates.length = stlSize.l + 2 * offMM;
+      updates.stockOriginX = ox + (datumXFrac(datum) - 0.5) * (updates.width - w0);
+      updates.stockOriginY = oy + (datumYFrac(datum) - 0.5) * (updates.length - l0);
     }
     dispatch({ type: 'SET_STOCK_CONFIG', payload: updates });
   }
@@ -288,6 +296,9 @@ export default function StockPanel() {
     minY: -yOff,
     maxY: stockConfig.length - yOff,
   };
+
+  const zeroAtTop = Math.abs(stockConfig.topZ ?? 0) < 1e-6, zeroAtBottom = !zeroAtTop && Math.abs(stockConfig.topZ - stockConfig.thickness) < 0.02;
+  const ON = { background: '#1a1a48', borderColor: '#5555cc', color: '#bbbbff' };
 
   const fmt = v => isInch ? (v / MM_PER_INCH).toFixed(4) : v.toFixed(1);
 
@@ -404,29 +415,31 @@ export default function StockPanel() {
         </div>
         <div style={S.row}>
           <span style={S.label}>Thickness (Z)</span>
-          <NumInput value={toDisp(stockConfig.thickness)} onChange={v => set('thickness', toMM(v))} min={0} step={isInch ? 0.001 : 0.1} />
+          <NumInput value={toDisp(stockConfig.thickness)} onChange={v => dispatch({ type: 'SET_STOCK_CONFIG', payload: { thickness: toMM(v), ...(zeroAtBottom ? { topZ: toMM(v) } : {}) } })} min={0} step={isInch ? 0.001 : 0.1} />
           <span style={S.unit}>{distUnit}</span>
         </div>
 
+        {stlModel && <ModelFields />}
+
         <div style={S.section}>Z Reference</div>
         <div style={S.row}>
-          <span style={S.label}>Work Zero (Z0)</span>
+          <span style={S.label} title="Z of the top of the wood. 0 when you zero on top of it; the board's thickness when you zero on the table.">Top of Wood is Z</span>
           <NumInput value={toDisp(stockConfig.topZ)} onChange={v => set('topZ', toMM(v))} step={isInch ? 0.001 : 0.1} />
           <span style={S.unit}>{distUnit}</span>
         </div>
         <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
           <div style={{ width: 120, flexShrink: 0 }} />
           <button
-            style={S.presetBtn}
-            onClick={() => set('topZ', stockConfig.thickness)}
-            title={`Set Z0 to ${toDisp(stockConfig.thickness)} ${distUnit} — work zero at top surface of stock`}
+            style={zeroAtTop ? { ...S.presetBtn, ...ON } : S.presetBtn}
+            onClick={() => set('topZ', 0)}
+            title="Z0 is the top of the wood. Zero Z on top of the board."
           >
             Stock Top
           </button>
           <button
-            style={S.presetBtn}
-            onClick={() => set('topZ', 0)}
-            title="Set Z0 to 0 — work zero at bottom of stock"
+            style={zeroAtBottom ? { ...S.presetBtn, ...ON } : S.presetBtn}
+            onClick={() => set('topZ', stockConfig.thickness)}
+            title="Z0 is the bottom of the wood. Zero Z on the table, under the board."
           >
             Stock Bottom
           </button>
@@ -475,8 +488,8 @@ export default function StockPanel() {
           </select>
         </div>
         <div style={{ ...S.infoBox, marginTop: 4 }}>
-          On your Masso, touch off the {DATUM_LABELS[stockConfig.datum].toLowerCase()} of the
-          stock and zero X, Y, and Z in <strong style={{ color: '#8888aa' }}>{stockConfig.wcs}</strong>.
+          On your Masso, zero X and Y at the {DATUM_LABELS[stockConfig.datum].toLowerCase()} of the
+          stock, and Z on {zeroAtTop ? 'top of the wood' : zeroAtBottom ? 'the table, under the wood' : `a surface ${fmt(stockConfig.topZ)} ${distUnit} below the top of the wood`}, in <strong style={{ color: '#8888aa' }}>{stockConfig.wcs}</strong>.
           The post-processor will output <strong style={{ color: '#8888aa' }}>{stockConfig.wcs}</strong> at
           the start of the program to activate that offset.
         </div>

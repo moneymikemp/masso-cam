@@ -27,7 +27,7 @@ export function makeCutter({ R, tan = 0, tipR = 0, ball = false }) {
 export function cutterFor(op, sub, tools = []) {
   const p = op.params || {};
   const rad = deg => Math.tan(deg * Math.PI / 180);
-  if (op.type === 'stlraster') return reliefBits(op, tools)[sub?.name === 'Finish' ? 'finish' : 'rough'].cutter;
+  if (op.type === 'stlraster') return reliefBits(op, tools)[{ Finish: 'finish', 'Cut Out': 'cut' }[sub?.name] || 'rough'].cutter;
   if (sub && sub.name !== 'V-Bit') {
     const pass = { 'Taper Contour': 'taperContour', 'Taper Cleanup': 'taperCleanup', 'Detail Endmill': 'detailEndmill', 'Bulk Endmill': 'bulkEndmill' }[sub.name];
     const v = p.passes?.[pass];

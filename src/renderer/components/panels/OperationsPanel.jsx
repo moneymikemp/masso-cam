@@ -78,6 +78,11 @@ export default function OperationsPanel() {
   const selectedOp = operations.find(o => o.id === selectedOperationId);
 
   const stockTop = state.stockConfig?.topZ ?? 0;
+  // New cuts start at the top of the wood, wherever Z0 is.
+  const startParams = type => {
+    const p = getDefaultParams(type);
+    return type !== 'plasma' && p.topZ != null ? { ...p, topZ: stockTop, ...(p.safeZ != null ? { safeZ: p.safeZ + stockTop } : {}) } : p;
+  };
   function addOperation(type) {
     const info = [...OP_TYPES, ...PLASMA_OP_TYPES].find(t => t.type === type);
     dispatch({
@@ -85,7 +90,7 @@ export default function OperationsPanel() {
       payload: {
         type,
         name: info?.label || type,
-        params: type === 'stlraster' ? { ...getDefaultParams(type), topZ: stockTop, safeZ: stockTop + 6.35 } : getDefaultParams(type),
+        params: startParams(type),
         selectedIds: type === 'stlraster' ? [] : [...selectedEntityIds],
       }
     });

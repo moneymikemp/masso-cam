@@ -11,7 +11,7 @@
 
 const hyp = Math.hypot;
 
-function blur(src, w, h, sigma) {
+export function blur(src, w, h, sigma) {
   const r = Math.max(1, Math.ceil(sigma * 2.5)), k = [];
   let sum = 0;
   for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); sum += v; }
@@ -45,7 +45,7 @@ export function autoThreshold(gray) {
 }
 
 // Closed loops where the grey crosses `iso`.
-function edgeLoops(g, w, h, iso) {
+export function edgeLoops(g, w, h, iso) {
   const next = new Map(), at = new Map();
   const cross = (a, b) => Math.max(0.001, Math.min(0.999, (iso - a) / (b - a)));
   for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {

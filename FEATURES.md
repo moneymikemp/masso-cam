@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.15.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.16.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
@@ -697,6 +697,7 @@ Open **◈ 3D**, click **⬆ Load STL**, then **▦ Raster TP**. (Or add **3D Ra
 | Model Edge | Cut right to the model's edge, or stay inside it |
 | Rough Pass | Clears in steps of **Depth per Pass**, leaving a little on every side for the finish bit |
 | Finish Pass | Close lines that follow the model. Where roughing couldn't reach, it steps down by its own **Depth per Pass** first |
+| Cut Out | Last of all, cuts around the outside of the model and through the board, with tabs to hold it. Leave wood around the model with Stock Offset on the Stock tab |
 | Bit shapes | Flat, ball nose or tapered ball nose, from the Tool Library or typed in |
 
 Different rough and finish bits are saved as separate files, or as tool changes with a toolchanger. It cuts from straight above, so undercuts are not reached.

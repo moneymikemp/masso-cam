@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { plugFit } from '../../cam/toolpath';
 import { useApp, appUnits } from '../../store/AppContext';
 import { loadFontFromArrayBuffer, textToGlyphContours, textToArcPolylines, getTextBounds } from '../../cam/textEngine';
 import { flatTool } from '../../cam/toolpath';
-import { modelSize, reliefBits, ridgeHeight, turnModel } from '../../cam/relief';
+import { carvedShare, modelSize, reliefBits, ridgeHeight, turnModel } from '../../cam/relief';
 import { pickStl } from '../../cam/stlFile';
 import { vBit } from '../../cam/vcarveEngine';
 import { loadPlasmaMaterials, findThickness, paramsFromThickness } from '../../plasma/plasmaMaterials';
@@ -1249,15 +1249,53 @@ export default function OperationParams({ op, tools, operations = [], onChange }
 
 const SMALL_BTN = { flex: 1, padding: '4px 6px', fontSize: 10, background: '#1a1a38', color: '#aaaadd', border: '1px solid #333366', borderRadius: 3, cursor: 'pointer' };
 
-function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distUnit, feedUnit, dStep }) {
+/** Load, size and turn the 3D model. Shown on the Stock tab and in a 3D Raster cut. */
+export function ModelFields() {
   const { state, dispatch } = useApp();
+  const isInch = appUnits(state) === 'inch', distUnit = isInch ? 'in' : 'mm', dStep = isInch ? 0.01 : 0.1;
+  const toDisp = v => (isInch ? +(v / MM_PER_INCH).toFixed(4) : +(+v).toFixed(3)), toMM = v => (isInch ? v * MM_PER_INCH : v);
   const model = state.stlModel, size = model ? modelSize(model) : null;
+  const pos = model?.pos;
+  const share = useMemo(() => (pos ? carvedShare(model) : 0), [pos]);
   const put = m => dispatch({ type: 'SET_STL_MODEL', payload: m });
   const load = async () => {
     try { const m = await pickStl(); if (m) put({ ...m, drop: model?.drop ?? 0 }); }
     catch (e) { dispatch({ type: 'SET_STATUS', payload: e.message }); }
   };
   const inches = model && Math.abs(model.scale - 25.4) < 1e-6, asIs = model && Math.abs(model.scale - 1) < 1e-6;
+  const deep = size ? size.h * share + (model.drop || 0) : 0, thick = state.stockConfig.thickness;
+  const say = v => (isInch ? `${(v / MM_PER_INCH).toFixed(2)}"` : `${v.toFixed(1)} mm`);
+  return (
+    <>
+      <div style={S.section}>3D Model</div>
+      <Field label="Model" tip="The STL is centred on the board, with its highest point at the top of the wood. It is saved with the project.">
+        <span style={{ ...S.input, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: model ? '#88ff88' : '#ff8844' }} title={model?.name}>{model ? model.name : 'None loaded'}</span>
+      </Field>
+      <div style={{ display: 'flex', gap: 4, margin: '4px 0' }}>
+        <button style={SMALL_BTN} onClick={load}>⬆ {model ? 'Replace STL' : 'Load STL'}</button>
+        {model && <button style={SMALL_BTN} title="Turn it a quarter turn, flat on the board" onClick={() => put(turnModel(model, 'z'))}>⟳ Turn</button>}
+        {model && <button style={SMALL_BTN} title="Tip it up a quarter turn, for a model that loads standing on edge or face down" onClick={() => put(turnModel(model, 'x'))}>⤴ Tip</button>}
+      </div>
+      {model && <>
+        <Field label="File Is In" tip="STL files don't say whether they are in inches or mm. If the size below is about 25 times off, change this.">
+          <Sel value={inches ? 'inch' : asIs ? 'mm' : 'own'} onChange={v => v !== 'own' && put({ ...model, scale: v === 'inch' ? 25.4 : 1 })} options={[['mm', 'Millimetres'], ['inch', 'Inches'], ...(inches || asIs ? [] : [['own', 'Resized']])]} />
+        </Field>
+        <Field label="Width (X)" unit={distUnit} tip="Changing the width or length resizes the whole model."><NumInput value={toDisp(size.w)} onChange={v => v > 0 && put({ ...model, scale: toMM(v) / model.w })} min={0.01} step={dStep} /></Field>
+        <Field label="Length (Y)" unit={distUnit} tip="Changing the width or length resizes the whole model."><NumInput value={toDisp(size.l)} onChange={v => v > 0 && put({ ...model, scale: toMM(v) / model.l })} min={0.01} step={dStep} /></Field>
+        <Field label="Height (Z)" unit={distUnit} tip="Highest to lowest point. Changing it makes the carving flatter or deeper without changing its width or length."><NumInput value={toDisp(size.h)} onChange={v => v > 0 && put({ ...model, zScale: toMM(v) / (model.h * model.scale) })} min={0.001} step={isInch ? 0.05 : 1} /></Field>
+        <Field label="Start Below Top" unit={distUnit} tip="How far below the top of the board the model's highest point sits. 0 = level with the top."><NumInput value={toDisp(model.drop || 0)} onChange={v => put({ ...model, drop: Math.max(0, toMM(v)) })} min={0} step={isInch ? 0.01 : 0.25} /></Field>
+      </>}
+      {model && <div style={{ fontSize: 10, color: deep > thick + 0.05 ? '#ff8866' : '#8888aa', margin: '2px 0 4px' }}>
+        {deep > thick + 0.05
+          ? `⚠ Carves ${say(deep)} deep, and the board is only ${say(thick)}. Lower Height (Z), or use a thicker board.`
+          : `Carves ${say(deep)} deep, leaving ${say(thick - deep)} of wood under it.`}
+        {deep <= thick + 0.05 && size.h + (model.drop || 0) > thick + 0.05 ? ' The model shows below the board, but that part is never cut.' : ''}
+      </div>}
+    </>
+  );
+}
+
+function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distUnit, feedUnit, dStep }) {
   const num = (label, key, dflt, tip, min = 0, step = dStep) => (
     <Field label={label} unit={distUnit} tip={tip}><NumInput value={toDisp(p[key] ?? dflt)} onChange={v => set(key, toMM(v))} min={min} step={step} /></Field>
   );
@@ -1290,24 +1328,7 @@ function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distU
 
   return (
     <>
-      <div style={S.section}>3D Model</div>
-      <Field label="Model" tip="The STL is centred on the board, with its highest point at the top of the wood. It is saved with the project.">
-        <span style={{ ...S.input, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: model ? '#88ff88' : '#ff8844' }} title={model?.name}>{model ? model.name : 'None loaded'}</span>
-      </Field>
-      <div style={{ display: 'flex', gap: 4, margin: '4px 0' }}>
-        <button style={SMALL_BTN} onClick={load}>⬆ {model ? 'Replace STL' : 'Load STL'}</button>
-        {model && <button style={SMALL_BTN} title="Turn it a quarter turn, flat on the board" onClick={() => put(turnModel(model, 'z'))}>⟳ Turn</button>}
-        {model && <button style={SMALL_BTN} title="Tip it up a quarter turn, for a model that loads standing on edge or face down" onClick={() => put(turnModel(model, 'x'))}>⤴ Tip</button>}
-      </div>
-      {model && <>
-        <Field label="File Is In" tip="STL files don't say whether they are in inches or mm. If the size below is about 25 times off, change this.">
-          <Sel value={inches ? 'inch' : asIs ? 'mm' : 'own'} onChange={v => v !== 'own' && put({ ...model, scale: v === 'inch' ? 25.4 : 1 })} options={[['mm', 'Millimetres'], ['inch', 'Inches'], ...(inches || asIs ? [] : [['own', 'Resized']])]} />
-        </Field>
-        <Field label="Width (X)" unit={distUnit} tip="Changing the width or length resizes the whole model."><NumInput value={toDisp(size.w)} onChange={v => v > 0 && put({ ...model, scale: toMM(v) / model.w })} min={0.01} step={dStep} /></Field>
-        <Field label="Length (Y)" unit={distUnit} tip="Changing the width or length resizes the whole model."><NumInput value={toDisp(size.l)} onChange={v => v > 0 && put({ ...model, scale: toMM(v) / model.l })} min={0.01} step={dStep} /></Field>
-        <Field label="Height (Z)" unit={distUnit} tip="Highest to lowest point. Changing it makes the carving flatter or deeper without changing its width or length."><NumInput value={toDisp(size.h)} onChange={v => v > 0 && put({ ...model, zScale: toMM(v) / (model.h * model.scale) })} min={0.001} step={isInch ? 0.05 : 1} /></Field>
-        <Field label="Start Below Top" unit={distUnit} tip="How far below the top of the board the model's highest point sits. 0 = level with the top."><NumInput value={toDisp(model.drop || 0)} onChange={v => put({ ...model, drop: Math.max(0, toMM(v)) })} min={0} step={isInch ? 0.01 : 0.25} /></Field>
-      </>}
+      <ModelFields />
 
       <div style={S.section}>Area</div>
       <Field label="Direction" tip="Which way the bit runs back and forth. Crosshatch finishes both ways, for a smoother surface in about twice the finishing time.">
@@ -1341,6 +1362,30 @@ function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distU
         {speed('Feed Rate', 'feedRate', 2540, 'Cutting speed.')}
         {speed('Plunge Rate', 'finishPlungeRate', p.plungeRate ?? 762, 'Speed straight down into the wood.')}
         {num('Z Offset', 'zOffset', 0, 'Moves the finish up (+) or down (−). Normally 0.', undefined, isInch ? 0.001 : 0.05)}
+      </>}
+
+      <div style={S.section}>Cut Out</div>
+      <CheckField label="Enabled" value={!!p.cutOut} onChange={v => set('cutOut', v)} tip="After the carving is finished, cuts around the outside of the model, all the way through the board." />
+      {p.cutOut && <>
+        <Field label="Tool" tip="Use a flat end mill, long enough to reach through the board.">
+          <select style={S.select} value={p.cutToolId || ''} onChange={e => set('cutToolId', e.target.value)}>
+            <option value="">Same as rough bit</option>
+            <option value="typed">Type it in...</option>
+            {tools.map(t => <option key={t.id} value={t.id}>{t.name} (⌀{isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter}{distUnit})</option>)}
+          </select>
+        </Field>
+        {p.cutToolId === 'typed' && num('Diameter', 'cutToolDiameter', 6.35, 'Cutting diameter of the flat end mill.', isInch ? 0.004 : 0.1, isInch ? 0.0625 : 0.5)}
+        {num('Depth per Pass', 'cutDepthPerPass', 3.175, dppTip, 0, isInch ? 0.03125 : 0.5)}
+        {num('Leave Around It', 'cutGap', 0, 'Wood left on the edge of the piece, to sand off later. 0 = cut right to the line.', 0, isInch ? 0.005 : 0.1)}
+        {num('Cut Below Board', 'cutBelow', 0, 'How far past the bottom of the board to go. 0 stops right at the bottom. About 0.01\" makes sure it is through, but it marks what is under the board.', 0, isInch ? 0.005 : 0.1)}
+        <CheckField label="Tabs" value={p.cutTabs !== false} onChange={v => set('cutTabs', v)} tip="Small bridges of wood that hold the piece until you cut them by hand." />
+        {p.cutTabs !== false && <>
+          <Field label="Tab Count"><NumInput value={p.cutTabCount ?? 4} onChange={v => set('cutTabCount', Math.round(v))} min={2} max={24} step={1} /></Field>
+          {num('Tab Width', 'cutTabWidth', 6.35, 'Width of wood left in each tab.', isInch ? 0.04 : 1)}
+          {num('Tab Height', 'cutTabHeight', 3.175, 'Measured up from the bottom of the cut.', isInch ? 0.01 : 0.2)}
+        </>}
+        {p.cutToolId && <Field label="Spindle RPM" unit="rpm"><NumInput value={p.cutRpm || 18000} onChange={v => set('cutRpm', v)} step={100} min={100} /></Field>}
+        {speed('Feed Rate', 'cutFeedRate', 2032, 'Cutting speed going around.')}
       </>}
 
       <div style={S.section}>Clearance</div>

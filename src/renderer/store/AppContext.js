@@ -549,7 +549,14 @@ function reducer(state, action) {
       const a = stockLowerLeft(state.stockConfig), b = stockLowerLeft(stockConfig);
       const moved = Math.abs(a.x - b.x) > 1e-6 || Math.abs(a.y - b.y) > 1e-6 || stockConfig.width !== state.stockConfig.width || stockConfig.length !== state.stockConfig.length;
       // Operations that clear out to the edge of the board need calculating again.
-      const operations = !moved ? state.operations : state.operations.map(op => {
+      // Zero on the other face of the wood: cuts that started at its top still do.
+      const dz = (stockConfig.topZ ?? 0) - (state.stockConfig.topZ ?? 0);
+      const follow = op => {
+        const p = op.params;
+        if (!dz || op.type === 'plasma' || (op.workspaceId ?? 'default') !== state.activeWorkspaceId || p?.topZ == null || Math.abs(p.topZ - (state.stockConfig.topZ ?? 0)) > 1e-6) return op;
+        return { ...op, params: { ...p, topZ: stockConfig.topZ, ...(p.safeZ != null ? { safeZ: p.safeZ + dz } : {}) }, toolpath: null };
+      };
+      const operations = !moved ? (dz ? state.operations.map(follow) : state.operations) : state.operations.map(follow).map(op => {
         if ((op.workspaceId ?? 'default') !== state.activeWorkspaceId) return op;
         if (op.type === 'taperedplug') { const { stockW, stockH, ...params } = op.params; return { ...op, params, toolpath: null }; } // the Stock tab decides now
         if (op.type === 'vcarve5' && op.params?.carve === 'around') return { ...op, toolpath: null };
@@ -866,7 +873,8 @@ export function getDefaultParams(type) {
     };
     case 'stlraster': return { topZ: 0, safeZ: 6.35, feedRate: 2540, plungeRate: 762, spindleRpm: 18000, direction: 'x', edges: 'past',
       roughEnabled: true, toolShape: 'flat', toolDiameter: 6.35, toolTipDia: 1, toolTaper: 5, roughDepthPerPass: 3.175, roughStepover: 2.54, roughAllowance: 0.508, roughFeedRate: 2540,
-      finishEnabled: true, finishToolId: null, finishShape: 'ball', finishToolDiameter: 3.175, finishTipDia: 1, finishTaper: 5, finishDepthPerPass: 3.175, stepover: 0.381, finishRpm: 18000, finishPlungeRate: 762, zOffset: 0 };
+      finishEnabled: true, finishToolId: null, finishShape: 'ball', finishToolDiameter: 3.175, finishTipDia: 1, finishTaper: 5, finishDepthPerPass: 3.175, stepover: 0.381, finishRpm: 18000, finishPlungeRate: 762, zOffset: 0,
+      cutOut: false, cutToolId: '', cutToolDiameter: 6.35, cutDepthPerPass: 3.175, cutGap: 0, cutBelow: 0, cutFeedRate: 2032, cutRpm: 18000, cutTabs: true, cutTabCount: 4, cutTabWidth: 6.35, cutTabHeight: 3.175 };
     case 'dogbone': return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 500, spindleRpm: 18000, totalDepth: 10, depthPerPass: 3, toolDiameter: 6.35, cornerMode: 'auto', selectedCorners: [] };
     case 'text':    return {
       safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 500, spindleRpm: 18000,

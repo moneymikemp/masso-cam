@@ -363,6 +363,7 @@ export default function ThreeCanvas() {
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.screenSpacePanning = true;
+    controls.addEventListener('change', () => { needRef.current = true; }); // the wheel moves the camera between frames
     controlsRef.current = controls;
 
     const floor = new THREE.GridHelper(1000, 50, COLORS.grid1, COLORS.grid2);
