@@ -3,6 +3,8 @@ import { plugFit } from '../../cam/toolpath';
 import { useApp, appUnits } from '../../store/AppContext';
 import { loadFontFromArrayBuffer, textToGlyphContours, textToArcPolylines, getTextBounds } from '../../cam/textEngine';
 import { flatTool } from '../../cam/toolpath';
+import { modelSize, reliefBits, ridgeHeight, turnModel } from '../../cam/relief';
+import { pickStl } from '../../cam/stlFile';
 import { vBit } from '../../cam/vcarveEngine';
 import { loadPlasmaMaterials, findThickness, paramsFromThickness } from '../../plasma/plasmaMaterials';
 
@@ -1238,77 +1240,111 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         {commonSpeeds}
       </>}
 
-      {/* ── 3D Raster (STL) ── */}
-      {op.type === 'stlraster' && <>
-        {toolSelect}
-
-        <div style={S.section}>Direction</div>
-        <Field label="Pass Direction" tip="X Lines: tool sweeps along X, stepping in Y — best for parts wider in X.\nY Lines: tool sweeps along Y, stepping in X.\nCrosshatch (Both): runs X then Y — best surface finish, doubles cutting time.">
-          <Sel value={p.direction ?? 'x'} onChange={v => set('direction', v)}
-               options={[['x','X Lines (↔)'],['y','Y Lines (↕)'],['both','Crosshatch (↔↕)']]} />
-        </Field>
-
-        <div style={S.section}>Rough Pass</div>
-        <CheckField label="Enabled" value={!!p.roughEnabled} onChange={v => set('roughEnabled', v)}
-          tip="Run a fast rough pass before the finish pass. Uses a larger stepover and stays above the surface by the allowance amount — removes bulk material quickly." />
-        {p.roughEnabled && <>
-          <Field label="Stepover" unit={distUnit} tip="Step between rough raster lines. 3–5× the finish stepover is typical — e.g. 6–10 mm for a 6 mm ball-nose.">
-            <NumInput value={toDisp(p.roughStepover ?? 6)} onChange={v => set('roughStepover', toMM(v))} min={isInch ? 0.01 : 0.5} step={dStep} />
-          </Field>
-          <Field label="Allowance" unit={distUnit} tip="How far above the surface the rough pass stays. The finish pass then removes this remaining material. Typical: 0.5–2 mm.">
-            <NumInput value={toDisp(p.roughAllowance ?? 1)} onChange={v => set('roughAllowance', toMM(v))} min={0} step={isInch ? 0.005 : 0.1} />
-          </Field>
-          <Field label="Feed Rate" unit={feedUnit} tip="Feed rate for the rough pass. Can be faster than finish since surface quality isn't critical.">
-            <NumInput value={toDisp(p.roughFeedRate ?? p.feedRate ?? 2000)} onChange={v => set('roughFeedRate', toMM(v))} step={isInch ? 2 : 50} min={isInch ? 0.04 : 1} />
-          </Field>
-        </>}
-
-        <div style={S.section}>Finish Pass</div>
-        <CheckField label="Enabled" value={p.finishEnabled !== false} onChange={v => set('finishEnabled', v)}
-          tip="Run a finish pass that follows the actual surface using the drop-cutter algorithm. This is the primary surface-quality pass." />
-        {p.finishEnabled !== false && <>
-          <Field label="Finish Tool" tip="Select a ball-nose end mill for the finish pass. Leave as 'Same as rough' to reuse the primary tool. A smaller ball-nose gives tighter scallops and smoother surfaces.">
-            <select style={S.select} value={p.finishToolId || ''} onChange={e => {
-              const toolId = e.target.value || null;
-              const tool = toolId ? tools.find(t => t.id === toolId) : null;
-              onChange({ params: { ...p, finishToolId: toolId, finishToolDiameter: tool ? tool.diameter : null } });
-            }}>
-              <option value="">Same as rough tool</option>
-              {tools.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.name} (⌀{isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter}{distUnit})
-                </option>
-              ))}
-            </select>
-          </Field>
-          {!p.finishToolId && (
-            <Field label="Finish Diameter" unit={distUnit} tip="Diameter of the ball-nose finish cutter. Controls the drop-cutter kernel radius — smaller diameter = more accurate surface following but slower.">
-              <NumInput value={toDisp(p.finishToolDiameter ?? p.toolDiameter ?? 6.35)} onChange={v => set('finishToolDiameter', toMM(v))} min={isInch ? 0.004 : 0.1} step={isInch ? 0.001 : 0.01} />
-            </Field>
-          )}
-          <Field label="Stepover" unit={distUnit} tip="Distance between adjacent finish raster lines. Smaller = smoother scallop but longer run time. Typical: 3–10% of tool diameter for finishing.">
-            <NumInput value={toDisp(p.stepover ?? 2)} onChange={v => set('stepover', toMM(v))} min={isInch ? 0.001 : 0.1} step={dStep} />
-          </Field>
-          <Field label="Z Offset" unit={distUnit} tip="Shift the finish path up (+) or down (−). Use a small positive value (e.g. 0.1 mm) as a final spring-pass allowance, or 0 for full depth.">
-            <NumInput value={toDisp(p.zOffset ?? 0)} onChange={v => set('zOffset', toMM(v))} step={isInch ? 0.001 : 0.05} />
-          </Field>
-        </>}
-
-        <div style={S.section}>Clearance</div>
-        <Field label="Safe Z" unit={distUnit} tip="Rapid clearance height between raster lines. Must clear all raised features and clamps.">
-          <NumInput value={toDisp(p.safeZ ?? 5)} onChange={v => set('safeZ', toMM(v))} step={isInch ? 0.05 : 1} />
-        </Field>
-        {commonSpeeds}
-
-        <div style={S.section}>Heightmap</div>
-        <Field label="Status" tip="The heightmap is sampled from the STL in the 3D view. Use '⬇ Sample Heights' in the 3D HUD to refresh after moving the stock or reloading the STL.">
-          <span style={{ ...S.input, fontSize: 10, color: state.stlHeightmap ? '#88ff88' : '#ff8844' }}>
-            {state.stlHeightmap
-              ? `${state.stlHeightmap.gridW}×${state.stlHeightmap.gridH} — ready`
-              : 'Not sampled — use ⬇ Sample Heights in the 3D view'}
-          </span>
-        </Field>
-      </>}
+      {op.type === 'stlraster' && <ReliefParams {...{ op, p, tools, set, onChange, toDisp, toMM, isInch, distUnit, feedUnit, dStep }} />}
     </div>
+  );
+}
+
+// ── 3D Raster (STL) ──────────────────────────────────────────────────────────
+
+const SMALL_BTN = { flex: 1, padding: '4px 6px', fontSize: 10, background: '#1a1a38', color: '#aaaadd', border: '1px solid #333366', borderRadius: 3, cursor: 'pointer' };
+
+function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distUnit, feedUnit, dStep }) {
+  const { state, dispatch } = useApp();
+  const model = state.stlModel, size = model ? modelSize(model) : null;
+  const put = m => dispatch({ type: 'SET_STL_MODEL', payload: m });
+  const load = async () => {
+    try { const m = await pickStl(); if (m) put({ ...m, drop: model?.drop ?? 0 }); }
+    catch (e) { dispatch({ type: 'SET_STATUS', payload: e.message }); }
+  };
+  const inches = model && Math.abs(model.scale - 25.4) < 1e-6, asIs = model && Math.abs(model.scale - 1) < 1e-6;
+  const num = (label, key, dflt, tip, min = 0, step = dStep) => (
+    <Field label={label} unit={distUnit} tip={tip}><NumInput value={toDisp(p[key] ?? dflt)} onChange={v => set(key, toMM(v))} min={min} step={step} /></Field>
+  );
+  const speed = (label, key, dflt, tip) => (
+    <Field label={label} unit={feedUnit} tip={tip}><NumInput value={toDisp(p[key] ?? dflt)} onChange={v => set(key, toMM(v))} step={isInch ? 2 : 50} min={isInch ? 0.04 : 1} /></Field>
+  );
+  const bits = reliefBits(op, tools);
+  const ridge = (c, step) => { const h = ridgeHeight(c, step); return isInch ? `${(h / 25.4).toFixed(4)}"` : `${h.toFixed(3)} mm`; };
+  const bitFields = (idValue, pick, blank, dia, shape, tip, taper) => (
+    <>
+      <Field label="Tool" tip="The bit for this pass. Its shape comes from the Tool Library: ball nose, tapered ball nose or flat.">
+        <select style={S.select} value={idValue || ''} onChange={e => pick(e.target.value || null)}>
+          <option value="">{blank}</option>
+          {tools.map(t => <option key={t.id} value={t.id}>{t.name} (⌀{isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter}{distUnit})</option>)}
+        </select>
+      </Field>
+      {!idValue && <>
+        <Field label="Bit Shape" tip="Flat: square end mill, clears fastest. Ball: round nose. Tapered ball: a small round tip on angled sides, for fine detail.">
+          <Sel value={p[shape] ?? 'ball'} onChange={v => set(shape, v)} options={[['flat', 'Flat end mill'], ['ball', 'Ball nose'], ['taper', 'Tapered ball nose']]} />
+        </Field>
+        {num('Diameter', dia, p.toolDiameter ?? 6.35, 'Cutting diameter. For a tapered bit, the widest part that cuts.', isInch ? 0.004 : 0.1, isInch ? 0.0625 : 0.5)}
+        {p[shape] === 'taper' && <>
+          {num('Tip Diameter', tip, 1, 'Diameter of the round tip: twice the tip radius.', 0, isInch ? 0.005 : 0.1)}
+          <Field label="Taper / Side" unit="°" tip="Angle of one side, measured from straight up."><NumInput value={p[taper] ?? 5} onChange={v => set(taper, v)} min={0.5} max={45} step={0.5} /></Field>
+        </>}
+      </>}
+    </>
+  );
+  const dppTip = 'The most this bit takes off at a time. Deeper areas are cut in steps, from the top down. 0 = all in one pass.';
+
+  return (
+    <>
+      <div style={S.section}>3D Model</div>
+      <Field label="Model" tip="The STL is centred on the board, with its highest point at the top of the wood. It is saved with the project.">
+        <span style={{ ...S.input, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: model ? '#88ff88' : '#ff8844' }} title={model?.name}>{model ? model.name : 'None loaded'}</span>
+      </Field>
+      <div style={{ display: 'flex', gap: 4, margin: '4px 0' }}>
+        <button style={SMALL_BTN} onClick={load}>⬆ {model ? 'Replace STL' : 'Load STL'}</button>
+        {model && <button style={SMALL_BTN} title="Turn it a quarter turn, flat on the board" onClick={() => put(turnModel(model, 'z'))}>⟳ Turn</button>}
+        {model && <button style={SMALL_BTN} title="Tip it up a quarter turn, for a model that loads standing on edge or face down" onClick={() => put(turnModel(model, 'x'))}>⤴ Tip</button>}
+      </div>
+      {model && <>
+        <Field label="File Is In" tip="STL files don't say whether they are in inches or mm. If the size below is about 25 times off, change this.">
+          <Sel value={inches ? 'inch' : asIs ? 'mm' : 'own'} onChange={v => v !== 'own' && put({ ...model, scale: v === 'inch' ? 25.4 : 1 })} options={[['mm', 'Millimetres'], ['inch', 'Inches'], ...(inches || asIs ? [] : [['own', 'Resized']])]} />
+        </Field>
+        <Field label="Width (X)" unit={distUnit} tip="Changing the width or length resizes the whole model."><NumInput value={toDisp(size.w)} onChange={v => v > 0 && put({ ...model, scale: toMM(v) / model.w })} min={0.01} step={dStep} /></Field>
+        <Field label="Length (Y)" unit={distUnit} tip="Changing the width or length resizes the whole model."><NumInput value={toDisp(size.l)} onChange={v => v > 0 && put({ ...model, scale: toMM(v) / model.l })} min={0.01} step={dStep} /></Field>
+        <Field label="Height (Z)" unit={distUnit} tip="Highest to lowest point. Changing it makes the carving flatter or deeper without changing its width or length."><NumInput value={toDisp(size.h)} onChange={v => v > 0 && put({ ...model, zScale: toMM(v) / (model.h * model.scale) })} min={0.001} step={isInch ? 0.05 : 1} /></Field>
+        <Field label="Start Below Top" unit={distUnit} tip="How far below the top of the board the model's highest point sits. 0 = level with the top."><NumInput value={toDisp(model.drop || 0)} onChange={v => put({ ...model, drop: Math.max(0, toMM(v)) })} min={0} step={isInch ? 0.01 : 0.25} /></Field>
+      </>}
+
+      <div style={S.section}>Area</div>
+      <Field label="Direction" tip="Which way the bit runs back and forth. Crosshatch finishes both ways, for a smoother surface in about twice the finishing time.">
+        <Sel value={p.direction ?? 'x'} onChange={v => set('direction', v)} options={[['x', 'X Lines (↔)'], ['y', 'Y Lines (↕)'], ['both', 'Crosshatch (↔↕)']]} />
+      </Field>
+      <Field label="Model Edge" tip="Cut to the edge: the bit runs right to the model's edge, so half of it hangs over and cuts the wood next to it. Stay inside: nothing outside the model is cut, but a bit's width around the rim can't be reached.">
+        <Sel value={p.edges ?? 'past'} onChange={v => set('edges', v)} options={[['past', 'Cut to the edge'], ['inside', 'Stay inside']]} />
+      </Field>
+      {num('Top of Stock', 'topZ', 0, 'Z of the top of the board. 0 when you zero Z on top of the wood.', undefined, isInch ? 0.02 : 0.5)}
+
+      <div style={S.section}>Rough Pass</div>
+      <CheckField label="Enabled" value={!!p.roughEnabled} onChange={v => set('roughEnabled', v)} tip="Clears most of the wood in steps, leaving a little for the finish pass." />
+      {p.roughEnabled && <>
+        {bitFields(op.toolId, id => onChange({ toolId: id }), 'Type it in...', 'toolDiameter', 'toolShape', 'toolTipDia', 'toolTaper')}
+        {num('Depth per Pass', 'roughDepthPerPass', 0, dppTip, 0, isInch ? 0.03125 : 0.5)}
+        {num('Stepover', 'roughStepover', 2.54, 'Distance between lines. About 40% of the bit is typical.', isInch ? 0.004 : 0.1)}
+        {num('Leave for Finish', 'roughAllowance', 0.508, 'Wood left on every side for the finish bit. 0.02" is typical.', 0, isInch ? 0.005 : 0.1)}
+        <Field label="Spindle RPM" unit="rpm"><NumInput value={p.spindleRpm || 18000} onChange={v => set('spindleRpm', v)} step={100} min={100} /></Field>
+        {speed('Feed Rate', 'roughFeedRate', p.feedRate ?? 2540, 'Cutting speed. It slows down by itself going downhill into solid wood.')}
+        {speed('Plunge Rate', 'plungeRate', 762, 'Speed straight down into the wood.')}
+      </>}
+
+      <div style={S.section}>Finish Pass</div>
+      <CheckField label="Enabled" value={p.finishEnabled !== false} onChange={v => set('finishEnabled', v)} tip="Follows the surface of the model with close lines." />
+      {p.finishEnabled !== false && <>
+        {bitFields(p.finishToolId, id => set('finishToolId', id), 'Type it in...', 'finishToolDiameter', 'finishShape', 'finishTipDia', 'finishTaper')}
+        {num('Depth per Pass', 'finishDepthPerPass', 0, `${dppTip} Only matters where roughing left more than this, or with the rough pass off.`, 0, isInch ? 0.03125 : 0.5)}
+        {num('Stepover', 'stepover', 0.381, 'Distance between lines. Smaller is smoother and slower.', isInch ? 0.002 : 0.05, isInch ? 0.005 : 0.1)}
+        <div style={{ fontSize: 10, color: '#8888aa', margin: '2px 0 4px' }}>Ridges left between lines: about {ridge(bits.finish.cutter, p.stepover ?? 0.381)} on level areas, more on slopes.</div>
+        <Field label="Spindle RPM" unit="rpm"><NumInput value={p.finishRpm || p.spindleRpm || 18000} onChange={v => set('finishRpm', v)} step={100} min={100} /></Field>
+        {speed('Feed Rate', 'feedRate', 2540, 'Cutting speed.')}
+        {speed('Plunge Rate', 'finishPlungeRate', p.plungeRate ?? 762, 'Speed straight down into the wood.')}
+        {num('Z Offset', 'zOffset', 0, 'Moves the finish up (+) or down (−). Normally 0.', undefined, isInch ? 0.001 : 0.05)}
+      </>}
+
+      <div style={S.section}>Clearance</div>
+      {num('Safe Z', 'safeZ', 6.35, 'Height for moves between cuts. Must clear clamps.', undefined, isInch ? 0.05 : 1)}
+    </>
   );
 }

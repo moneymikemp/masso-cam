@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { modelSize } from '../../cam/relief';
 import { useApp, appUnits } from '../../store/AppContext';
 import { getBounds } from '../../dxf/parser';
 
@@ -114,7 +115,7 @@ function NumInput({ value, onChange, min, step = 0.1 }) {
 
 export default function StockPanel() {
   const { state, dispatch } = useApp();
-  const { stockConfig, entities, layers, operations, stlBounds, workspaces, activeWorkspaceId } = state;
+  const { stockConfig, entities, layers, operations, stlModel, workspaces, activeWorkspaceId } = state;
   const workspace = workspaces.find(w => w.id === activeWorkspaceId);
   // A plug is cut from its own piece of wood, with the design in the middle of it.
   const plugOps = operations.filter(o => o.type === 'taperedplug' && (o.workspaceId ?? 'default') === activeWorkspaceId && o.selectedIds?.length);
@@ -136,7 +137,8 @@ export default function StockPanel() {
   }, [entities, operations, activeWorkspaceId]); // eslint-disable-line
   const hasDXF = bounds != null;
   // "Fit Stock to Part" also works when an STL is loaded (uses stored footprint dimensions).
-  const hasGeometry = hasDXF || stlBounds != null;
+  const stlSize = stlModel ? modelSize(stlModel) : null;
+  const hasGeometry = hasDXF || stlSize != null;
 
   const set = (key, val) => dispatch({ type: 'SET_STOCK_CONFIG', payload: { [key]: val } });
 
@@ -173,8 +175,8 @@ export default function StockPanel() {
       const l  = stockConfig.length ?? 0;
       const stockCX = ox - xFrac * w + w / 2;
       const stockCY = oy - yFrac * l + l / 2;
-      const halfW = stlBounds.partW / 2;
-      const halfH = stlBounds.partH / 2;
+      const halfW = stlSize.w / 2;
+      const halfH = stlSize.l / 2;
       gMinX = stockCX - halfW;  gMaxX = stockCX + halfW;
       gMinY = stockCY - halfH;  gMaxY = stockCY + halfH;
     }

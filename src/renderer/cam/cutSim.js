@@ -4,6 +4,8 @@
 // sweeps out (worked out per cell, not stamped in steps, so 5° walls come out
 // true). Rapids are carved too, and any wood they hit is flagged.
 
+import { reliefBits } from './relief';
+
 const FLAG_DEPTH = 0.2; // mm of wood a rapid may graze before it is flagged
 
 /** Cutter shape: { R, tan, tipR, ball }. tan = 0 is a straight tool. */
@@ -15,7 +17,7 @@ export function makeCutter({ R, tan = 0, tipR = 0, ball = false }) {
   return {
     R, tan, te, br, roundTo, flatR: ball ? 0 : tan > 0 ? tipR : R, ball,
     // Height of the cutter's surface above its tip, e away from the axis.
-    height: e => (e < roundTo ? br - Math.sqrt(Math.max(0, br * br - e * e)) : tan > 0 ? Math.max(0, (e - te) / tan) : 0),
+    height: e => (e < roundTo || (ball && tan === 0) ? br - Math.sqrt(Math.max(0, br * br - e * e)) : tan > 0 ? Math.max(0, (e - te) / tan) : 0),
     // Widest the cutter is when buried d deep.
     reach: d => (tan > 0 ? Math.min(R, Math.max(te + d * tan, roundTo && d < br ? Math.sqrt(Math.max(0, 2 * br * d - d * d)) : 0)) : R),
   };
@@ -25,6 +27,7 @@ export function makeCutter({ R, tan = 0, tipR = 0, ball = false }) {
 export function cutterFor(op, sub, tools = []) {
   const p = op.params || {};
   const rad = deg => Math.tan(deg * Math.PI / 180);
+  if (op.type === 'stlraster') return reliefBits(op, tools)[sub?.name === 'Finish' ? 'finish' : 'rough'].cutter;
   if (sub && sub.name !== 'V-Bit') {
     const pass = { 'Taper Contour': 'taperContour', 'Taper Cleanup': 'taperCleanup', 'Detail Endmill': 'detailEndmill', 'Bulk Endmill': 'bulkEndmill' }[sub.name];
     const v = p.passes?.[pass];
@@ -39,7 +42,7 @@ export function cutterFor(op, sub, tools = []) {
   const R = (tool?.diameter || p.toolDiameter || 6.35) / 2;
   if (op.type === 'vcarve5' || op.type === 'cornerlift') return makeCutter({ R, tan: rad(p.halfAngle ?? 15), tipR: (p.tipDiameter ?? 0) / 2 });
   if (op.type === 'chamfer') return makeCutter({ R, tan: rad(90 - (p.chamferAngle || 45)) });
-  if (op.type === 'stlraster' || tool?.type === 'ball') return makeCutter({ R, ball: true });
+  if (tool?.type === 'ball') return makeCutter({ R, ball: true });
   if (tool?.type === 'tapered' && tool.taperAngle > 0) return makeCutter({ R, tan: rad(tool.taperAngle), tipR: (tool.tipDiameter || 0) / 2, ball: tool.taperAngle < 10 && tool.tipDiameter > 0 });
   return makeCutter({ R });
 }

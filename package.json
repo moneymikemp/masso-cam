@@ -1,6 +1,6 @@
 {
   "name": "dmd-cam",
-  "version": "3.14.1",
+  "version": "3.15.0",
   "description": "2.5D CAM software for CNC routing",
   "author": "DMDCNC",
   "main": "src/main/main.js",

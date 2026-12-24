@@ -219,7 +219,7 @@ export default function App() {
   useEffect(() => {
     if (cadMode || activePanelTab === 'stock') return undefined;
     const here = id => entities.some(e => e.id === id);
-    const waiting = operations.filter(o => o.recalc && !o.toolpath && o.enabled && (!o.selectedIds?.length ? entities.length : o.selectedIds.some(here)));
+    const waiting = operations.filter(o => o.recalc && !o.toolpath && o.enabled && (o.type === 'stlraster' ? state.stlModel : !o.selectedIds?.length ? entities.length : o.selectedIds.some(here)));
     if (!waiting.length) return undefined;
     const op = waiting[0];
     dispatch({ type: 'SET_STATUS', payload: `Recalculating ${op.name}…${waiting.length > 1 ? ` (${waiting.length} to go)` : ''}` });

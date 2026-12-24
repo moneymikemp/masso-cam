@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.14.1** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.15.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
@@ -35,6 +35,7 @@
 26. [V-Carve: clearing wide areas with end mills](#v-carve-clearing-wide-areas-with-end-mills)
 27. [Keeping toolpaths up to date](#keeping-toolpaths-up-to-date)
 28. [Plasma](#plasma)
+29. [3D Raster: carving an STL model](#3d-raster-carving-an-stl-model)
 
 ---
 
@@ -680,6 +681,25 @@ The Stock tab comes first, and is where a new project starts. If the stock, a sh
 | Checks | Duplicate lines are cut once. Warnings for lead-ins with no clear spot, outlines with a gap, materials with no amps, spots thinner than the kerf, and programs bigger than the table |
 
 The Plasma Setup & First Cut guide covers this start to finish.
+
+---
+
+## 3D Raster: carving an STL model
+
+Open **◈ 3D**, click **⬆ Load STL**, then **▦ Raster TP**. (Or add **3D Raster (STL)** with **+** on the Ops tab.) The model is centred on the board with its highest point at the top of the wood, and is saved with the project.
+
+| Setting | Description |
+|---|---|
+| File Is In | STL files don't say inches or mm. If the size is about 25 times off, change this |
+| Width / Length / Height | Resize the model. Height changes how deep the carving is without changing the rest |
+| Start Below Top | Sinks the whole model below the top of the board |
+| Turn / Tip | Quarter turns, for a model that loads the wrong way round |
+| Model Edge | Cut right to the model's edge, or stay inside it |
+| Rough Pass | Clears in steps of **Depth per Pass**, leaving a little on every side for the finish bit |
+| Finish Pass | Close lines that follow the model. Where roughing couldn't reach, it steps down by its own **Depth per Pass** first |
+| Bit shapes | Flat, ball nose or tapered ball nose, from the Tool Library or typed in |
+
+Different rough and finish bits are saved as separate files, or as tool changes with a toolchanger. It cuts from straight above, so undercuts are not reached.
 
 ---
 

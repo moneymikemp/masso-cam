@@ -28,7 +28,7 @@ const OP_TYPES = [
   { type: 'cornerlift',    label: 'Corner Lift (Diag)', icon: '▲', desc: 'Diagnostic: bisector walk from sharp corners — validate V-carve terminal geometry' },
   { type: 'dogbone',       label: 'Dogbone Fillets', icon: '⊕', desc: 'Drill internal corners for square-fit pockets' },
   { type: 'text',          label: 'Text Engraving',  icon: 'T',  desc: 'Engrave, outline, or pocket lettering' },
-  { type: 'stlraster',     label: '3D Raster (STL)', icon: '▦',  desc: 'Ball-nose raster over loaded STL model' },
+  { type: 'stlraster',     label: '3D Raster (STL)', icon: '▦',  desc: 'Carve a 3D model: rough in steps, then a ball nose finish' },
 ];
 
 const S = {
@@ -77,6 +77,7 @@ export default function OperationsPanel() {
 
   const selectedOp = operations.find(o => o.id === selectedOperationId);
 
+  const stockTop = state.stockConfig?.topZ ?? 0;
   function addOperation(type) {
     const info = [...OP_TYPES, ...PLASMA_OP_TYPES].find(t => t.type === type);
     dispatch({
@@ -84,8 +85,8 @@ export default function OperationsPanel() {
       payload: {
         type,
         name: info?.label || type,
-        params: getDefaultParams(type),
-        selectedIds: [...selectedEntityIds],
+        params: type === 'stlraster' ? { ...getDefaultParams(type), topZ: stockTop, safeZ: stockTop + 6.35 } : getDefaultParams(type),
+        selectedIds: type === 'stlraster' ? [] : [...selectedEntityIds],
       }
     });
     setShowAddMenu(false);

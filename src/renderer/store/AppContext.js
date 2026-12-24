@@ -1,3 +1,4 @@
+import { packModel, unpackModel } from '../cam/relief';
 import { followText, textIdOf } from '../cam/textBox';
 import React, { createContext, useContext, useReducer, useCallback, useEffect } from 'react';
 import { v4 as uuid } from 'uuid';
@@ -93,9 +94,7 @@ const initialState = {
     stockOffset: 0,   // uniform per-side margin applied around part bounds (mm)
   },
 
-  // STL model footprint (set when STL is loaded in 3D view; null when no STL)
-  stlBounds: null,    // { partW, partH } in mm (Fusion XY footprint)
-  stlHeightmap: null, // { heights, gridW, gridH, minX, maxX, minY, maxY, minH, maxH } — set after sampling
+  stlModel: null, // 3D model to carve, from makeModel() in cam/relief.js
 
   // Machine / post config
   machineConfig: {
@@ -206,11 +205,8 @@ function reducer(state, action) {
       return { ...state, entities, layers, bounds, selectedEntityIds: [], entityHistory: [], entityFuture: [], textEdit: null, dirty: true };
     }
 
-    case 'SET_STL_BOUNDS':
-      return { ...state, stlBounds: action.payload };
-
-    case 'SET_STL_HEIGHTMAP':
-      return { ...state, stlHeightmap: action.payload };
+    case 'SET_STL_MODEL':
+      return { ...state, stlModel: action.payload, dirty: true };
 
     case 'SET_LAYERS': return { ...state, layers: action.payload };
 
@@ -683,6 +679,7 @@ function reducer(state, action) {
         activePanelTab: operations.length ? 'operations' : 'stock',
         partList:      p.partList || [],
         nestSheets:    p.nestSheets || [],
+        stlModel:      unpackModel(p.stlModel),
         gcodeOutput:   '',
         selectedEntityIds: [],
         selectedOperationId: null,
@@ -707,11 +704,12 @@ function reducer(state, action) {
 function withRecalc(state, action) {
   const next = reducer(state, action);
   const redrawn = next.entities !== state.entities;
-  if (action.type === 'LOAD_PROJECT' || (!redrawn && action.type !== 'SET_STOCK_CONFIG') || !next.operations.length) return next;
+  if (action.type === 'LOAD_PROJECT' || (!redrawn && !['SET_STOCK_CONFIG', 'SET_STL_MODEL'].includes(action.type)) || !next.operations.length) return next;
   const before = new Map(state.operations.map(op => [op.id, op]));
   let changed = null; // ids of shapes that are new, gone or different
   const touched = op => {
-    if (!redrawn || op.type === 'stlraster') return false;
+    if (op.type === 'stlraster') return next.stlModel !== state.stlModel || ((op.workspaceId ?? 'default') === state.activeWorkspaceId && next.stockConfig !== state.stockConfig);
+    if (!redrawn) return false;
     if (!changed) {
       const old = new Map(state.entities.map(e => [e.id, e]));
       changed = new Set();
@@ -781,6 +779,7 @@ export function AppProvider({ children }) {
     stockConfig: state.stockConfig,
     partList: state.partList,
     nestSheets: state.nestSheets,
+    stlModel: packModel(state.stlModel),
   }), [state]);
 
   return (
@@ -865,7 +864,9 @@ export function getDefaultParams(type) {
         bulkEndmill:   { enabled: true, toolId: null, diameter: 6.35, rpm: 15000, feed: 762, plunge: 337.82, depthPerPass: 0, leadInStyle: 'helical', wallStock: 0.254 },
       },
     };
-    case 'stlraster': return { safeZ: 5, feedRate: 1500, plungeRate: 500, spindleRpm: 18000, toolDiameter: 6.35, stepover: 2, zOffset: 0, direction: 'x', finishEnabled: true, finishToolId: null, finishToolDiameter: null, roughEnabled: false, roughStepover: 6, roughAllowance: 1, roughFeedRate: 2000 };
+    case 'stlraster': return { topZ: 0, safeZ: 6.35, feedRate: 2540, plungeRate: 762, spindleRpm: 18000, direction: 'x', edges: 'past',
+      roughEnabled: true, toolShape: 'flat', toolDiameter: 6.35, toolTipDia: 1, toolTaper: 5, roughDepthPerPass: 3.175, roughStepover: 2.54, roughAllowance: 0.508, roughFeedRate: 2540,
+      finishEnabled: true, finishToolId: null, finishShape: 'ball', finishToolDiameter: 3.175, finishTipDia: 1, finishTaper: 5, finishDepthPerPass: 3.175, stepover: 0.381, finishRpm: 18000, finishPlungeRate: 762, zOffset: 0 };
     case 'dogbone': return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 500, spindleRpm: 18000, totalDepth: 10, depthPerPass: 3, toolDiameter: 6.35, cornerMode: 'auto', selectedCorners: [] };
     case 'text':    return {
       safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 500, spindleRpm: 18000,

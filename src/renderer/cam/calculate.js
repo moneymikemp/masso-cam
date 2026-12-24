@@ -1,5 +1,5 @@
 import { generateToolpath } from './toolpath';
-import { workspaceStock } from '../store/AppContext';
+import { workspaceStock, stockLowerLeft } from '../store/AppContext';
 
 /** The toolpath of an operation, with the tools, drawing and stock as they are in `state`. */
 export function calculateOperation(op, state) {
@@ -22,15 +22,13 @@ export function calculateOperation(op, state) {
     ? entities.filter(e => op.selectedIds.includes(e.id))
     : entities;
   const injectedParams = { ...op.params, toolDiameter };
-  if (resolvedStepover != null) injectedParams.stepover = resolvedStepover;
-  // For stlraster: resolve the separate finish-pass tool diameter if one is selected.
-  if (op.type === 'stlraster' && injectedParams.finishToolId) {
-    const finishTool = tools.find(t => t.id === injectedParams.finishToolId);
-    if (finishTool) injectedParams.finishToolDiameter = finishTool.diameter;
-  }
+  if (op.type === 'stlraster') injectedParams.toolDiameter = op.params.toolDiameter; // it looks its two bits up itself
+  else if (resolvedStepover != null) injectedParams.stepover = resolvedStepover;
+  const stockConfig = workspaceStock(state, op.workspaceId ?? 'default'), ll = stockLowerLeft(stockConfig);
+  const board = { x0: ll.x, y0: ll.y, x1: ll.x + stockConfig.width, y1: ll.y + stockConfig.length, thickness: stockConfig.thickness };
   return generateToolpath(
     { ...op, params: injectedParams },
     entitiesToUse,
-    { stockConfig: workspaceStock(state, op.workspaceId ?? 'default'), allEntities: entities, stlHeightmap: state.stlHeightmap }
+    { stockConfig, board, allEntities: entities, stlModel: state.stlModel, tools }
   );
 }
