@@ -128,14 +128,19 @@ function makeLines(grid, cutter, allow, step, axis, wall, base) {
   const n = Math.max(1, Math.ceil((last - first) / step - 1e-6));
   // A square-cornered bit stands half a cell off, so grid rounding can't put its corner in a wall.
   const reach = cutter.R + allow + (cutter.flatR > 0 && cutter.tan === 0 ? res / 2 : 0), cells = Math.ceil(reach / res);
-  const kernel = frac => { // frac: how far past row 0 the line sits, in cells
+  const kernels = new Map();
+  const kernel = f0 => { // f0: how far past row 0 the line sits, in cells (to the nearest 1/16)
+    const frac = Math.round(f0 * 16) / 16;
+    if (kernels.has(frac)) return kernels.get(frac);
     const list = [];
     for (let c = -cells; c <= cells + 1; c++) for (let a = -cells; a <= cells; a++) {
       const e = Math.hypot(a, c - frac) * res;
       if (e < reach) list.push([a * dA + c * dC, cutter.height(Math.min(cutter.R, Math.max(0, e - allow)))]);
     }
     list.sort((p, q) => p[1] - q[1]);
-    return { off: Int32Array.from(list, k => k[0]), h: Float32Array.from(list, k => k[1]) };
+    const made = { off: Int32Array.from(list, k => k[0]), h: Float32Array.from(list, k => k[1]) };
+    kernels.set(frac, made);
+    return made;
   };
   const outside = wall ? 0 - base : EMPTY; // uncut board beside the model, when the bit has to stay inside it
   // Highest wood within reach of each point of a row: nothing further out than
@@ -289,7 +294,8 @@ function woodLeft(box, top, reach) {
         const e = Math.max(0, Math.hypot(q - a, j - b) - 1) * res;
         if (e <= cutter.R) z = Math.max(z, top - sim.depth[j * W + q] - cutter.height(e));
       }
-      return Math.min(top, z);
+      // Steep-sided bits touch much higher up for a hair of sideways error.
+      return Math.min(top, z + (cutter.tan > 0 ? Math.min(6, res / cutter.tan) : 0.5));
     },
   };
 }
@@ -313,7 +319,7 @@ export function generateRelief(op, { model, stock, tools = [] }) {
   const used = [roughOn && rough.cutter, finishOn && finish.cutter].filter(Boolean);
   if (!used.length) return fail('Turn on the rough pass, the finish pass, or both.');
   const area = (box.x1 - box.x0) * (box.y1 - box.y0), fine = Math.min(...used.map(c => (c.tan > 0 ? c.tipR || 0.5 : c.R)));
-  const res = Math.max(Math.sqrt(area / 4e6), Math.min(0.25, Math.max(0.08, fine / 6)));
+  const res = Math.max(Math.sqrt(area / 6e6), Math.min(0.15, Math.max(0.08, fine / 6)));
   const allow = Math.max(0, p.roughAllowance ?? 0.5), maxR = Math.max(...used.map(c => c.R)) + allow;
   const grid = heightGrid(model, cx, cy, box, res, Math.ceil(maxR / res) + 3);
 
@@ -390,7 +396,10 @@ export function generateRelief(op, { model, stock, tools = [] }) {
 
 export function packModel(m) {
   if (!m) return null;
-  const { pos, ...rest } = m, u = new Uint8Array(pos.buffer, pos.byteOffset, pos.byteLength);
+  // 16 bits a number: good to a few ten-thousandths of an inch on a foot-wide model.
+  const { pos, ...rest } = m, q = new Uint16Array(pos.length), lo = [-m.w / 2, -m.l / 2, -m.h], size = [m.w, m.l, m.h];
+  for (let i = 0; i < pos.length; i++) { const a = i % 3; q[i] = size[a] > 0 ? Math.round(Math.min(1, Math.max(0, (pos[i] - lo[a]) / size[a])) * 65535) : 0; }
+  const u = new Uint8Array(q.buffer);
   let s = '';
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
   return { ...rest, data: btoa(s) };
@@ -402,6 +411,8 @@ export function unpackModel(m) {
     const s = atob(m.data), u = new Uint8Array(s.length);
     for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
     const { data, ...rest } = m;
-    return { ...rest, pos: new Float32Array(u.buffer) };
+    const q = new Uint16Array(u.buffer), pos = new Float32Array(q.length), lo = [-m.w / 2, -m.l / 2, -m.h], size = [m.w, m.l, m.h];
+    for (let i = 0; i < q.length; i++) { const a = i % 3; pos[i] = lo[a] + q[i] / 65535 * size[a]; }
+    return { ...rest, pos };
   } catch { return null; }
 }

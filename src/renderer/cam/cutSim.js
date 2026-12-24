@@ -93,6 +93,7 @@ export function createSim({ x0, y0, res, W, H }, topZ, stock) {
     const k = Math.max(-0.9999, Math.min(0.9999, m * c.tan)), lean = c.tan > 0 ? k / Math.sqrt(1 - k * k) : 0;
     const wide = c.tan > 0 ? c.flatR : c.R, r2 = r * r + 1e-9, edge = Math.max(0, r - res * 1.5) ** 2;
     let worst = 0, wx = 0, wy = 0;
+    const flag = rapid && !(L < 1e-6 && b.z >= a.z); // lifting straight out of a cut can't hit anything new
     for (let j = j0; j <= j1; j++) {
       const py = y0 + j * res - a.y;
       for (let i = i0; i <= i1; i++) {
@@ -118,7 +119,7 @@ export function createSim({ x0, y0, res, W, H }, topZ, stock) {
         if (best > depth[q]) {
           // Skip the outermost ring of cells: grid rounding, not a real hit.
           const over = s0 < 0 ? s0 : s0 > L ? s0 - L : 0;
-          if (rapid && over * over + p * p < edge && best - depth[q] > FLAG_DEPTH) {
+          if (flag && over * over + p * p < edge && best - depth[q] > FLAG_DEPTH) {
             const X = px + a.x, Y = py + a.y;
             if (!stock || (X > stock.x0 && X < stock.x1 && Y > stock.y0 && Y < stock.y1)) {
               hit[q] = 1;

@@ -779,7 +779,7 @@ export default function App() {
   }, [state.dirty, dispatch]);
 
   const saveProject = useCallback(async (saveAs = false) => {
-    const data = JSON.stringify(getProject(), null, 2);
+    const data = JSON.stringify(getProject());
     if (window.electron) {
       let path = saveAs ? null : state.projectPath;
       if (!path) path = await window.electron.saveProject(state.projectPath || (safeName(state.projectName) ? `${safeName(state.projectName)}.dmdcam` : null));
