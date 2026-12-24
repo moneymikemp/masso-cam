@@ -1,4 +1,5 @@
 import { generateToolpath } from './toolpath';
+import { reachNeeded, reachWarnings, boardReach } from './reach';
 import { workspaceStock, stockLowerLeft } from '../store/AppContext';
 
 /** The toolpath of an operation, with the tools, drawing and stock as they are in `state`. */
@@ -24,11 +25,30 @@ export function calculateOperation(op, state) {
   const injectedParams = { ...op.params, toolDiameter };
   if (op.type === 'stlraster') injectedParams.toolDiameter = op.params.toolDiameter; // it looks its two bits up itself
   else if (resolvedStepover != null) injectedParams.stepover = resolvedStepover;
-  const stockConfig = workspaceStock(state, op.workspaceId ?? 'default'), ll = stockLowerLeft(stockConfig);
-  const board = { x0: ll.x, y0: ll.y, x1: ll.x + stockConfig.width, y1: ll.y + stockConfig.length, thickness: stockConfig.thickness };
-  return generateToolpath(
+  const { stockConfig, board } = boardOf(op.workspaceId, state);
+  const toolpath = generateToolpath(
     { ...op, params: injectedParams },
     entitiesToUse,
     { stockConfig, board, allEntities: entities, stlModel: state.stlModel, tools }
   );
+  if (op.type === 'plasma' || !toolpath?.moves?.length) return toolpath;
+  const at = state.operations.findIndex(o => o.id === op.id);
+  const before = state.operations.slice(0, Math.max(0, at)).filter(o => sameBoard(o, op) && o.enabled && o.type !== 'plasma' && o.toolpath?.moves?.length);
+  const { problems, notes } = reachWarnings(reachNeeded({ ...op, toolpath }, before, tools, board));
+  return problems.length || notes.length ? { ...toolpath, warnings: [...problems, ...(toolpath.warnings || []), ...notes] } : toolpath;
+}
+
+const sameBoard = (a, b) => (a.workspaceId ?? 'default') === (b.workspaceId ?? 'default');
+
+function boardOf(workspaceId, state) {
+  const stockConfig = workspaceStock(state, workspaceId ?? 'default'), ll = stockLowerLeft(stockConfig);
+  return { stockConfig, board: { x0: ll.x, y0: ll.y, x1: ll.x + stockConfig.width, y1: ll.y + stockConfig.length, thickness: stockConfig.thickness } };
+}
+
+/** Bits too short for what is about to be exported, with the tools as they are now. */
+export function shortBits(state) {
+  return (state.workspaces || []).flatMap(ws => {
+    const ops = state.operations.filter(o => o.type !== 'plasma' && o.enabled && o.toolpath?.moves?.length && (o.workspaceId ?? 'default') === ws.id);
+    return ops.length ? boardReach(ops, state.tools || [], boardOf(ws.id, state).board) : [];
+  });
 }

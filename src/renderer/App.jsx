@@ -25,7 +25,7 @@ import { roundedOffsetPolyline, isClockwise, stripClose, pointInPolygon, unionPo
 import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { imageGray, autoThreshold, traceGray, placeTrace } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
-import { calculateOperation } from './cam/calculate';
+import { calculateOperation, shortBits } from './cam/calculate';
 import { visibleShapes } from './cam/pick';
 import TextBoxPanel from './components/panels/TextBoxPanel';
 import CutPreview from './components/modals/CutPreview';
@@ -671,6 +671,8 @@ export default function App() {
     }
     const plan = planExport(boards, state.tools || [], toolChanger && separate !== true);
     if (plan.problems.length) { setExportProblems(plan.problems); return; }
+    const short = shortBits(state);
+    if (short.length && !window.confirm(`${short.join('\n\n')}\n\nExport anyway?`)) { dispatch({ type: 'SET_STATUS', payload: 'Not exported: a bit is too short for the cut' }); return; }
     setExportProblems(null);
     dispatch({ type: 'SET_PANEL_TAB', payload: 'gcode' });
     if (plan.files.length === 1) dispatch({ type: 'SET_GCODE', payload: plan.files[0].gcode });

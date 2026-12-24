@@ -288,6 +288,9 @@ Located in the **Tools tab** of the right sidebar (CAM mode).
 | Diameter | With mm/inch unit toggle |
 | Tip diameter | For tapered/V-bit tools |
 | Taper angle | For tapered/V-bit tools |
+| Cutting Length | From the tip to the top of the cutting edges |
+| Shank Diameter | The plain round part above the cutting edges |
+| Sticks Out | How far the bit sticks out of the collet |
 | Flutes | Number of flutes |
 | Material | Carbide, HSS, Cobalt, Ceramic, Diamond PCD |
 | Notes | Free-text notes field |
@@ -295,6 +298,10 @@ Located in the **Tools tab** of the right sidebar (CAM mode).
 | Save / Delete | Persist changes or remove the tool |
 | Import from Fusion 360 | Import `.json` tool library from Fusion 360; auto-maps types and materials |
 | Import from VCarve | Import `.vtdb` tool database from VCarve Pro |
+
+### Bit length check
+
+When an operation is calculated, DMDCAM works out how much wood stands right beside the bit at its deepest and compares that with the bit's Cutting Length, and with how far it Sticks Out of the collet. Wood already cleared by earlier operations doesn't count. If the bit is too short, the Ops tab says so, and **💾 G-code** asks before it saves. If a bit has no Cutting Length and the cut is deeper than three times its diameter, the Ops tab says how long the bit has to be.
 
 ---
 

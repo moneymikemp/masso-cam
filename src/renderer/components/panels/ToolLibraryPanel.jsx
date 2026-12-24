@@ -210,6 +210,27 @@ export default function ToolLibraryPanel() {
                 onChange={e => setField('taperAngle', parseFloat(e.target.value) || 10)} />
             </div>
           </>}
+          <div style={S.row2} title="From the tip to the top of the cutting edges. DMDCAM warns when a cut goes deeper.">
+            <span style={S.label}>Cutting Length</span>
+            <input style={S.input} type="number" step={u === 'inch' ? 0.0001 : 0.01} min="0" placeholder="not set"
+              value={editTool.cutLength > 0 ? +toDisp(editTool.cutLength, u).toFixed(u === 'inch' ? 4 : 2) : ''}
+              onChange={e => setField('cutLength', toMM(parseFloat(e.target.value) || 0, u))} />
+            <span style={S.unitTag}>{ul}</span>
+          </div>
+          <div style={S.row2} title="The plain round part above the cutting edges.">
+            <span style={S.label}>Shank Diameter</span>
+            <input style={S.input} type="number" step={u === 'inch' ? 0.0001 : 0.01} min="0" placeholder="not set"
+              value={editTool.shankDiameter > 0 ? +toDisp(editTool.shankDiameter, u).toFixed(u === 'inch' ? 4 : 2) : ''}
+              onChange={e => setField('shankDiameter', toMM(parseFloat(e.target.value) || 0, u))} />
+            <span style={S.unitTag}>{ul}</span>
+          </div>
+          <div style={S.row2} title="How far the bit sticks out of the collet.">
+            <span style={S.label}>Sticks Out</span>
+            <input style={S.input} type="number" step={u === 'inch' ? 0.0001 : 0.01} min="0" placeholder="not set"
+              value={editTool.stickout > 0 ? +toDisp(editTool.stickout, u).toFixed(u === 'inch' ? 4 : 2) : ''}
+              onChange={e => setField('stickout', toMM(parseFloat(e.target.value) || 0, u))} />
+            <span style={S.unitTag}>{ul}</span>
+          </div>
           <div style={S.row2}><span style={S.label}>Flutes</span><input style={S.input} type="number" step="1" min="1" max="8" value={editTool.flutes} onChange={e => setField('flutes', parseInt(e.target.value) || 2)} /></div>
           <div style={S.row2}><span style={S.label}>Material</span><input style={S.input} value={editTool.material} onChange={e => setField('material', e.target.value)} /></div>
           <div style={S.row2}><span style={S.label}>Notes</span><input style={S.input} value={editTool.notes} onChange={e => setField('notes', e.target.value)} /></div>

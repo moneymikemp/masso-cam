@@ -41,7 +41,7 @@ const F360_TYPE_MAP = {
   'flat end mill': 'flat', 'square end mill': 'flat',
   'ball end mill': 'ball', 'ball nose': 'ball',
   'bull nose end mill': 'flat',
-  'tapered end mill': 'tapered', 'tapered ball end mill': 'tapered',
+  'tapered end mill': 'tapered', 'tapered mill': 'tapered', 'tapered ball end mill': 'tapered',
   'chamfer mill': 'tapered', 'v-bit': 'tapered', 'vbit': 'tapered',
   'engraving': 'diamond', 'engraving bit': 'diamond',
   'drill': 'flat', 'spot drill': 'tapered', 'center drill': 'tapered', 'countersink': 'tapered',
@@ -88,8 +88,10 @@ function convertFusion360(obj) {
       const presets = ft['start-values']?.presets || ft.presets || [];
 
       const diameter  = toMM(geo.DC ?? geo.diameter ?? 0);
-      const tipDia    = toMM(geo.SFDM ?? geo.BD ?? 0);
-      const taperAng  = +(geo.TAPERANGLE ?? geo.taperAngle ?? 0);
+      const tipDia    = geo['tip-diameter'] != null ? toMM(geo['tip-diameter']) : /taper/i.test(ft.type || '') ? toMM(geo.RE) * 2 || diameter : 0;
+      const taperAng  = +(geo.TA ?? geo.TAPERANGLE ?? geo.taperAngle ?? 0);
+      const number    = pp.number ?? pp['tool-number'] ?? pp.toolNumber;
+      const shank     = toMM(geo.SFDM), tapered = /taper/i.test(ft.type || '');
 
       const feeds = presets
         .filter(p => p && (p.n || p.feed || p.spindleSpeed))
@@ -112,13 +114,16 @@ function convertFusion360(obj) {
         });
 
       converted.push({
-        name:        (ft.description || ft.name || 'Unnamed Tool').trim(),
+        name:        (ft.description || ft.name || `${number ? `T${number} ` : ''}${ft.type || 'Unnamed Tool'}`).trim(),
         type:        mapF360Type(ft.type),
-        tool_number: pp['tool-number'] ?? pp.toolNumber ?? 1,
-        diameter:    +diameter.toFixed(4),
+        tool_number: number ?? 1,
+        diameter:    +(tapered && shank > diameter ? shank : diameter).toFixed(4), // Fusion gives a tapered mill's size at the tip
         tipDiameter: +tipDia.toFixed(4),
         taperAngle:  +taperAng.toFixed(2),
-        flutes:      ft.fluteCount ?? ft.flutes ?? 2,
+        cutLength:     +toMM(geo.LCF).toFixed(4),
+        shankDiameter: +shank.toFixed(4),
+        stickout:      +toMM(geo.LB).toFixed(4),
+        flutes:      geo.NOF ?? ft.fluteCount ?? ft.flutes ?? 2,
         material:    mapF360Material(ft.BMC || ft.material || ''),
         notes:       [ft.vendor, ft.productId].filter(Boolean).join(' · '),
         feeds,
@@ -710,6 +715,30 @@ export default function ToolLibraryModal({ onClose }) {
                         <span style={S.unitTag}>° per side ({((editTool.taperAngle ?? 0) * 2).toFixed(1)}° included)</span>
                       </div>
                     </>}
+
+                    <span style={S.label} title="From the tip to the top of the cutting edges. DMDCAM warns when a cut goes deeper.">Cutting Length</span>
+                    <div style={S.inlineRow} title="From the tip to the top of the cutting edges. DMDCAM warns when a cut goes deeper.">
+                      <input style={{ ...S.input, flex:1 }} type="number" min="0" step={dStep} placeholder="not set"
+                        value={editTool.cutLength > 0 ? toDisp(editTool.cutLength) : ''}
+                        onChange={e => set('cutLength', toMM(parseFloat(e.target.value) || 0))} />
+                      <span style={S.unitTag}>{dUnit}</span>
+                    </div>
+
+                    <span style={S.label} title="The plain round part above the cutting edges.">Shank Diameter</span>
+                    <div style={S.inlineRow} title="The plain round part above the cutting edges.">
+                      <input style={{ ...S.input, flex:1 }} type="number" min="0" step={dStep} placeholder="not set"
+                        value={editTool.shankDiameter > 0 ? toDisp(editTool.shankDiameter) : ''}
+                        onChange={e => set('shankDiameter', toMM(parseFloat(e.target.value) || 0))} />
+                      <span style={S.unitTag}>{dUnit}</span>
+                    </div>
+
+                    <span style={S.label} title="How far the bit sticks out of the collet.">Sticks Out</span>
+                    <div style={S.inlineRow} title="How far the bit sticks out of the collet.">
+                      <input style={{ ...S.input, flex:1 }} type="number" min="0" step={dStep} placeholder="not set"
+                        value={editTool.stickout > 0 ? toDisp(editTool.stickout) : ''}
+                        onChange={e => set('stickout', toMM(parseFloat(e.target.value) || 0))} />
+                      <span style={S.unitTag}>{dUnit}</span>
+                    </div>
                   </div>
 
                   {/* ── Tool Numbering ── */}
