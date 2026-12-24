@@ -329,9 +329,10 @@ export function generateRelief(op, { model, stock, tools = [] }) {
     const L = makeLines(grid, c, allow, step, axes[0], wall, base);
     let bottom = top;
     for (const ln of L.lines) for (const t of ln.t) if (t < bottom) bottom = t;
-    for (let above = top; above > bottom + TOL;) {
-      let level = Math.max(bottom, above - dpp);
-      if (level - bottom < Math.min(dpp * 0.1, 0.2)) level = bottom; // no paper-thin last pass
+    // Even steps, none deeper than asked.
+    const steps = Math.max(1, Math.ceil((top - bottom) / dpp - 1e-3));
+    for (let n = 1, above = top; n <= steps && bottom < top - TOL; n++) {
+      const level = n === steps ? bottom : top - (top - bottom) * n / steps;
       const prev = above, lv = level;
       sweep(moves, L, {
         zAt: (k, i) => Math.max(lv, L.lines[k].t[i]), floor: lv,
