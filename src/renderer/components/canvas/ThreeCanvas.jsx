@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useCallback, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { useApp, getDefaultParams, stockLowerLeft } from '../../store/AppContext';
-import { pickStl } from '../../cam/stlFile';
+import { useApp, stockLowerLeft } from '../../store/AppContext';
 import { previewPasses } from '../../cam/cutSim';
-import { buildWood, cutSteps, bitGeometry } from './woodMesh';
-import { sharpen, workSoFar } from './sharpWood';
+import { buildWood, bitGeometry } from './woodMesh';
+import { sharpen } from './sharpWood';
+import { Steps, stepsOf } from '../../cam/steps';
+import { run } from '../../cam/background';
+import { WORK_BOX, WORK_BAR } from '../WorkBox';
+import { useCalcId } from '../../store/calcJob';
 import { tBack, tLine, tText, drawColor, getTheme, useTheme } from '../../theme';
 
 const lineColor = c => drawColor(`#${c.toString(16).padStart(6, '0')}`);
@@ -238,47 +241,20 @@ function buildToolpathLines(operations, showRapids, zSliderPos) {
   return groups;
 }
 
-// Build flat waypoint list for simulation — one entry per move segment
-function buildWaypoints(operations) {
-  const waypoints = [];
-  let cumDist = 0, px = 0, py = 0, pz = 0;
-
+/** Every move as a step, for playing toolpath lines. */
+function buildSteps(operations) {
+  const steps = new Steps();
+  let px = 0, py = 0, pz = 0;
   for (const op of operations) {
     if (!op.enabled || !op.toolpath) continue;
-    const moveLists = op.toolpath.subToolpaths?.length
-      ? op.toolpath.subToolpaths.map(st => st.moves) : [op.toolpath.moves];
-
-    for (const moves of moveLists) {
-      if (!moves?.length) continue;
-      for (const m of moves) {
-        const x = m.x ?? px, y = m.y ?? py, z = m.z ?? pz;
-        const segDist = Math.hypot(x - px, y - py, z - pz);
-        if (segDist > 0.001) {
-          cumDist += segDist;
-          waypoints.push({ fx: px, fy: py, fz: pz, tx: x, ty: y, tz: z, segDist, cumDist });
-        }
-        px = x; py = y; pz = z;
-      }
+    const lists = op.toolpath.subToolpaths?.length ? op.toolpath.subToolpaths.map(st => st.moves) : [op.toolpath.moves];
+    for (const m of lists.flatMap(l => l || [])) {
+      const x = m.x ?? px, y = m.y ?? py, z = m.z ?? pz;
+      steps.push(px, py, pz, x, y, z, 0, false, 0.001);
+      px = x; py = y; pz = z;
     }
   }
-  return { waypoints, totalDist: cumDist };
-}
-
-// Find interpolated tool position at distance `dist` along the waypoints
-function interpolatePosition(dist, waypoints) {
-  if (!waypoints.length) return null;
-  let lo = 0, hi = waypoints.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (waypoints[mid].cumDist < dist) lo = mid + 1; else hi = mid;
-  }
-  const seg = waypoints[lo];
-  const t = seg.segDist > 0 ? Math.max(0, Math.min(1, (dist - (seg.cumDist - seg.segDist)) / seg.segDist)) : 0;
-  return {
-    x: seg.fx + (seg.tx - seg.fx) * t,
-    y: seg.fy + (seg.ty - seg.fy) * t,
-    z: seg.fz + (seg.tz - seg.fz) * t,
-  };
+  return { steps, totalDist: steps.total };
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
@@ -289,8 +265,10 @@ const BTN = {
 };
 const BTN_ACTIVE = { ...BTN, background: tBack('#1a1a48'), borderColor: tLine('#5555cc'), color: tText('#bbbbff') };
 
+let lastCut = null; // the finished board shown last: { key, r, rapids }
+
 export default function ThreeCanvas() {
-  const { state, dispatch } = useApp();
+  const { state } = useApp();
   const { operations: allOperations, stockConfig, showToolpaths, showRapids, zSliderPos, entities, activeWorkspaceId, stlModel } = state;
   // Memoised: a new array each render would restart playback on every click.
   const operations = useMemo(() => allOperations.filter(op => (op.workspaceId ?? 'default') === activeWorkspaceId), [allOperations, activeWorkspaceId]);
@@ -311,7 +289,7 @@ export default function ThreeCanvas() {
   useEffect(() => { needRef.current = true; });
 
   // Simulation — all mutable state lives in a ref so the RAF loop never has stale closures
-  const waypointsRef = useRef({ waypoints: [], totalDist: 0 });
+  const waypointsRef = useRef({ steps: new Steps(), totalDist: 0 });
   const simRef       = useRef({ playing: false, dist: 0, speed: 500 }); // speed = mm/s
   const toolSphereRef    = useRef(null);
   const lastTimeRef      = useRef(null);
@@ -329,6 +307,9 @@ export default function ThreeCanvas() {
   const [cutting,     setCutting]     = useState(false);
   const [passNow,     setPassNow]     = useState(-1);
   const [hasToolpath, setHasToolpath] = useState(false);
+  const [rapids, setRapids] = useState(undefined); // rapids that run through wood; null = still checking, undefined = nothing to say
+  const rapidAt = useRef(-1); // which of them was shown last
+  const calc = useCalcId();
 
   // Keep simRef.speed in sync with slider
   useEffect(() => { simRef.current.speed = simSpeed; }, [simSpeed]);
@@ -400,10 +381,10 @@ export default function ThreeCanvas() {
 
       // Advance simulation
       const sim = simRef.current;
-      const { waypoints, totalDist } = waypointsRef.current;
-      if (sim.playing && waypoints.length > 0) {
+      const { steps, totalDist } = waypointsRef.current;
+      if (sim.playing && steps.length > 0) {
         sim.dist = Math.min(sim.dist + sim.speed * dt, totalDist);
-        const pos = interpolatePosition(sim.dist, waypoints);
+        const pos = steps.place(sim.dist);
         if (pos && toolSphereRef.current) {
           toolSphereRef.current.position.set(wx(pos.x), wy(pos.z), wz(pos.y));
           toolSphereRef.current.visible = true;
@@ -428,7 +409,10 @@ export default function ThreeCanvas() {
 
       // Cut the wood up to where the bit is, a few milliseconds at a time.
       const wd = woodRef.current;
-      if (wd && (wd.at !== sim.dist)) {
+      if (wd?.task && sim.dist < totalDist) { // playing before the finished board is in: carry on from bare wood here
+        wd.task.cancel(); wd.task = null; wd.sim.depth.fill(0); wd.i = 0; wd.at = 0;
+      }
+      if (wd && !wd.task && wd.at !== sim.dist) {
         if (sim.dist < wd.at) {
           let best = null;
           for (const sn of wd.snaps) if (sn.at <= sim.dist && (!best || sn.at > best.at)) best = sn;
@@ -437,37 +421,37 @@ export default function ThreeCanvas() {
         }
         const t0 = performance.now(), budget = sim.playing ? 14 : Math.min(120, Math.max(14, dt * 700));
         needRef.current = true;
-        while (wd.i < waypoints.length && wd.at < sim.dist && performance.now() - t0 < budget) {
-          const s = waypoints[wd.i], from = s.cumDist - s.segDist;
-          const p = (wd.at - from) / s.segDist, q = Math.min(1, (sim.dist - from) / s.segDist);
-          const pt = k => ({ x: s.fx + (s.tx - s.fx) * k, y: s.fy + (s.ty - s.fy) * k, z: s.fz + (s.tz - s.fz) * k });
-          wd.sim.carve(pt(Math.max(0, p)), pt(q), wd.passes[s.pass].cutter, s.rapid);
+        const a = {}, b = {};
+        while (wd.i < steps.length && wd.at < sim.dist && performance.now() - t0 < budget) {
+          const from = steps.before(wd.i), len = steps.cum[wd.i] - from;
+          const p = (wd.at - from) / len, q = Math.min(1, (sim.dist - from) / len);
+          steps.ends(wd.i, a, b);
+          const pt = k => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k });
+          wd.sim.carve(pt(Math.max(0, p)), pt(q), wd.passes[steps.pass[wd.i]].cutter, !!steps.rapid[wd.i]);
           if (q < 1) { wd.at = sim.dist; break; }
-          wd.i++; wd.at = s.cumDist;
+          wd.at = steps.cum[wd.i]; wd.i++;
           if (wd.ends.includes(wd.at) && wd.snaps.length < 12 && !wd.snaps.some(n => n.at === wd.at)) wd.snaps.push({ at: wd.at, i: wd.i, data: wd.sim.snapshot() });
         }
-        if (wd.i >= waypoints.length) wd.at = Math.max(wd.at, sim.dist);
+        if (wd.i >= steps.length) wd.at = Math.max(wd.at, sim.dist);
         wd.refresh();
         const behind = wd.at < sim.dist;
         if (behind !== wd.behind) { wd.behind = behind; setCutting(behind); }
       }
       // Zoomed in on finished wood: carve what is on screen again, finer.
-      if (wd && sharpen(wd, { waypoints, camera, scene, height: mount.clientHeight, busy: sim.playing || wd.at !== sim.dist, now })) needRef.current = true;
-      // How far along the drawing is, once it takes long enough to wonder.
+      if (wd && sharpen(wd, { camera, height: mount.clientHeight, busy: sim.playing || !!wd.task || wd.at !== sim.dist, now, redraw: () => { needRef.current = true; } })) needRef.current = true;
+      // How far along the finished board is, once it takes long enough to wonder.
       if (workRef.current) {
-        const cutNow = wd && !sim.playing && wd.at < sim.dist, job = cutNow ? 'cut' : wd?.next ? 'fine' : null, w = workRef.current;
+        const job = wd?.task, w = workRef.current;
         if (job !== w.job) { w.job = job; w.since = now; }
         const show = !!job && now - w.since > 400;
         if (show !== !!w.on) { w.on = show; w.style.display = show ? 'block' : 'none'; }
         if (show) {
-          if (cutNow && !wd.work) wd.work = workSoFar(waypoints, waypoints.length, wd.passes, wd.topZ, wd.res);
-          const work = cutNow ? wd.work : wd.next.work, pct = Math.min(99, Math.floor(100 * work[cutNow ? wd.i : wd.next.i] / work[work.length - 1]));
-          w.firstChild.textContent = `${cutNow ? 'Cutting the wood' : 'Sharpening the view'}… ${pct}%`;
-          w.lastChild.firstChild.style.width = `${pct}%`;
+          w.firstChild.textContent = `Cutting the wood… ${wd.pct || 0}%`;
+          w.lastChild.firstChild.style.width = `${wd.pct || 0}%`;
         }
       }
       // Which pass the bit is in, and that pass's bit.
-      if (waypoints.length) {
+      if (steps.length) {
         const ends = waypointsRef.current.ends;
         const k = ends ? Math.min(ends.length - 1, ends.findIndex(e => sim.dist <= e + 1e-6)) : -1;
         if (k !== waypointsRef.current.now) {
@@ -564,11 +548,47 @@ export default function ThreeCanvas() {
     }
 
     // Steps to play. The wood view opens on the finished cut.
-    const steps = passes.length ? { ...cutSteps(passes), passes } : buildWaypoints(operations);
-    waypointsRef.current = steps;
-    setHasToolpath(steps.totalDist > 0);
-    if (block) woodRef.current = { ...block, passes, ends: steps.ends, i: 0, at: 0, snaps: [], behind: false };
-    simRef.current.dist    = block ? steps.totalDist : 0;
+    const made = passes.length ? stepsOf(passes) : null, play = made ? { ...made, totalDist: made.steps.total, passes } : buildSteps(operations);
+    waypointsRef.current = play;
+    setHasToolpath(play.totalDist > 0);
+    setRapids(undefined);
+    rapidAt.current = -1;
+    if (block) {
+      const wd = woodRef.current = { ...block, passes, ends: made.ends, i: 0, at: 0, snaps: [], behind: false, pct: 0 };
+      const { x0, y0, res, W, H } = wd.sim, raw = made.steps.raw();
+      run('wood', 'job', { steps: raw, cutters: passes.map(p => p.cutter.spec), topZ: wd.topZ, board: wd.board }, { transfer: [raw.p.buffer, raw.cum.buffer, raw.pass.buffer, raw.rapid.buffer] });
+      // The same cut as last time (another tab was open): nothing to do again.
+      const key = [wd.topZ, x0, y0, res, W, H, state.tools, ...operations.filter(o => o.enabled).map(o => o.toolpath)];
+      const known = lastCut && lastCut.key.length === key.length && lastCut.key.every((v, i) => v === key[i]) ? lastCut : null;
+      const check = () => {
+        setRapids(null);
+        wd.check = run('wood', 'rapids', {});
+        wd.check.done.then(h => { if (h && woodRef.current === wd) { setRapids(h); if (lastCut?.key === wd.key) lastCut.rapids = h; } }, () => {});
+      };
+      const finished = r => {
+        wd.sim.restore(r);
+        Object.assign(wd, { task: null, snaps: r.snaps, i: made.steps.n, at: made.steps.total });
+        wd.refresh();
+        needRef.current = true;
+      };
+      if (known) {
+        wd.key = known.key;
+        finished(known.r);
+        if (known.rapids) setRapids(known.rapids); else check();
+      }
+      const task = known ? null : wd.task = run('wood', 'cut', { grid: { x0, y0, res, W, H }, last: made.last }, { onProgress: ({ pct, depth }) => {
+        if (wd.task !== task) return;
+        if (pct != null) wd.pct = pct;
+        if (depth) { wd.sim.depth.set(depth); wd.refresh(); needRef.current = true; }
+      } });
+      task?.done.then(r => {
+        if (!r || wd.task !== task) return;
+        lastCut = { key, r };
+        wd.key = key;
+        finished(r);
+      }).catch(e => { console.error(e); if (wd.task === task) wd.task = null; }).then(() => { if (woodRef.current === wd) check(); });
+    }
+    simRef.current.dist    = block ? play.totalDist : 0;
     simRef.current.playing = false;
     setSimPlaying(false);
     if (toolSphereRef.current) toolSphereRef.current.visible = false;
@@ -603,10 +623,9 @@ export default function ThreeCanvas() {
     needRef.current = true;
     setSimPlaying(false);
     if (toolSphereRef.current) {
-      const { waypoints } = waypointsRef.current;
-      if (waypoints.length) {
-        const p = waypoints[0];
-        toolSphereRef.current.position.set(wx(p.fx), wy(p.fz), wz(p.fy));
+      const p = waypointsRef.current.steps.place(0);
+      if (p) {
+        toolSphereRef.current.position.set(wx(p.x), wy(p.z), wz(p.y));
         toolSphereRef.current.visible = true;
       } else {
         toolSphereRef.current.visible = false;
@@ -618,11 +637,11 @@ export default function ThreeCanvas() {
     if (!progressBarRef.current) return;
     const rect = progressBarRef.current.getBoundingClientRect();
     const pct  = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const { waypoints, totalDist } = waypointsRef.current;
+    const { steps, totalDist } = waypointsRef.current;
     if (!totalDist) return;
     simRef.current.dist = pct * totalDist;
     needRef.current = true;
-    const pos = interpolatePosition(simRef.current.dist, waypoints);
+    const pos = steps.place(simRef.current.dist);
     if (pos && toolSphereRef.current) {
       toolSphereRef.current.position.set(wx(pos.x), wy(pos.z), wz(pos.y));
       toolSphereRef.current.visible = true;
@@ -643,11 +662,6 @@ export default function ThreeCanvas() {
   const handleProgressPointerUp = useCallback(() => {
     isDraggingRef.current = false;
   }, []);
-
-  const handleLoadSTL = async () => {
-    try { const m = await pickStl(); if (m) dispatch({ type: 'SET_STL_MODEL', payload: { ...m, drop: stlModel?.drop ?? 0 } }); }
-    catch (e) { dispatch({ type: 'SET_STATUS', payload: e.message }); }
-  };
 
   // The model, where it will be carved: centred on the board, its top at the
   // top of the wood. Hidden while the carved board is showing.
@@ -677,10 +691,14 @@ export default function ThreeCanvas() {
     needRef.current = true;
   }, [stlModel, stockConfig, showModel]);
 
-  const carveModel = () => {
-    const topZ = stockConfig.topZ ?? 0;
-    dispatch({ type: 'ADD_OPERATION', payload: { name: '3D Raster (STL)', type: 'stlraster', selectedIds: [], recalc: true, params: { ...getDefaultParams('stlraster'), topZ, safeZ: topZ + 6.35 } } });
-    dispatch({ type: 'SET_PANEL_TAB', payload: 'operations' });
+  const showRapid = () => {
+    const camera = cameraRef.current, controls = controlsRef.current;
+    const h = rapids[(rapidAt.current = (rapidAt.current + 1) % rapids.length)];
+    if (!h || !camera) return;
+    controls.target.set(wx(h.x), wy(woodRef.current?.topZ ?? 0), wz(h.y));
+    camera.position.set(wx(h.x) + 8, controls.target.y + 45, wz(h.y) + 30);
+    controls.update();
+    needRef.current = true;
   };
 
   const handleFit = () => {
@@ -695,11 +713,10 @@ export default function ThreeCanvas() {
 
 
       {/* Progress of the wood view */}
-      <div ref={workRef} style={{ display: 'none', position: 'absolute', bottom: 40, left: '50%', transform: 'translateX(-50%)', width: 230, padding: '9px 14px 11px', textAlign: 'center',
-        background: tBack('rgba(8,8,28,0.94)'), border: `1px solid ${tLine('#5555cc')}`, borderRadius: 6, color: tText('#ccccee'), fontSize: 13, pointerEvents: 'none' }}>
+      <div style={{ visibility: calc ? 'hidden' : 'visible' }}><div ref={workRef} style={{ ...WORK_BOX, display: 'none', pointerEvents: 'none' }}>
         <div />
-        <div style={{ marginTop: 7, height: 6, borderRadius: 3, overflow: 'hidden', background: tLine('#2a2a50') }}><div style={{ width: 0, height: '100%', background: tLine('#5566ff') }} /></div>
-      </div>
+        <div style={WORK_BAR}><div style={{ width: 0, height: '100%', background: tLine('#5566ff') }} /></div>
+      </div></div>
 
       {/* HUD — top right */}
       <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
@@ -710,8 +727,6 @@ export default function ThreeCanvas() {
           </div>
         )}
         <button onClick={handleFit} style={BTN} title="Fit view to stock">⊡ Fit</button>
-        <button onClick={handleLoadSTL} style={BTN} title="Load a 3D model to carve. It is centred on the board">⬆ Load STL</button>
-        {stlModel && <button onClick={carveModel} style={BTN} title="Add a 3D Raster cut for the loaded model">▦ Raster TP</button>}
 
         {/* Simulation controls */}
         <div style={{ background: tBack('rgba(8,8,28,0.92)'), border: `1px solid ${tLine('#2a2a50')}`, borderRadius: 4, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -765,6 +780,13 @@ export default function ThreeCanvas() {
 
         </div>
       </div>
+
+      {/* What the finished board shows — bottom left */}
+      {wood && !cutting && rapids !== undefined && <div style={{ position: 'absolute', bottom: 8, left: 8, display: 'flex', alignItems: 'center', gap: 8, background: tBack('rgba(8,8,24,0.85)'), border: `1px solid ${tLine('#2a2a50')}`, borderRadius: 4, padding: '5px 9px', fontSize: 11 }}>
+        {!rapids ? <span style={{ color: tText('#8888aa') }}>Checking for rapids through wood…</span>
+          : !rapids.length ? <span style={{ color: tText('#55cc88') }}>✓ No rapids run through wood</span>
+            : <><span style={{ color: tText('#ff7766') }}>⚠ {rapids.length} rapid{rapids.length === 1 ? '' : 's'} run{rapids.length === 1 ? 's' : ''} through wood</span><button style={BTN} onClick={showRapid} title="Go to the next one">Show me</button></>}
+      </div>}
 
       {/* Legend — bottom left */}
       {!wood && <div style={{ position: 'absolute', bottom: 8, left: 8, background: tBack('rgba(8,8,24,0.75)'), border: `1px solid ${tLine('#1a1a38')}`, borderRadius: 4, padding: '5px 8px', fontSize: 10, color: tText('#666688'), lineHeight: 1.8, maxHeight: '40vh', overflowY: 'auto' }}>

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp, getDefaultParams } from '../../store/AppContext';
 import { generateToolpath, computeVCarveMedialAxis, computeCornerLiftPolylines } from '../../cam/toolpath';
 import { calculateOperation } from '../../cam/calculate';
-import WorkBox from '../WorkBox';
+import { startCalc } from '../../store/calcJob';
 import OperationParams from './OperationParams';
 import { tBack, tLine, tText } from '../../theme';
 
@@ -30,7 +30,7 @@ const OP_TYPES = [
   { type: 'cornerlift',    label: 'Corner Lift (Diag)', icon: '▲', desc: 'Diagnostic: bisector walk from sharp corners — validate V-carve terminal geometry' },
   { type: 'dogbone',       label: 'Dogbone Fillets', icon: '⊕', desc: 'Drill internal corners for square-fit pockets' },
   { type: 'text',          label: 'Text Engraving',  icon: 'T',  desc: 'Engrave, outline, or pocket lettering' },
-  { type: 'stlraster',     label: '3D Raster (STL)', icon: '▦',  desc: 'Carve a 3D model: rough in steps, then a ball nose finish' },
+  { type: 'stlraster',     label: '3D Carving (STL)', icon: '▦',  desc: 'Carve a 3D model: rough in steps, then a ball nose finish' },
 ];
 
 const S = {
@@ -70,7 +70,6 @@ export default function OperationsPanel() {
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [busy, setBusy] = useState('');
-  const [slow, setSlow] = useState(false); // worth a box in the middle of the screen
 
   // Clear the skeleton overlay whenever the selected operation changes.
   useEffect(() => {
@@ -87,6 +86,7 @@ export default function OperationsPanel() {
     return type !== 'plasma' && p.topZ != null ? { ...p, topZ: stockTop, ...(p.safeZ != null ? { safeZ: p.safeZ + stockTop } : {}) } : p;
   };
   function addOperation(type) {
+    if (type === 'stlraster') { setShowAddMenu(false); dispatch({ type: 'SET_SCREEN', payload: '3d' }); return; }
     const info = [...OP_TYPES, ...PLASMA_OP_TYPES].find(t => t.type === type);
     dispatch({
       type: 'ADD_OPERATION',
@@ -94,7 +94,7 @@ export default function OperationsPanel() {
         type,
         name: info?.label || type,
         params: startParams(type),
-        selectedIds: type === 'stlraster' ? [] : [...selectedEntityIds],
+        selectedIds: [...selectedEntityIds],
       }
     });
     setShowAddMenu(false);
@@ -124,12 +124,12 @@ export default function OperationsPanel() {
     try {
       for (const [i, op] of ops.entries()) {
         setBusy(ops.length > 1 ? `Calculating ${i + 1} of ${ops.length}…` : 'Calculating…');
-        setSlow(op.type === 'stlraster');
+        if (op.type === 'stlraster') { await startCalc(op, state, dispatch); continue; } // in the background, with its own box
         await new Promise(r => setTimeout(r, 60));
         try { calculateToolpath(op); }
         catch (e) { console.error(e); dispatch({ type: 'SET_STATUS', payload: `${op.name} could not be calculated: ${e.message}` }); }
       }
-    } finally { setBusy(''); setSlow(false); }
+    } finally { setBusy(''); }
   }
 
   function calculateToolpath(op) {
@@ -192,7 +192,6 @@ export default function OperationsPanel() {
 
   return (
     <div style={S.panel}>
-      {slow && <WorkBox text={busy} />}
       <div style={S.header}>
         <span style={S.headerTitle}>{plasmaMode ? 'Plasma Cuts' : 'Operations'}</span>
         <div style={{ display: 'flex', gap: 4 }}>
@@ -267,12 +266,12 @@ export default function OperationsPanel() {
               {selectedOp.toolpath.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}
             </div>
           )}
-          <OperationParams
+          {selectedOp.type === 'stlraster' ? <div style={{ padding: 10 }}><button style={{ ...S.assignBtn, fontSize: 12, padding: '7px 8px' }} onClick={() => dispatch({ type: 'SET_SCREEN', payload: '3d' })}>◆ Change It on the 3D Tab</button></div> : <OperationParams
             op={selectedOp}
             tools={tools}
             operations={operations}
             onChange={(changes) => dispatch({ type: 'UPDATE_OPERATION', payload: { id: selectedOp.id, changes } })}
-          />
+          />}
         </div>
       )}
     </div>

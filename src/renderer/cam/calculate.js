@@ -1,5 +1,6 @@
 import { generateToolpath } from './toolpath';
 import { reachNeeded, reachWarnings, boardReach } from './reach';
+import { reliefStage } from './relief';
 import { workspaceStock, stockLowerLeft } from '../store/AppContext';
 
 /** The toolpath of an operation, with the tools, drawing and stock as they are in `state`. */
@@ -32,6 +33,7 @@ export function calculateOperation(op, state) {
     { stockConfig, board, allEntities: entities, stlModel: state.stlModel, tools }
   );
   if (op.type === 'plasma' || !toolpath?.moves?.length) return toolpath;
+  reliefStage(0.75, 0.99);
   const at = state.operations.findIndex(o => o.id === op.id);
   const before = state.operations.slice(0, Math.max(0, at)).filter(o => sameBoard(o, op) && o.enabled && o.type !== 'plasma' && o.toolpath?.moves?.length);
   const { problems, notes } = reachWarnings(reachNeeded({ ...op, toolpath }, before, tools, board));

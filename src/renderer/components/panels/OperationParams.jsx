@@ -1241,7 +1241,6 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         {commonSpeeds}
       </>}
 
-      {op.type === 'stlraster' && <ReliefParams {...{ op, p, tools, set, onChange, toDisp, toMM, isInch, distUnit, feedUnit, dStep }} />}
     </div>
   );
 }
@@ -1250,8 +1249,8 @@ export default function OperationParams({ op, tools, operations = [], onChange }
 
 const SMALL_BTN = { flex: 1, padding: '4px 6px', fontSize: 10, background: tBack('#1a1a38'), color: tText('#aaaadd'), border: `1px solid ${tLine('#333366')}`, borderRadius: 3, cursor: 'pointer' };
 
-/** Load, size and turn the 3D model. Shown on the Stock tab and in a 3D Raster cut. */
-export function ModelFields() {
+/** Load, size and turn the 3D model. onLoad: a file was picked. */
+export function ModelFields({ onLoad }) {
   const { state, dispatch } = useApp();
   const isInch = appUnits(state) === 'inch', distUnit = isInch ? 'in' : 'mm', dStep = isInch ? 0.01 : 0.1;
   const toDisp = v => (isInch ? +(v / MM_PER_INCH).toFixed(4) : +(+v).toFixed(3)), toMM = v => (isInch ? v * MM_PER_INCH : v);
@@ -1260,7 +1259,7 @@ export function ModelFields() {
   const share = useMemo(() => (pos ? carvedShare(model) : 0), [pos]);
   const put = m => dispatch({ type: 'SET_STL_MODEL', payload: m });
   const load = async () => {
-    try { const m = await pickStl(); if (m) put({ ...m, drop: model?.drop ?? 0 }); }
+    try { const m = await pickStl(); if (m) { put({ ...m, drop: model?.drop ?? 0 }); onLoad?.(); } }
     catch (e) { dispatch({ type: 'SET_STATUS', payload: e.message }); }
   };
   const inches = model && Math.abs(model.scale - 25.4) < 1e-6, asIs = model && Math.abs(model.scale - 1) < 1e-6;
@@ -1268,12 +1267,11 @@ export function ModelFields() {
   const say = v => (isInch ? `${(v / MM_PER_INCH).toFixed(2)}"` : `${v.toFixed(1)} mm`);
   return (
     <>
-      <div style={S.section}>3D Model</div>
       <Field label="Model" tip="The STL is centred on the board, with its highest point at the top of the wood. It is saved with the project.">
         <span style={{ ...S.input, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: model ? tText('#88ff88') : tText('#ff8844') }} title={model?.name}>{model ? model.name : 'None loaded'}</span>
       </Field>
       <div style={{ display: 'flex', gap: 4, margin: '4px 0' }}>
-        <button style={SMALL_BTN} onClick={load}>⬆ {model ? 'Replace STL' : 'Load STL'}</button>
+        <button style={model ? SMALL_BTN : { ...SMALL_BTN, padding: '9px 6px', fontSize: 13, background: tBack('#2a2a6a'), color: tText('#ccccff'), borderColor: tLine('#4a4aaa') }} onClick={load}>⬆ {model ? 'Replace STL' : 'Load STL'}</button>
         {model && <button style={SMALL_BTN} title="Turn it a quarter turn, flat on the board" onClick={() => put(turnModel(model, 'z'))}>⟳ Turn</button>}
         {model && <button style={SMALL_BTN} title="Tip it up a quarter turn, for a model that loads standing on edge or face down" onClick={() => put(turnModel(model, 'x'))}>⤴ Tip</button>}
       </div>
@@ -1296,7 +1294,14 @@ export function ModelFields() {
   );
 }
 
-function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distUnit, feedUnit, dStep }) {
+/** One part of a 3D carving's settings: 'rough', 'finish', 'cut' or 'more'. */
+export function ReliefPart({ op, part }) {
+  const { state, dispatch } = useApp();
+  const isInch = appUnits(state) === 'inch', tools = state.tools || [], p = op.params || {};
+  const onChange = changes => dispatch({ type: 'UPDATE_OPERATION', payload: { id: op.id, changes } });
+  const set = (key, val) => onChange({ params: { ...p, [key]: val } });
+  const toDisp = v => (isInch ? +(v / MM_PER_INCH).toFixed(4) : v), toMM = v => (isInch ? v * MM_PER_INCH : v);
+  const distUnit = isInch ? 'in' : 'mm', feedUnit = isInch ? 'in/min' : 'mm/min', dStep = isInch ? 0.01 : 0.1;
   const num = (label, key, dflt, tip, min = 0, step = dStep) => (
     <Field label={label} unit={distUnit} tip={tip}><NumInput value={toDisp(p[key] ?? dflt)} onChange={v => set(key, toMM(v))} min={min} step={step} /></Field>
   );
@@ -1327,20 +1332,8 @@ function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distU
   );
   const dppTip = 'The most this bit takes off at a time. Deeper areas are cut in steps, from the top down. 0 = all in one pass.';
 
-  return (
+  if (part === 'rough') return (
     <>
-      <ModelFields />
-
-      <div style={S.section}>Area</div>
-      <Field label="Direction" tip="Which way the bit runs back and forth. Crosshatch finishes both ways, for a smoother surface in about twice the finishing time.">
-        <Sel value={p.direction ?? 'x'} onChange={v => set('direction', v)} options={[['x', 'X Lines (↔)'], ['y', 'Y Lines (↕)'], ['both', 'Crosshatch (↔↕)']]} />
-      </Field>
-      <Field label="Model Edge" tip="Cut to the edge: the bit runs right to the model's edge, so half of it hangs over and cuts the wood next to it. Stay inside: nothing outside the model is cut, but a bit's width around the rim can't be reached.">
-        <Sel value={p.edges ?? 'past'} onChange={v => set('edges', v)} options={[['past', 'Cut to the edge'], ['inside', 'Stay inside']]} />
-      </Field>
-      {num('Top of Stock', 'topZ', 0, 'Z of the top of the board. 0 when you zero Z on top of the wood.', undefined, isInch ? 0.02 : 0.5)}
-
-      <div style={S.section}>Rough Pass</div>
       <CheckField label="Enabled" value={!!p.roughEnabled} onChange={v => set('roughEnabled', v)} tip="Clears most of the wood in steps, leaving a little for the finish pass." />
       {p.roughEnabled && <>
         {bitFields(op.toolId, id => onChange({ toolId: id }), 'Type it in...', 'toolDiameter', 'toolShape', 'toolTipDia', 'toolTaper')}
@@ -1351,8 +1344,10 @@ function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distU
         {speed('Feed Rate', 'roughFeedRate', p.feedRate ?? 2540, 'Cutting speed. It slows down by itself going downhill into solid wood.')}
         {speed('Plunge Rate', 'plungeRate', 762, 'Speed straight down into the wood.')}
       </>}
-
-      <div style={S.section}>Finish Pass</div>
+    </>
+  );
+  if (part === 'finish') return (
+    <>
       <CheckField label="Enabled" value={p.finishEnabled !== false} onChange={v => set('finishEnabled', v)} tip="Follows the surface of the model with close lines." />
       {p.finishEnabled !== false && <>
         {bitFields(p.finishToolId, id => set('finishToolId', id), 'Type it in...', 'finishToolDiameter', 'finishShape', 'finishTipDia', 'finishTaper')}
@@ -1364,8 +1359,10 @@ function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distU
         {speed('Plunge Rate', 'finishPlungeRate', p.plungeRate ?? 762, 'Speed straight down into the wood.')}
         {num('Z Offset', 'zOffset', 0, 'Moves the finish up (+) or down (−). Normally 0.', undefined, isInch ? 0.001 : 0.05)}
       </>}
-
-      <div style={S.section}>Cut Out</div>
+    </>
+  );
+  if (part === 'cut') return (
+    <>
       <CheckField label="Enabled" value={!!p.cutOut} onChange={v => set('cutOut', v)} tip="After the carving is finished, cuts around the outside of the model, all the way through the board." />
       {p.cutOut && <>
         <Field label="Tool" tip="Use a flat end mill, long enough to reach through the board.">
@@ -1388,8 +1385,16 @@ function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distU
         {p.cutToolId && <Field label="Spindle RPM" unit="rpm"><NumInput value={p.cutRpm || 18000} onChange={v => set('cutRpm', v)} step={100} min={100} /></Field>}
         {speed('Feed Rate', 'cutFeedRate', 2032, 'Cutting speed going around.')}
       </>}
-
-      <div style={S.section}>Clearance</div>
+    </>
+  );
+  return (
+    <>
+      <Field label="Direction" tip="Which way the bit runs back and forth. Crosshatch finishes both ways, for a smoother surface in about twice the finishing time.">
+        <Sel value={p.direction ?? 'x'} onChange={v => set('direction', v)} options={[['x', 'X Lines (↔)'], ['y', 'Y Lines (↕)'], ['both', 'Crosshatch (↔↕)']]} />
+      </Field>
+      <Field label="Model Edge" tip="Cut to the edge: the bit runs right to the model's edge, so half of it hangs over and cuts the wood next to it. Stay inside: nothing outside the model is cut, but a bit's width around the rim can't be reached.">
+        <Sel value={p.edges ?? 'past'} onChange={v => set('edges', v)} options={[['past', 'Cut to the edge'], ['inside', 'Stay inside']]} />
+      </Field>
       {num('Safe Z', 'safeZ', 6.35, 'Height for moves between cuts. Must clear clamps.', undefined, isInch ? 0.05 : 1)}
     </>
   );

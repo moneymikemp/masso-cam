@@ -22,6 +22,8 @@ const S = {
   postInput: { flex: 1, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 4px', fontSize: 10 },
 };
 
+const SHOWN = 3000; // lines on screen: a 3D carving has a million
+
 // onPlasmaExport: on the PLASMA screen, Generate and Export post the Plasma
 // Cuts with the plasma post (App's 💾 Plasma G-code) instead of the router post.
 export default function GcodePanel({ onPlasmaExport, onGenerate, onExport }) {
@@ -77,7 +79,7 @@ export default function GcodePanel({ onPlasmaExport, onGenerate, onExport }) {
         </div>
       ) : (
         <pre style={S.pre}>
-          {gcodeOutput.split('\n').map((line, i) => {
+          {gcodeOutput.split('\n', SHOWN).map((line, i) => {
             let color = tText('#8888aa');
             if (line.startsWith('(')) color = tText('#555577');
             else if (line.startsWith('G0')) color = tText('#cc4444');
@@ -88,6 +90,7 @@ export default function GcodePanel({ onPlasmaExport, onGenerate, onExport }) {
             else if (line === '%') color = tText('#884488');
             return <span key={i} style={{ color, display: 'block' }}>{line}</span>;
           })}
+          {lineCount > SHOWN && <span style={{ color: tText('#ffbb66'), display: 'block', marginTop: 8 }}>Only the first {SHOWN.toLocaleString()} lines are shown here. The saved file has all {lineCount.toLocaleString()}.</span>}
         </pre>
       )}
 

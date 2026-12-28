@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import { modelSize } from '../../cam/relief';
-import { ModelFields } from './OperationParams';
 import { useApp, appUnits } from '../../store/AppContext';
 import { getBounds } from '../../dxf/parser';
 import { tBack, tLine, tText } from '../../theme';
@@ -116,7 +115,8 @@ function NumInput({ value, onChange, min, step = 0.1 }) {
   );
 }
 
-export default function StockPanel() {
+/** embedded: the board part of the 3D tab, which has its own frame and model settings. */
+export default function StockPanel({ embedded = false }) {
   const { state, dispatch } = useApp();
   const { stockConfig, entities, layers, operations, stlModel, workspaces, activeWorkspaceId } = state;
   const workspace = workspaces.find(w => w.id === activeWorkspaceId);
@@ -138,7 +138,7 @@ export default function StockPanel() {
       : entities.filter(e => !plugNames.includes(e.layer));
     return mine.length > 0 ? getBounds(mine) : null;
   }, [entities, operations, activeWorkspaceId]); // eslint-disable-line
-  const hasDXF = bounds != null;
+  const hasDXF = bounds != null && !embedded;
   // "Fit Stock to Part" also works when an STL is loaded (uses stored footprint dimensions).
   const stlSize = stlModel ? modelSize(stlModel) : null;
   const hasGeometry = hasDXF || stlSize != null;
@@ -161,6 +161,10 @@ export default function StockPanel() {
 
   function fitStockToPart() {
     if (!hasGeometry) return;
+    if (embedded) { // the model sits in the middle of the board, wherever that is
+      applyStockOffset(isInch ? (stockConfig.stockOffset ?? 0) / 25.4 : stockConfig.stockOffset ?? 0);
+      return;
+    }
 
     let gMinX, gMinY, gMaxX, gMaxY;
 
@@ -366,12 +370,8 @@ export default function StockPanel() {
     );
   }
 
-  return (
-    <div style={S.panel}>
-      <div style={S.header}>
-        <span style={S.headerTitle}>Stock</span>
-      </div>
-      <div style={S.body}>
+  const fields = (
+    <>
         {workspaces.length > 1 && (
           <div style={{ ...S.infoBox, marginTop: 0, color: tText('#8888aa') }}>
             Board for <b style={{ color: tText('#ccccff') }}>{workspace?.name}</b>. Each workspace has its own size and X0 Y0.
@@ -379,16 +379,17 @@ export default function StockPanel() {
           </div>
         )}
 
-        <div style={S.section}>Setup</div>
+        {!embedded && <div style={S.section}>Setup</div>}
         <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
           <button
-            style={S.actionBtn(hasGeometry)}
+            style={S.actionBtn(embedded ? !!stlSize : hasGeometry)}
+            disabled={embedded && !stlSize}
             onClick={fitStockToPart}
             title="Size the stock to the part, plus the Stock Offset on each side"
           >
-            Fit Stock to Part
+            {embedded ? 'Fit Board to Model' : 'Fit Stock to Part'}
           </button>
-          <button
+          {!embedded && <button
             style={S.actionBtn(hasGeometry)}
             onClick={isPlug ? () => setSize({}) : moveToOrigin}
             title={isPlug ? 'Put this board around the plug again, for example after moving the design' : hasDXF
@@ -396,7 +397,7 @@ export default function StockPanel() {
               : `Place stock ${DATUM_LABELS[stockConfig.datum].toLowerCase()} at machine (0, 0)`}
           >
             {isPlug ? 'Center on Plug' : 'Move to Origin'}
-          </button>
+          </button>}
         </div>
 
         <div style={S.section}>Dimensions</div>
@@ -411,7 +412,7 @@ export default function StockPanel() {
           <span style={S.unit}>{distUnit}</span>
         </div>
         <div style={S.row}>
-          <span style={S.label} title="Uniform margin added to each side of the part bounds. Updates Width and Length automatically. Edit Width / Length directly to override.">Stock Offset</span>
+          <span style={S.label} title="Uniform margin added to each side of the part bounds. Updates Width and Length automatically. Edit Width / Length directly to override.">{embedded ? 'Extra Each Side' : 'Stock Offset'}</span>
           <NumInput value={toDisp(stockConfig.stockOffset ?? 0)} onChange={applyStockOffset} min={0} step={dStep} />
           <span style={S.unit}>{distUnit}</span>
         </div>
@@ -420,8 +421,6 @@ export default function StockPanel() {
           <NumInput value={toDisp(stockConfig.thickness)} onChange={v => dispatch({ type: 'SET_STOCK_CONFIG', payload: { thickness: toMM(v), ...(zeroAtBottom ? { topZ: toMM(v) } : {}) } })} min={0} step={isInch ? 0.001 : 0.1} />
           <span style={S.unit}>{distUnit}</span>
         </div>
-
-        {stlModel && <ModelFields />}
 
         <div style={S.section}>Z Reference</div>
         <div style={S.row}>
@@ -496,7 +495,15 @@ export default function StockPanel() {
           the start of the program to activate that offset.
         </div>
 
+    </>
+  );
+  if (embedded) return fields;
+  return (
+    <div style={S.panel}>
+      <div style={S.header}>
+        <span style={S.headerTitle}>Stock</span>
       </div>
+      <div style={S.body}>{fields}</div>
     </div>
   );
 }

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { previewPasses, createSim, runSim, inlayFit, checkRapids } from '../../cam/cutSim';
+import { previewPasses, createSim, runSim, inlayFit } from '../../cam/cutSim';
+import { stepsOf } from '../../cam/steps';
+import { run } from '../../cam/background';
 import { previewOutlines, plugFit } from '../../cam/toolpath';
 import { stockLowerLeft } from '../../store/AppContext';
 import { tBack, tLine, tText } from '../../theme';
@@ -205,6 +207,14 @@ export default function CutPreview({ state, isInch, onClose }) {
     return { x0: v.cx - W * res / 2, y0: v.cy - H * res / 2, res, W, H };
   };
 
+  // The background worker's copy of the job.
+  const steps = useMemo(() => {
+    if (!passes.length) return null;
+    const { steps: all } = stepsOf(passes), raw = all.raw(), n = all.n;
+    run('preview', 'job', { steps: raw, cutters: passes.map(p => p.cutter.spec), topZ, board: stock }, { transfer: [raw.p.buffer, raw.cum.buffer, raw.pass.buffer, raw.rapid.buffer] });
+    return { n };
+  }, [passes, topZ, stock]);
+
   // ── Cutting ────────────────────────────────────────────────────────────────
   useEffect(() => {
     if (tab !== 'cut' || !size || !viewRef.current || !passes.length) return undefined;
@@ -212,6 +222,7 @@ export default function CutPreview({ state, isInch, onClose }) {
     const stop = () => runRef.current !== id;
     const goal = target ?? total;
     const g = gridForView(), key = JSON.stringify(g);
+    let away = null;
     const go = async () => {
       let cur = simRef.current;
       if (!cur || cur.key !== key || cur.passes !== passes) cur = simRef.current = { sim: createSim(g, topZ, stock), done: 0, snaps: new Map(), key, passes };
@@ -222,6 +233,16 @@ export default function CutPreview({ state, isInch, onClose }) {
       }
       const pic = () => showPicture(cur.sim, ctx => paint(ctx, cur.sim, mode, deepest, stockConfig?.thickness));
       if (goal - cur.done > 2000) setBusy(true);
+      if (goal === total && !cur.done && total > 20000) { // a big job: all of it at once, away from the window
+        away = run('preview', 'piece', { view: { x0: g.x0, y0: g.y0, x1: g.x0 + g.W * g.res, y1: g.y0 + g.H * g.res, res: g.res }, W: g.W, H: g.H, count: steps.n }, { onProgress: ({ pct }) => pct != null && !stop() && setBusy(`Cutting… ${pct}%`) });
+        const r = await away.done;
+        if (!r || stop()) return;
+        cur.sim.depth.set(r.depth); cur.sim.hit.set(r.hit); cur.done = goal;
+        cur.snaps.set(goal, cur.sim.snapshot());
+        pic();
+        setBusy(false);
+        return;
+      }
       let shown = performance.now();
       const finished = await runSim(cur.sim, passes, cur.done, goal, {
         stop,
@@ -234,16 +255,18 @@ export default function CutPreview({ state, isInch, onClose }) {
       setBusy(false);
     };
     const t = setTimeout(go, playing ? 0 : 60);
-    return () => { clearTimeout(t); };
-  }, [tab, size, passes, target, total, tick, mode, topZ, stock]); // eslint-disable-line
+    return () => { clearTimeout(t); away?.cancel(); };
+  }, [tab, size, passes, steps, target, total, tick, mode, topZ, stock]); // eslint-disable-line
 
   // The rapid check covers the whole job, whatever is on screen.
   useEffect(() => {
-    let off = false;
     setHits(null);
-    if (passes.length) checkRapids(passes, topZ, stock, () => off).then(h => { if (h && !off) setHits(h); });
-    return () => { off = true; };
-  }, [passes, topZ, stock]);
+    if (!steps) return undefined;
+    const check = run('preview', 'rapids', {});
+    let off = false;
+    check.done.then(h => { if (h && !off) setHits(h); }, () => {});
+    return () => { off = true; check.cancel(); };
+  }, [steps]);
 
   useEffect(() => {
     if (!playing) return undefined;
@@ -337,7 +360,7 @@ export default function CutPreview({ state, isInch, onClose }) {
         </>}
         <label style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}><input type="checkbox" checked={showLines} onChange={e => setShowLines(e.target.checked)} /> Drawing lines</label>
         <button style={S.btn} onClick={fitView}>Fit view</button>
-        <span style={{ fontSize: 11, color: tText('#777799') }}>{busy ? 'Cutting…' : 'Scroll to zoom, drag to move'}</span>
+        <span style={{ fontSize: 11, color: tText('#777799') }}>{busy ? (typeof busy === 'string' ? busy : 'Cutting…') : 'Scroll to zoom, drag to move'}</span>
         <span style={{ flex: 1 }} />
         <button style={S.btn} onClick={onClose}>✕ Close</button>
       </div>

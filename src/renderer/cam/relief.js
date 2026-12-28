@@ -168,6 +168,13 @@ function thin(pts, tol) {
 
 // Parallel lines over the grid, and how low the bit's tip can go at each point.
 // The bit is stopped by the model grown by `allow` on every side.
+let watcher = null, stage = [0, 1];
+/** fn(percent) while a model is worked out; null to stop. */
+export function watchRelief(fn) { watcher = fn; }
+export const tell = part => watcher?.(Math.min(99, Math.floor(100 * (stage[0] + (stage[1] - stage[0]) * part))));
+/** The next part of the work is this much of the whole. */
+export const reliefStage = (from, to) => { stage = [from, to]; tell(0); };
+
 function makeLines(grid, cutter, allow, step, axis, wall, base) {
   const { z, W, res, pad, nx, ny } = grid;
   const along = axis === 'x' ? nx : ny, across = axis === 'x' ? ny : nx;
@@ -237,6 +244,7 @@ function makeLines(grid, cutter, allow, step, axis, wall, base) {
       if (t[i] === EMPTY) t[i] = NaN;
     }
     lines.push({ c, t });
+    if ((l & 15) === 0) tell(l / Math.max(1, n));
   }
   return { lines, along, a0: a0 + pad * res, res, axis, step: n ? (last - first) / n : step, over };
 }
@@ -267,6 +275,7 @@ function sweep(moves, L, { zAt, wants, free, floor }, { safeZ, feed, plunge, tol
   const push = (p, f) => moves.push({ type: 'feed', ...p, f });
   let left = runs.length, here = null; // { k, i, z }
   while (left) {
+    if (watcher && (left & 63) === 0) tell(1 - left / runs.length);
     let next = null, fromB = false, link = null;
     if (here) {
       // Step over to the next line while staying in the cut.
@@ -334,7 +343,12 @@ function woodLeft(box, top, reach) {
   const sim = createSim({ x0, y0, res, W, H }, top, null);
   const cell = (L, k, i) => { const p = point(L, L.lines[k].c, i, 0); return [Math.round((p.x - x0) / res), Math.round((p.y - y0) / res)]; };
   return {
-    cut(moves, from, cutter) { for (let i = Math.max(1, from); i < moves.length; i++) if (moves[i].type !== 'rapid') sim.carve(moves[i - 1], moves[i], cutter, false); },
+    cut(moves, from, cutter) {
+      for (let i = Math.max(1, from); i < moves.length; i++) {
+        if (moves[i].type !== 'rapid') sim.carve(moves[i - 1], moves[i], cutter, false);
+        if ((i & 1023) === 0) tell(i / moves.length);
+      }
+    },
     at(L, k, i) { const [a, b] = cell(L, k, i); return top - sim.depth[b * W + a]; },
     clear(L, k, i, cutter) {
       const [a, b] = cell(L, k, i), n = Math.ceil(cutter.R / res) + 1;
@@ -381,7 +395,9 @@ export function generateRelief(op, { model, stock, tools = [] }) {
   if (roughOn) {
     const moves = [], c = rough.cutter;
     const step = roughStep, dpp = p.roughDepthPerPass > 0 ? p.roughDepthPerPass : Infinity;
+    reliefStage(0.02, 0.08);
     const L = makeLines(grid, c, allow, step, axes[0], wall, base);
+    reliefStage(0.08, 0.1);
     let bottom = top;
     for (const ln of L.lines) for (const t of ln.t) if (t < bottom) bottom = t;
     // Even steps, none deeper than asked.
@@ -404,10 +420,13 @@ export function generateRelief(op, { model, stock, tools = [] }) {
     const moves = [], c = finish.cutter;
     const step = Math.max(0.05, p.stepover ?? 0.5), dpp = p.finishDepthPerPass > 0 ? p.finishDepthPerPass : Infinity;
     const how = { safeZ, feed: p.feedRate ?? 1500, plunge: (finish === rough ? p.plungeRate : p.finishPlungeRate ?? p.plungeRate) ?? 500, tol: TOL };
+    reliefStage(0.1, 0.2);
     const left = woodLeft(box, top, maxR);
     for (const s of subs) left.cut(s.moves, 0, rough.cutter);
     let bite = 0;
     for (const axis of axes) {
+      const from = axis === axes[0] ? 0.2 : 0.48, to = axes.length > 1 && axis === axes[0] ? 0.48 : 0.75;
+      reliefStage(from, from + (to - from) * 0.7);
       const L = makeLines(grid, c, 0, step, axis, wall, base), T = (k, i) => L.lines[k].t[i] + lift;
       let bottom = top;
       for (const ln of L.lines) for (const t of ln.t) if (t + lift < bottom) bottom = t + lift;
@@ -415,16 +434,17 @@ export function generateRelief(op, { model, stock, tools = [] }) {
       if (axis === axes[0]) {
         // Take deep leftovers down in steps before the finish goes over everything.
         for (let above = top; above - dpp > bottom + TOL; above -= dpp) {
-          const lv = above - dpp, from = moves.length;
+          const lv = above - dpp, start = moves.length;
           sweep(moves, L, {
             zAt: (k, i) => Math.max(lv, T(k, i)), floor: lv,
             wants: (k, i) => { const t = T(k, i), s0 = left.at(L, k, i); return t < lv - TOL && s0 > lv + 0.2 && s0 - t > dpp * 1.05; },
             free: (k, i) => left.clear(L, k, i, c),
           }, { ...how, tol: 0.03, slowDown: true });
-          left.cut(moves, from, c);
+          left.cut(moves, start, c);
         }
         for (let k = 0; k < L.lines.length; k++) for (let i = 0; i < L.along; i += 3) { const b = left.at(L, k, i) - T(k, i); if (b > bite) bite = b; }
       }
+      reliefStage(from + (to - from) * 0.7, to);
       sweep(moves, L, {
         zAt: T, floor: -Infinity,
         wants: (k, i) => T(k, i) < top - TOL,

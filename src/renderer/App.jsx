@@ -27,6 +27,8 @@ import { imageGray, autoThreshold, traceGray, placeTrace } from './cam/traceEngi
 import InlayWizard from './components/panels/InlayWizard';
 import { calculateOperation, shortBits } from './cam/calculate';
 import WorkBox from './components/WorkBox';
+import CarvePanel from './components/panels/CarvePanel';
+import { startCalc, dropOldCalc, shortBitsAway, useCalcId } from './store/calcJob';
 import { visibleShapes } from './cam/pick';
 import TextBoxPanel from './components/panels/TextBoxPanel';
 import CutPreview from './components/modals/CutPreview';
@@ -192,6 +194,8 @@ export default function App() {
   const isInch = appUnits(state) === 'inch';
   const plasmaMode = !!state.plasmaMode;
   const onPlasma = plasmaMode && !cadMode;
+  const carveMode = !!state.carveMode && !cadMode && !plasmaMode;
+  const calc = useCalcId();
   const MM_PER_INCH = 25.4;
   const [modal, setModal] = useState(null); // 'profiles' | 'tool-library' | 'about' | 'inlay-wizard'
   const [view3d, setView3d] = useState(false);
@@ -206,7 +210,6 @@ export default function App() {
   const [traceSpeck, setTraceSpeck] = useState(12);           // pixels: smaller shapes are ignored
   const [tracePreview, setTracePreview] = useState(null);    // live preview: { outlines (mm), threshold } or { error }
   const theme = useTheme();
-  const [recalcText, setRecalcText] = useState('');
   const [panelWidth, setPanelWidth] = useState(() => { try { return Math.max(PANEL_WIDTH - 40, +localStorage.getItem('dmdcam.panelWidth') || PANEL_WIDTH); } catch { return PANEL_WIDTH; } });
   useEffect(() => { try { localStorage.setItem('dmdcam.panelWidth', panelWidth); } catch { /* only a convenience */ } }, [panelWidth]);
   const startPanelDrag = e => {
@@ -218,26 +221,32 @@ export default function App() {
     window.addEventListener('mouseup', up);
   };
 
+  // A carving being worked out in the background is no use once its model, board or settings change.
+  useEffect(() => { dropOldCalc(state, dispatch); }, [operations, state.stlModel, state.stockConfig, state.workspaces]); // eslint-disable-line
+
   // Toolpaths dropped because the stock or the drawing changed are made again, one
   // at a time, once the changing is over (off the Stock tab, and off CAD).
   useEffect(() => {
     if (cadMode || activePanelTab === 'stock') return undefined;
     const here = id => entities.some(e => e.id === id);
-    const waiting = operations.filter(o => o.recalc && !o.toolpath && o.enabled && (o.type === 'stlraster' ? state.stlModel : !o.selectedIds?.length ? entities.length : o.selectedIds.some(here)));
+    const waiting = operations.filter(o => o.recalc && !o.toolpath && o.enabled && calc !== o.id && (o.type === 'stlraster' ? state.stlModel : !o.selectedIds?.length ? entities.length : o.selectedIds.some(here)));
     if (!waiting.length) return undefined;
     const op = waiting[0];
     dispatch({ type: 'SET_STATUS', payload: `Recalculating ${op.name}…${waiting.length > 1 ? ` (${waiting.length} to go)` : ''}` });
-    if (op.type === 'stlraster') setRecalcText(`Recalculating ${op.name}…`);
+    if (op.type === 'stlraster') { // in the background, once the typing has stopped
+      if (calc) return undefined;
+      const later = setTimeout(() => startCalc(op, state, dispatch, `Recalculating ${op.name}`), 500);
+      return () => clearTimeout(later);
+    }
     const timer = setTimeout(() => {
       let toolpath = null, status = 'Recalculated, because the stock or drawing had changed. Ready to export.';
       try { toolpath = calculateOperation(op, state); }
       catch (e) { console.error(e); status = `${op.name} could not be recalculated: ${e.message}`; }
       dispatch({ type: 'SET_OPERATION_TOOLPATH', payload: { id: op.id, toolpath } });
       dispatch({ type: 'SET_STATUS', payload: status });
-      setRecalcText('');
     }, 60);
-    return () => { clearTimeout(timer); setRecalcText(''); };
-  }, [operations, entities, cadMode, activePanelTab, state.stockConfig, state.workspaces, state.tools]); // eslint-disable-line
+    return () => clearTimeout(timer);
+  }, [operations, entities, cadMode, activePanelTab, state.stockConfig, state.workspaces, state.tools, calc]); // eslint-disable-line
 
   const grayRef = useRef(null); // the image's grey levels: { img, gray, w, h, scale }
   const [traceOn, setTraceOn] = useState(false);             // auto-trace is opt-in: off = image only, to draw over by hand
@@ -677,7 +686,10 @@ export default function App() {
     }
     const plan = planExport(boards, state.tools || [], toolChanger && separate !== true);
     if (plan.problems.length) { setExportProblems(plan.problems); return; }
-    const short = shortBits(state);
+    const big = operations.some(o => o.type === 'stlraster' && o.enabled && o.toolpath?.moves?.length > 50000);
+    if (big) dispatch({ type: 'SET_STATUS', payload: 'Checking bit lengths…' });
+    const short = big ? await shortBitsAway(state) || [] : shortBits(state);
+    if (big) dispatch({ type: 'SET_STATUS', payload: 'Ready to save' });
     if (short.length && !window.confirm(`${short.join('\n\n')}\n\nExport anyway?`)) { dispatch({ type: 'SET_STATUS', payload: 'Not exported: a bit is too short for the cut' }); return; }
     setExportProblems(null);
     dispatch({ type: 'SET_PANEL_TAB', payload: 'gcode' });
@@ -963,16 +975,14 @@ export default function App() {
         />
       )}
 
-      <WorkBox text={recalcText} />
-
       {/* Top Toolbar */}
       <div style={S.topbar} className="topbar">
         <img src={`${process.env.PUBLIC_URL}/dmdcam-logo.png`} alt="DMDCAM" style={{ height:22, objectFit:'contain', marginRight:4, flexShrink:0 }} />
-        {/* Screen: CAD (drawing) | CAM (router operations) | PLASMA (plasma cuts + post) */}
-        {[['cad', '✏ CAD', '#4488cc', '#88ccff'], ['cam', '⚙ CAM', '#44aa44', '#99dd99'], ['plasma', '⚡ PLASMA', '#cc8833', '#ffbb66']].map(([key, label, border, color]) => {
-          const active = key === 'cad' ? cadMode : key === 'plasma' ? (!cadMode && plasmaMode) : (!cadMode && !plasmaMode);
+        {/* Screen: CAD (drawing) | CAM (router operations) | 3D (carving a model) | PLASMA (plasma cuts + post) */}
+        {[['cad', '✏ CAD', '#4488cc', '#88ccff'], ['cam', '⚙ CAM', '#44aa44', '#99dd99'], ['3d', '◆ 3D', '#9966cc', '#ccaaff'], ['plasma', '⚡ PLASMA', '#cc8833', '#ffbb66']].map(([key, label, border, color]) => {
+          const active = key === 'cad' ? cadMode : key === 'plasma' ? (!cadMode && plasmaMode) : key === '3d' ? carveMode : (!cadMode && !plasmaMode && !carveMode);
           return (
-            <button key={key} title={key === 'plasma' ? 'Plasma cuts and the DMD-C3 Plasma post' : key === 'cam' ? 'Router / mill operations' : 'Drawing tools'}
+            <button key={key} title={key === 'plasma' ? 'Plasma cuts and the DMD-C3 Plasma post' : key === 'cam' ? 'Router / mill operations' : key === '3d' ? 'Carve a 3D model (STL file)' : 'Drawing tools'}
               style={{ ...S.tbBtn, ...(active ? { background:tBack('#1a2233'), border:`1px solid ${tLine(border)}`, color:tText(color), fontWeight:700 } : { color:tText('#777799') }) }}
               onClick={() => dispatch({ type: 'SET_SCREEN', payload: key })}
             >{label}</button>
@@ -1033,8 +1043,19 @@ export default function App() {
             <button style={{ ...S.tbBtn, ...(state.showRapids ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_RAPIDS' })}>↗ Rapids</button>
           </>}
 
+          {/* 3D-tab tools; the rest is in its panel */}
+          {carveMode && <>
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
+            <button style={S.tbBtn} onClick={() => exportGcode()}>💾 G-code</button>
+            <button style={S.tbBtn} onClick={() => setModal('tool-library')} title="Your bits: sizes, lengths, speeds and feeds">🔧 Tool Library</button>
+            <button style={S.tbBtn} onClick={() => setModal('profiles')} title="Machine profiles &amp; post processor settings">
+              Post <span style={S.unitBadge}>{postConfig?.units === 'inch' ? 'INCH' : 'MM'}</span>
+            </button>
+            <button style={S.tbBtn} onClick={() => setModal('profiles')}>Machine</button>
+          </>}
+
           {/* CAM-mode-only tools */}
-          {!cadMode && !plasmaMode && <>
+          {!cadMode && !plasmaMode && !carveMode && <>
             <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
             <button style={S.tbBtn} onClick={importDxf}>📐 Import DXF</button>
             <button style={S.tbBtn} onClick={importSvg} title="Import SVG (Ctrl+Shift+V)">🖋 Import SVG</button>
@@ -1055,16 +1076,15 @@ export default function App() {
 
           <div style={{ flex:1 }} />
           <span style={{ fontSize:10, color:tText('#444466'), flexShrink:0 }}>
-            {!cadMode && enabledOpsCount > 0 ? `${calculatedCount}/${enabledOpsCount} ops` : ''}
+            {!cadMode && !carveMode && enabledOpsCount > 0 ? `${calculatedCount}/${enabledOpsCount} ops` : ''}
           </span>
-          <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
-          {!cadMode && <button
-            title="Turn the board around in 3D and watch it being cut"
-            style={{ ...S.tbBtn, ...(view3d ? S.tbBtnActive : {}) }}
-            onClick={() => setView3d(v => !v)}
-          >◈ 3D</button>}
         </div>
-        {/* Outside the row above, so a narrow window can't cut it off */}
+        {/* Outside the row above, so a narrow window can't cut them off */}
+        {!cadMode && !carveMode && <button
+          title="Turn the board around in 3D and watch it being cut"
+          style={{ ...S.tbBtn, flexShrink:0, marginLeft:4, ...(view3d ? S.tbBtnActive : {}) }}
+          onClick={() => setView3d(v => !v)}
+        >◈ View</button>}
         <button title={theme === 'light' ? 'Switch to the dark look' : 'Switch to the light look'} style={{ ...S.tbBtn, flexShrink:0, marginLeft:4 }}
           onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <>🌙<span className="wide-only"> Dark</span></> : <>☀<span className="wide-only"> Light</span></>}</button>
       </div>
@@ -1201,13 +1221,14 @@ export default function App() {
       </div>
 
       <div style={S.main}>
-        <div style={S.leftPanel}>
+        {!carveMode && <div style={S.leftPanel}>
           <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <LayersPanel />
           </div>
           {cadMode && <CADToolsPanel />}
-        </div>
-        <div style={S.canvas}>{view3d && !cadMode ? <ThreeCanvas /> : <CAMCanvas tracePreview={tracePreview} />}
+        </div>}
+        <div style={S.canvas}>{carveMode ? <ThreeCanvas key="carve" /> : view3d && !cadMode ? <ThreeCanvas key="view" /> : <CAMCanvas tracePreview={tracePreview} />}
+          <WorkBox />
           {cadMode && traceOn && refImage && <div data-trace-bar="1" style={{ position:'absolute', left:8, top:8, zIndex:6, display:'flex', flexWrap:'wrap', gap:8, alignItems:'center', maxWidth:'calc(100% - 160px)', padding:'6px 10px', background:tBack('rgba(14,20,40,0.94)'), border:`1px solid ${tLine('#00809a')}`, borderRadius:5, fontSize:11 }}>
                 <span style={{ color:tText('#00ccff') }}>Threshold</span>
                 <input type="range" min={5} max={95} value={Math.round((tracePreview?.threshold ?? 0.5) * 100)} style={{ width:90, accentColor:'#00aacc' }}
@@ -1229,6 +1250,7 @@ export default function App() {
         <div title="Drag to make the panel wider. Double-click to put it back" data-panel-edge="1" style={{ width:5, flexShrink:0, cursor:'ew-resize', background:tBack('#2a2a50') }}
           onMouseDown={startPanelDrag} onDoubleClick={() => setPanelWidth(PANEL_WIDTH)} />
         <div style={{ ...S.rightPanel, width: panelWidth }}>
+          {carveMode ? <CarvePanel onExport={() => exportGcode()} /> : <>
           <div style={S.tabBar}>
             {cadMode && <div style={S.tab(activePanelTab === 'props')} onClick={() => dispatch({ type: 'SET_PANEL_TAB', payload: 'props' })}>Props</div>}
             {/* PLASMA: no router tools; Stock becomes the sheet. */}
@@ -1249,6 +1271,7 @@ export default function App() {
             {activePanelTab === 'stock'      && <StockPanel />}
             {activePanelTab === 'gcode'      && <GcodePanel onPlasmaExport={exportPlasmaGcode} onGenerate={previewGcode} onExport={() => exportGcode()} />}
           </div>
+          </>}
         </div>
       </div>
 

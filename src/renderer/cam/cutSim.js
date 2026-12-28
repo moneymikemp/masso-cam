@@ -10,12 +10,13 @@ const FLAG_DEPTH = 0.2; // mm of wood a rapid may graze before it is flagged
 
 /** Cutter shape: { R, tan, tipR, ball }. tan = 0 is a straight tool. */
 export function makeCutter({ R, tan = 0, tipR = 0, ball = false }) {
+  const spec = { R, tan, tipR, ball }; // enough to make it again in a worker
   const a = Math.atan(tan), cos = Math.cos(a), sin = Math.sin(a);
   const te = ball && tan > 0 ? tipR * (1 - sin) / cos : tipR; // taper line's radius at the tip
   const roundTo = ball ? (tan > 0 ? tipR * cos : R) : 0;       // where the round part ends
   const br = tan > 0 ? tipR : R;
   return {
-    R, tan, te, br, roundTo, flatR: ball ? 0 : tan > 0 ? tipR : R, ball,
+    spec, R, tan, tipR, te, br, roundTo, flatR: ball ? 0 : tan > 0 ? tipR : R, ball,
     // Height of the cutter's surface above its tip, e away from the axis.
     height: e => (e < roundTo || (ball && tan === 0) ? br - Math.sqrt(Math.max(0, br * br - e * e)) : tan > 0 ? Math.max(0, (e - te) / tan) : 0),
     // Widest the cutter is when buried d deep.

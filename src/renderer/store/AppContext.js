@@ -165,6 +165,8 @@ const initialState = {
   cadMode: false,
   // PLASMA screen: its own operations (Plasma Cut) and post, kept apart from CAM's router operations.
   plasmaMode: false,
+  // The 3D tab: carving an STL model.
+  carveMode: false,
 
   // Z-depth slider (0 = show all, 1..N = show passes up to index N-1)
   zSliderPos: 0,
@@ -353,7 +355,16 @@ function reducer(state, action) {
       return { ...state, operations, dirty: true };
     }
 
+    case 'RECALC_OPERATION':
+      return { ...state, operations: state.operations.map(op => (op.id === action.payload && !op.toolpath ? { ...op, recalc: true } : op)) };
+
     case 'SET_OPERATION_TOOLPATH': {
+      // Worked out in the background: only good for what it was worked out from.
+      const { from } = action.payload, now = from && state.operations.find(op => op.id === action.payload.id);
+      if (from && !now) return state;
+      if (from && (now.params !== from.params || now.toolId !== from.toolId || state.stlModel !== from.stlModel || workspaceStock(state, now.workspaceId ?? 'default') !== from.stock)) {
+        return { ...state, operations: state.operations.map(op => (op === now ? { ...op, toolpath: null, recalc: true } : op)) };
+      }
       const operations = state.operations.map(op =>
         op.id === action.payload.id ? { ...op, toolpath: action.payload.toolpath, recalc: false } : op
       );
@@ -525,11 +536,11 @@ function reducer(state, action) {
       const cad = action.payload === 'cad';
       const from = state.textEdit ? reducer(state, { type: 'COMMIT_TEXT' }) : state;
       return {
-        ...from, cadMode: cad, plasmaMode: action.payload === 'plasma',
+        ...from, cadMode: cad, plasmaMode: action.payload === 'plasma', carveMode: action.payload === '3d',
         // Drawing tools and Props belong to CAD: put them away on the way out.
         activeTool: cad ? state.activeTool : 'select',
         // Nothing to cut yet: start at the stock, so it isn't forgotten.
-        activePanelTab: !cad && !state.operations.some(op => (op.type === 'plasma') === (action.payload === 'plasma')) ? 'stock'
+        activePanelTab: action.payload === '3d' ? 'operations' : !cad && !state.operations.some(op => (op.type === 'plasma') === (action.payload === 'plasma')) ? 'stock'
           : !cad && state.activePanelTab === 'props' ? 'operations' : state.activePanelTab,
       };
     }

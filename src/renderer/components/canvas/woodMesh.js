@@ -77,12 +77,14 @@ function cutArea(passes, topZ, board) {
   return a.x1 - a.x0 > 0.5 && a.y1 - a.y0 > 0.5 ? a : null;
 }
 
-/** Just the cut surface over a rectangle, for a closer look: { mesh, sim, refresh, dispose } */
-export function woodPiece(area, res, { topZ, board, thick, deep }) {
-  const W = Math.max(2, Math.floor((area.x1 - area.x0) / res) + 1), H = Math.max(2, Math.floor((area.y1 - area.y0) / res) + 1), n = W * H;
-  const sim = createSim({ x0: area.x0, y0: area.y0, res, W, H }, topZ, board);
+export const pieceGrid = (area, res) => ({ W: Math.max(2, Math.floor((area.x1 - area.x0) / res) + 1), H: Math.max(2, Math.floor((area.y1 - area.y0) / res) + 1) });
+
+/** Just the cut surface over a rectangle, for a closer look, from depths already worked out: { mesh, dispose } */
+export function woodPiece(area, res, { topZ, thick, deep }, { depth, hit }) {
+  const { W, H } = pieceGrid(area, res), n = W * H;
   const texture = (data, type) => { const t = new THREE.DataTexture(data, W, H, THREE.RedFormat, type); t.unpackAlignment = type === THREE.FloatType ? 4 : 1; return t; };
-  const depthTex = texture(sim.depth, THREE.FloatType), hitTex = texture(sim.hit, THREE.UnsignedByteType);
+  const depthTex = texture(depth, THREE.FloatType), hitTex = texture(hit, THREE.UnsignedByteType);
+  depthTex.needsUpdate = hitTex.needsUpdate = true;
   const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), idx = new Uint32Array((W - 1) * (H - 1) * 6);
   for (let j = 0, q = 0; j < H; j++) for (let i = 0; i < W; i++, q++) {
     pos[q * 3] = area.x0 + i * res; pos[q * 3 + 1] = topZ; pos[q * 3 + 2] = -(area.y0 + j * res);
@@ -106,8 +108,7 @@ export function woodPiece(area, res, { topZ, board, thick, deep }) {
   }));
   mesh.frustumCulled = false;
   return {
-    mesh, sim,
-    refresh() { depthTex.needsUpdate = true; hitTex.needsUpdate = true; },
+    mesh,
     dispose() { g.dispose(); mesh.material.dispose(); depthTex.dispose(); hitTex.dispose(); },
   };
 }
@@ -222,27 +223,11 @@ export function buildWood(passes, topZ, board, thickness) {
     group, sim, refresh, gap, area, res, topZ, board, thick, deep: Math.min(deep, thick),
     bounds: { minX: outer.x0, maxX: outer.x1, minY: outer.y0, maxY: outer.y1, minZ: topZ - thick, maxZ: topZ },
     dispose() {
-      this.piece?.dispose(); this.next?.piece.dispose();
+      this.piece?.dispose(); this.next?.task.cancel(); this.task?.cancel(); this.check?.cancel();
       group.traverse(o => { o.geometry?.dispose(); [].concat(o.material || []).forEach(m => m.dispose()); });
       depthTex.dispose(); hitTex.dispose();
     },
   };
-}
-
-/** Steps of a job in order, each knowing its cutter: [{ fx,fy,fz,tx,ty,tz, segDist, cumDist, pass, rapid }] */
-export function cutSteps(passes) {
-  const waypoints = [], ends = [];
-  let cumDist = 0;
-  passes.forEach((p, pass) => {
-    for (let i = 1; i < p.moves.length; i++) {
-      const a = p.moves[i - 1], b = p.moves[i], segDist = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-      if (segDist < 1e-6) continue;
-      cumDist += segDist;
-      waypoints.push({ fx: a.x, fy: a.y, fz: a.z, tx: b.x, ty: b.y, tz: b.z, segDist, cumDist, pass, rapid: b.rapid });
-    }
-    ends.push(cumDist);
-  });
-  return { waypoints, totalDist: cumDist, ends };
 }
 
 /** The bit in its real shape, tip at the origin. */

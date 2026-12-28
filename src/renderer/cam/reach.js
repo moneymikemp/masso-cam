@@ -4,6 +4,7 @@
 // still standing right beside it says how far up the bit has to be clear.
 
 import { createSim, previewPasses } from './cutSim';
+import { tell } from './relief';
 
 const COLLET_R = 19; // mm — half of a typical collet nut
 
@@ -49,6 +50,8 @@ export function reachNeeded(op, before, tools, board) {
     }
     return z;
   };
+  const all = mine.reduce((n, p) => n + p.moves.length, 0);
+  let gone = 0;
   return mine.map(p => {
     const tool = toolOfPass(op, p.name, tools), { shank } = bitLengths(tool);
     const wide = p.cutter.R > 50 ? 3.175 : p.cutter.R; // a taper typed in without a diameter has no end
@@ -56,6 +59,7 @@ export function reachNeeded(op, before, tools, board) {
     let need = 0, needCollet = 0;
     for (let i = 1; i < p.moves.length; i++) {
       const a = p.moves[i - 1], b = p.moves[i];
+      if ((++gone & 1023) === 0) tell(gone / all);
       if (b.rapid) continue;
       sim.carve(a, b, p.cutter, false);
       const low = Math.min(a.z, b.z);

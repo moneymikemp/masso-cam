@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useCallback, useState, useMemo } from 'react';
 import { v4 as uuid } from 'uuid';
-import { useApp, appUnits, plasmaZero, rectCorner } from '../../store/AppContext';
+import { useApp, appUnits, plasmaZero, rectCorner, stockLowerLeft } from '../../store/AppContext';
+import { modelSize } from '../../cam/relief';
 import { circleToPoints, arcToPoints, getBounds, polylineToPoints } from '../../dxf/parser';
 import { computeAutoTabPositions, mirrorEntitiesX, mirrorEntitiesY } from '../../cam/toolpath';
 import { cubicBezierToPolyline } from '../../cam/textEngine';
@@ -1051,7 +1052,10 @@ export default function CAMCanvas({ tracePreview = null }) {
   const { viewport, entities, layers, operations: allOperations, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, bounds, stockConfig, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, postConfig, activeTool, gridSnap, refImage, previewEntities, zSliderPos, activeWorkspaceId, nestSheets, textEdit } = state;
   const plasmaScreen = !!state.plasmaMode && !state.cadMode;
   const cadMode = !!state.cadMode; // the drawing can only be changed on the CAD tab
-  const operations = allOperations.filter(op => !op.workspaceId || op.workspaceId === activeWorkspaceId);
+  // Carvings are drawn on the 3D tab; here only where they go.
+  const boardOps = allOperations.filter(op => !op.workspaceId || op.workspaceId === activeWorkspaceId);
+  const carving = !!state.stlModel && !plasmaScreen && boardOps.some(op => op.type === 'stlraster' && op.enabled) ? modelSize(state.stlModel) : null;
+  const operations = boardOps.filter(op => op.type !== 'stlraster');
   const isInch = appUnits(state) === 'inch';
 
   const [canvasDims, setCanvasDims] = useState({ w: 0, h: 0 });
@@ -1365,6 +1369,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     drawGrid(ctx);
     drawStock(ctx);
     if (showToolpaths && showOnionSkin) drawOnionSkin(ctx);
+    drawCarving(ctx);
     drawOrigin(ctx);
     drawTracePreview(ctx);
     drawEntities(ctx);
@@ -1409,6 +1414,18 @@ export default function CAMCanvas({ tracePreview = null }) {
       ctx.lineTo(ctx.canvas.width, screen.y);
       ctx.stroke();
     }
+  }
+
+  function drawCarving(ctx) {
+    if (!carving) return;
+    const ll = stockLowerLeft(stockConfig), cx = ll.x + stockConfig.width / 2, cy = ll.y + stockConfig.length / 2;
+    const a = w2c(cx - carving.w / 2, cy + carving.l / 2), b = w2c(cx + carving.w / 2, cy - carving.l / 2);
+    ctx.save();
+    ctx.strokeStyle = '#aa77dd'; ctx.lineWidth = 1.2; ctx.setLineDash([6, 4]);
+    ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    ctx.setLineDash([]); ctx.fillStyle = '#bb99ee'; ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('3D carving (see the 3D tab)', a.x + 8, a.y + 18);
+    ctx.restore();
   }
 
   function drawOrigin(ctx) {
@@ -3665,7 +3682,7 @@ export default function CAMCanvas({ tracePreview = null }) {
           {statusMsg}
         </div>
       )}
-      {entities.length === 0 && !refImage && !textEdit && (!activeTool || activeTool === 'select') && (
+      {entities.length === 0 && !carving && !refImage && !textEdit && (!activeTool || activeTool === 'select') && (
         <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', color: tText('#555577'), textAlign: 'center', pointerEvents: 'none' }}>
           <div style={{ fontSize: 48, marginBottom: 12 }}>📐</div>
           <div style={{ fontSize: 16, fontFamily: 'sans-serif' }}>Draw on the CAD screen, or import a DXF</div>

@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.17.2** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.18.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
@@ -26,7 +26,7 @@
 17. [Reference Image & Auto-Trace](#reference-image--auto-trace)
 18. [Array & Offset Tools](#array--offset-tools)
 19. [View & Display](#view--display)
-20. [CAD, CAM and PLASMA](#cad-cam-and-plasma)
+20. [CAD, CAM, 3D and PLASMA](#cad-cam-3d-and-plasma)
 21. [Keyboard Shortcuts](#keyboard-shortcuts)
 22. [Project Files & Persistence](#project-files--persistence)
 23. [Exported file names](#exported-file-names)
@@ -35,7 +35,7 @@
 26. [V-Carve: clearing wide areas with end mills](#v-carve-clearing-wide-areas-with-end-mills)
 27. [Keeping toolpaths up to date](#keeping-toolpaths-up-to-date)
 28. [Plasma](#plasma)
-29. [3D Raster: carving an STL model](#3d-raster-carving-an-stl-model)
+29. [3D: carving an STL model](#3d-carving-an-stl-model)
 
 ---
 
@@ -527,7 +527,7 @@ Accessed from the **top toolbar** in CAD mode (require an active selection).
 | Feature | Where | Description |
 |---|---|---|
 | ☀ Light / 🌙 Dark | Right end of the toolbar | Switches the whole app between a light and a dark look, and is remembered. Pale drawing lines (white, yellow) are shown darker on the light background; the drawing and exported files keep their own colors |
-| Sharper 3D wood | ◈ 3D, **▦ Wood** view | Zoomed in, the part on screen is cut again on a finer grid when the view holds still, so fine detail shows. A box shows how far along a long drawing is |
+| Sharper 3D wood | **▦ Wood** view, on the 3D tab or in CAM's **◈ View** | Zoomed in close enough to see blocks, the part on screen is cut again on a finer grid once the view holds still |
 | Zoom In | Ctrl+Plus / scroll wheel | Zoom into the canvas |
 | Zoom Out | Ctrl+Minus / scroll wheel | Zoom out of the canvas |
 | Zoom to Fit | ⊡ button / Ctrl+Shift+H | Frame the drawing and its board |
@@ -543,7 +543,7 @@ Accessed from the **top toolbar** in CAD mode (require an active selection).
 
 ---
 
-## CAD, CAM and PLASMA
+## CAD, CAM, 3D and PLASMA
 
 Pick a screen with the **✏ CAD / ⚙ CAM / ⚡ PLASMA** buttons (top left).
 
@@ -693,23 +693,24 @@ The Plasma Setup & First Cut guide covers this start to finish.
 
 ---
 
-## 3D Raster: carving an STL model
+## 3D: carving an STL model
 
-Open **◈ 3D**, click **⬆ Load STL**, then **▦ Raster TP**. (Or add **3D Raster (STL)** with **+** on the Ops tab.) The model is centred on the board with its highest point at the top of the wood, and is saved with the project.
+The **◆ 3D** tab has what a carving needs and nothing else. Work down the right side:
 
-| Setting | Description |
+| Step | Description |
 |---|---|
-| File Is In | STL files don't say inches or mm. If the size is about 25 times off, change this |
-| Width / Length / Height | Resize the model. Height changes how deep the carving is without changing the rest |
-| Start Below Top | Sinks the whole model below the top of the board |
-| Turn / Tip | Quarter turns, for a model that loads the wrong way round |
-| Model Edge | Cut right to the model's edge, or stay inside it |
-| Rough Pass | Clears in steps of **Depth per Pass**, leaving a little on every side for the finish bit |
-| Finish Pass | Close lines that follow the model. Where roughing couldn't reach, it steps down by its own **Depth per Pass** first |
-| Cut Out | Last of all, cuts around the outside of the model and through the board, with tabs to hold it. Leave wood around the model with Stock Offset on the Stock tab |
-| Bit shapes | Flat, ball nose or tapered ball nose, from the Tool Library or typed in |
+| 1 Model | **Load STL**, then its size. **File Is In**: STL files don't say inches or mm; if the size is about 25 times off, change this. **Height** changes how deep the carving is without changing the rest. **Start Below Top** sinks the whole model. **Turn** and **Tip** are quarter turns. It says how deep it carves and how much wood is left |
+| 2 Board | Size, thickness and where zero is. **Fit Board to Model** sizes the board around it, with **Extra Each Side** |
+| 3 Rough | Clears in steps of **Depth per Pass**, leaving a little on every side for the finish bit |
+| 4 Finish | Close lines that follow the model. Where roughing couldn't reach, it steps down by its own **Depth per Pass** first |
+| 5 Cut Out | Last of all, cuts around the outside of the model and through the board, with tabs to hold it |
+| 6 More | Direction of the lines, whether to cut to the model's edge or stay inside it, and Safe Z |
+| Calculate | Runs in the background and shows a percent; the rest of the app keeps working. **Cancel** stops it. Changing something while it runs starts it over |
+| G-code | One file per bit, or tool changes with a toolchanger. Cuts from the CAM tab on the same board are saved too |
 
-Different rough and finish bits are saved as separate files, or as tool changes with a toolchanger. It cuts from straight above, so undercuts are not reached.
+The model sits in the middle of the board, with its highest point at the top of the wood, and is saved with the project. Bits can be flat, ball nose or tapered ball nose, from the Tool Library or typed in. It cuts from straight above, so undercuts are not reached.
+
+The finished board is cut on screen once, and checked for rapids that run through wood; **Show me** goes to each one. Zoomed in close, the part on screen sharpens by itself after a moment. On the CAM tab a carving shows as a dashed outline, so you can place text around it.
 
 ---
 
