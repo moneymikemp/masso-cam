@@ -22,7 +22,6 @@ import PlasmaMachineModal from './components/modals/PlasmaMachineModal';
 import PartListModal from './components/modals/PartListModal';
 import { roundedOffsetPolyline, isClockwise, stripClose, pointInPolygon, unionPolygons } from './cam/offset';
 import { scaleEntities } from './dxf/parser';
-import { offsetShapes } from './cad/outlines';
 import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { imageGray, autoThreshold, traceGray, placeTrace } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
@@ -203,7 +202,6 @@ export default function App() {
   const [exportProblems, setExportProblems] = useState(null); // why one toolchanger program can't be written
   const [exported, setExported] = useState(null);             // [{ name, bit }] after a multi-file export
   const [showArrayModal, setShowArrayModal] = useState(false);
-  const [offsetModal, setOffsetModal] = useState(null); // null | { distance: '', direction: 'both' }
   const [wcsPopover, setWcsPopover] = useState(null); // workspace id whose settings are open
   const refImageElRef = useRef(null); // cached HTMLImageElement for tracing
   const [traceThreshold, setTraceThreshold] = useState(null); // 5-95 %, null = automatic
@@ -363,7 +361,7 @@ export default function App() {
     const TOOL_KEYS = {
       s: 'select', l: 'line', c: 'circle', a: 'arc',
       r: 'rect',   p: 'polyline', m: 'mirror',
-      t: 'trim',   e: 'extend',   f: 'fillet', h: 'chamfer',
+      t: 'trim',   e: 'extend',   f: 'fillet', h: 'chamfer', d: 'dim',
     };
     const onKey = (ev) => {
       const tag = document.activeElement?.tagName;
@@ -373,10 +371,7 @@ export default function App() {
       if (activeTool === 'polyline') return;
       const tool = TOOL_KEYS[ev.key.toLowerCase()];
       if (tool) { ev.preventDefault(); dispatch({ type: 'SET_ACTIVE_TOOL', payload: tool }); return; }
-      if (ev.key.toLowerCase() === 'o' && selectedEntityIds.length > 0) {
-        ev.preventDefault();
-        setOffsetModal({ distance: isInch ? '0.1' : '2', direction: 'expand' });
-      }
+      if (ev.key.toLowerCase() === 'o') { ev.preventDefault(); window.dispatchEvent(new Event('dmdcam-offset')); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -402,7 +397,7 @@ export default function App() {
       // No units in the file: take it to be in what the app is set to.
       const entities = dxfUnits === 'unitless' && appUnits(state) === 'inch' ? scaleEntities(drawn, 25.4) : drawn;
       const bounds = getBounds(entities);
-      dispatch({ type: 'SET_DXF', payload: { entities, layers, bounds } });
+      dispatch({ type: 'SET_DXF', payload: { entities, layers, bounds, fresh: true } });
 
       const units = appUnits(state);
       let statusMsg;
@@ -442,7 +437,7 @@ export default function App() {
       dispatch({ type: 'SET_STATUS', payload: 'Parsing SVG...' });
       const { entities, layers } = parseSvg(content);
       const bounds = getBounds(entities);
-      dispatch({ type: 'SET_DXF', payload: { entities, layers, bounds } });
+      dispatch({ type: 'SET_DXF', payload: { entities, layers, bounds, fresh: true } });
       dispatch({ type: 'SET_STATUS', payload: `Loaded ${entities.length} entities from ${Object.keys(layers).length} layers (SVG)` });
     } catch (err) {
       dispatch({ type: 'SET_STATUS', payload: 'SVG import failed: ' + err.message });
@@ -773,20 +768,6 @@ export default function App() {
     dispatch({ type: 'SET_STATUS', payload: `Traced ${added.length} closed outline${added.length === 1 ? '' : 's'} (${arcs} arcs, ${pieces.length - arcs} lines). ✕ Img takes the picture away.` });
   }, [tracePreview, dispatch]);
 
-  function runOffset(distance, direction) {
-    const sel = entities.filter(e => selectedEntityIds.includes(e.id));
-    if (!sel.length) return;
-    if (!(distance > 0)) { dispatch({ type: 'SET_STATUS', payload: 'Type a distance first' }); return; }
-    const dirs = direction === 'both' ? [distance, -distance] : direction === 'expand' ? [distance] : [-distance];
-    const newEnts = dirs.flatMap(d => offsetShapes(sel, d));
-    if (!newEnts.length) dispatch({ type: 'SET_STATUS', payload: 'That distance is too big: nothing is left of the shape' });
-    if (newEnts.length) {
-      dispatch({ type: 'ADD_ENTITIES', payload: newEnts });
-      dispatch({ type: 'SET_STATUS', payload: `Offset created ${newEnts.length} entit${newEnts.length > 1 ? 'ies' : 'y'}` });
-    }
-    setOffsetModal(null);
-  }
-
   const newProject = useCallback(() => {
     if (state.dirty && !window.confirm('Discard unsaved changes?')) return;
     dispatch({ type: 'LOAD_PROJECT', payload: {} });
@@ -936,34 +917,6 @@ export default function App() {
           onClose={() => setShowArrayModal(false)}
         />
       )}
-      {offsetModal && (
-        <div style={MS.overlay} onClick={() => { dispatch({ type:'SET_PREVIEW_ENTITIES', payload:[] }); setOffsetModal(null); }}>
-          <div style={{ ...MS.box, minWidth:320 }} onClick={e => e.stopPropagation()}>
-            <div style={MS.title}>Offset Entities</div>
-            <div style={MS.grid}>
-              <Field label={`Distance (${isInch?'in':'mm'})`}>
-                <input style={MS.input} type="number" step={isInch?0.001:0.1} min={0} value={offsetModal.distance}
-                  onChange={e => setOffsetModal(m => ({ ...m, distance: e.target.value }))} />
-              </Field>
-              <Field label="Direction">
-                <select style={MS.select} value={offsetModal.direction} onChange={e => setOffsetModal(m => ({ ...m, direction: e.target.value }))}>
-                  <option value="expand">Expand (+)</option>
-                  <option value="shrink">Shrink (−)</option>
-                  <option value="both">Both sides</option>
-                </select>
-              </Field>
-            </div>
-            <div style={{ fontSize:10, color:tText('#555577'), marginBottom:10 }}>
-              {selectedEntityIds.length} entit{selectedEntityIds.length>1?'ies':'y'} selected.
-              Closed shapes grow or shrink. Open lines move over to one side.
-            </div>
-            <div style={MS.btnRow}>
-              <button style={{ ...MS.btn, ...MS.btnSecondary }} onClick={() => { dispatch({ type:'SET_PREVIEW_ENTITIES', payload:[] }); setOffsetModal(null); }}>Cancel</button>
-              <button style={{ ...MS.btn, ...MS.btnPrimary }} onClick={() => runOffset(isInch ? parseFloat(offsetModal.distance)*MM_PER_INCH : parseFloat(offsetModal.distance), offsetModal.direction)}>Apply</button>
-            </div>
-          </div>
-        </div>
-      )}
       {cadMode && state.textEdit?.open && <TextBoxPanel />}
       {modal === 'cut-preview' && <CutPreview state={state} isInch={isInch} onClose={() => setModal(null)} />}
       {modal === 'inlay-wizard' && (
@@ -1006,7 +959,7 @@ export default function App() {
           {cadMode && <>
             <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />
             <button title="Offset selected entities (O)" style={{ ...S.tbBtn, ...(selectedEntityIds.length === 0 ? { opacity:0.4 } : {}) }}
-              onClick={() => selectedEntityIds.length > 0 && setOffsetModal({ distance: isInch ? '0.1' : '2', direction: 'expand' })}>± Offset</button>
+              onClick={() => window.dispatchEvent(new Event('dmdcam-offset'))}>± Offset</button>
             <button title="Array (rectangular or circular)" style={{ ...S.tbBtn, ...(selectedEntityIds.length === 0 ? { opacity:0.4 } : {}) }}
               onClick={() => selectedEntityIds.length > 0 && setShowArrayModal(true)}>⊞ Array</button>
             <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />

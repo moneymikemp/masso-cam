@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp, appUnits } from '../../store/AppContext';
-import { outlinesOf, isInside, ccw, shapeOf, growOutline } from '../../cad/outlines';
+import { outlinesOf, shapeOf, offsetShapes } from '../../cad/outlines';
+import { join, explode } from '../../cad/edit';
+import { textIdOf } from '../../cam/textBox';
 import { unionPolygons, differencePolygons, intersectPolygons } from '../../cam/offset';
 import { tBack, tLine, tText } from '../../theme';
 
@@ -37,7 +39,8 @@ const TOOL_GROUPS = [
   {
     label: 'Measure',
     tools: [
-      { key: 'measure', label: '⊢→', title: 'Measure — click two points for distance, third for angle' },
+      { key: 'dim',     label: '|↔|', title: 'Dimension that stays — click two points, or a line, circle or arc, then where it goes. It follows the shape. Never cut  [D]' },
+      { key: 'measure', label: '⊢→', title: 'Measure — a quick look: click two points for distance, third for angle' },
     ],
   },
 ];
@@ -78,6 +81,7 @@ const snapBtn = (active) => ({
 });
 
 const MM = 25.4;
+const HEAD = { fontSize: 10, color: tText('#7777aa'), marginBottom: 3 };
 
 const numInp = {
   width: 56, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`,
@@ -91,17 +95,18 @@ export default function CADToolsPanel() {
   const isInch = appUnits(state) === 'inch';
   const unit = isInch ? 'in' : 'mm';
 
-  // Offset state — distance stored in mm, displayed in current unit
-  const [offsetDistMM, setOffsetDistMM] = useState(5);
-  const [offsetInward, setOffsetInward]  = useState(false);
-
-  const offsetDisp = isInch ? +(offsetDistMM / MM).toFixed(4) : +offsetDistMM.toFixed(3);
+  // Offset: the distance is kept in mm; what is typed stays as typed.
+  const kept = (() => { try { return JSON.parse(localStorage.getItem('dmdcam.offset') || '{}'); } catch { return {}; } })();
+  const [off, setOff] = useState({ mm: kept.mm > 0 ? kept.mm : isInch ? 6.35 : 5, side: 'out', round: !!kept.round, merge: false });
+  const [typed, setTyped] = useState(null), [showing, setShowing] = useState(false);
+  const offBox = useRef(null), offInput = useRef(null);
+  const offText = typed ?? String(isInch ? +(off.mm / MM).toFixed(4) : +off.mm.toFixed(3));
+  const change = c => setOff(o => { const n = { ...o, ...c }; try { localStorage.setItem('dmdcam.offset', JSON.stringify(n)); } catch { /* only a convenience */ } return n; });
 
   const setTool = (key) => dispatch({ type: 'SET_ACTIVE_TOOL', payload: key });
 
   const selEnts = selectedEntityIds.map(id => entities.find(e => e.id === id)).filter(Boolean); // in the order picked
   const canBoolean = selEnts.length >= 2;
-  const canOffset  = selEnts.length >= 1;
 
   // ── helpers ────────────────────────────────────────────────────────────────
 
@@ -117,34 +122,70 @@ export default function CADToolsPanel() {
     dispatch({ type: 'EDIT_ENTITIES', payload: { remove: selEnts.map(e => e.id), add: results.map(pts => shapeOf(pts, list[0].layer)) } });
   }
 
-  // Offset each outline on its own, originals kept. Holes are skipped.
-  function doOffset(merge) {
-    const { list, open } = outlinesOf(selEnts), outer = list.filter(o => !isInside(o, list));
-    if (!outer.length) { say(`Offset needs a closed shape.${openNote(open)}`); return; }
-    const d = offsetInward ? -offsetDistMM : offsetDistMM, grown = outer.flatMap(o => growOutline(o, d, true));
-    if (!grown.length) { say('That distance is too big: nothing is left of the shape.'); return; }
-    const made = merge && grown.length > 1 ? unionPolygons(outlinesOf(grown).list.map(o => ccw(o.pts))).map(pts => shapeOf(pts, grown[0].layer)) : grown;
+  const offsetNow = () => {
+    if (!selEnts.length || !(off.mm > 0)) return [];
+    return (off.side === 'both' ? [off.mm, -off.mm] : [off.side === 'in' ? -off.mm : off.mm]).flatMap(d => offsetShapes(selEnts, d, off));
+  };
+  function doOffset() {
+    if (!selEnts.length) { say('Pick a shape first, then offset it.'); return; }
+    if (!(off.mm > 0)) { say('Type how far to offset it.'); offInput.current?.focus(); return; }
+    const made = offsetNow();
+    if (!made.length) { say('That distance is too big: nothing is left of the shape.'); return; }
     dispatch({ type: 'ADD_ENTITIES', payload: made });
-    if (open) say(`Offset done.${openNote(open)}`);
+    say(`Offset ${isInch ? +(off.mm / MM).toFixed(4) : +off.mm.toFixed(3)}${isInch ? '"' : ' mm'}: ${made.length} new shape${made.length > 1 ? 's' : ''}. The original is still picked.`);
   }
+  // While the pointer or cursor is in the Offset box, the drawing shows what it would make.
+  const preview = showing && selEnts.length > 0;
+  useEffect(() => {
+    if (!preview) return;
+    dispatch({ type: 'SET_PREVIEW_ENTITIES', payload: offsetNow() });
+    return () => dispatch({ type: 'SET_PREVIEW_ENTITIES', payload: [] });
+  }, [preview, off, entities, selectedEntityIds]); // eslint-disable-line
+  useEffect(() => {
+    const go = () => { offBox.current?.scrollIntoView({ block: 'nearest' }); offInput.current?.focus(); offInput.current?.select(); };
+    window.addEventListener('dmdcam-offset', go);
+    return () => window.removeEventListener('dmdcam-offset', go);
+  }, []);
+
+  function doJoin() {
+    const { remove, add } = join(selEnts.filter(e => !textIdOf(e)));
+    if (!add.length) { say(selEnts.length ? 'Nothing to join: no open ends meet in what you picked.' : 'Pick the lines and arcs to join first.'); return; }
+    dispatch({ type: 'EDIT_ENTITIES', payload: { remove, add } });
+    const shut = add.filter(e => e.closed).length;
+    say(`Joined ${remove.length} pieces into ${add.length}${shut === add.length ? ' closed' : ''} shape${add.length > 1 ? 's' : ''}${shut < add.length ? ` (${add.length - shut} still open)` : ''}.`);
+  }
+  function doExplode() {
+    const { remove, add } = explode(selEnts.filter(e => !textIdOf(e)));
+    if (!add.length) { say(selEnts.length ? 'Nothing to take apart: pick a joined shape.' : 'Pick a joined shape first.'); return; }
+    if (add.length > 2000 && !window.confirm(`That makes ${add.length} separate pieces. Go ahead?`)) return;
+    dispatch({ type: 'EDIT_ENTITIES', payload: { remove, add } });
+    say(`Taken apart into ${add.length} lines and arcs.`);
+  }
+  const keys = useRef(null);
+  keys.current = { j: doJoin, x: doExplode };
+  useEffect(() => {
+    const onKey = e => {
+      if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || e.ctrlKey || e.altKey || e.metaKey || state.textEdit || activeTool === 'polyline') return;
+      const f = keys.current[e.key.toLowerCase()];
+      if (f) { e.preventDefault(); f(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [state.textEdit, activeTool]);
 
   // ── render ─────────────────────────────────────────────────────────────────
 
-  const dirBtnStyle = {
-    ...btn(false),
-    fontSize: 11, width: 'auto', padding: '0 7px',
-    background: tBack('#111128'), color: offsetInward ? tText('#88aaff') : tText('#88ffcc'),
-    border: `1px solid ${offsetInward ? tLine('#3344aa') : tLine('#226644')}`,
-  };
+  const word = (on, dim) => ({ ...btn(on), fontSize: 11, width: 'auto', padding: '0 8px', flex: '1 1 auto', opacity: dim ? 0.45 : 1 });
+  const check = { display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: tText('#aaaacc'), cursor: 'pointer', marginTop: 3 };
 
   return (
-    <div style={{ borderTop: `1px solid ${tLine('#2a2a50')}`, background: tBack('#13132a'), flexShrink: 0, padding: '6px 8px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div style={{ borderTop: `1px solid ${tLine('#2a2a50')}`, background: tBack('#13132a'), flexShrink: 1, minHeight: 0, maxHeight: '78%', overflowY: 'auto', padding: '6px 8px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ fontSize: 10, color: tText('#444466'), textTransform: 'uppercase', letterSpacing: 1 }}>CAD Tools</div>
 
       {TOOL_GROUPS.map((group, gi) => (
         <div key={gi}>
           {group.label && (
-            <div style={{ fontSize: 9, color: tText('#333355'), marginBottom: 3 }}>{group.label}</div>
+            <div style={HEAD}>{group.label}</div>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
             {group.tools.map(({ key, label, title }) => (
@@ -152,12 +193,13 @@ export default function CADToolsPanel() {
                 {label}
               </button>
             ))}
+            {group.label === 'Measure' && <button title="Show or hide the dimensions on the drawing" style={{ ...snapBtn(state.showDims), fontSize: 11 }} onClick={() => dispatch({ type: 'TOGGLE_DIMS' })}>Show</button>}
           </div>
         </div>
       ))}
 
       <div>
-        <div style={{ fontSize: 9, color: tText('#333355'), marginBottom: 3 }}>Boolean</div>
+        <div style={HEAD}>Boolean</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
           <button title="Weld — union of selected shapes (need ≥2 selected)" style={actionBtn(!canBoolean)} disabled={!canBoolean} onClick={() => doBoolean('union')}>∪</button>
           <button title="Subtract — first selected minus the rest (need ≥2 selected)" style={actionBtn(!canBoolean)} disabled={!canBoolean} onClick={() => doBoolean('subtract')}>∖</button>
@@ -166,48 +208,41 @@ export default function CADToolsPanel() {
       </div>
 
       <div>
-        <div style={{ fontSize: 9, color: tText('#333355'), marginBottom: 4 }}>Offset</div>
-        {/* Distance + direction row */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-          <input
-            type="number" min={0} step={isInch ? 0.001 : 0.1}
-            value={offsetDisp}
-            onChange={e => {
-              const v = parseFloat(e.target.value);
-              if (!isNaN(v) && v >= 0) setOffsetDistMM(isInch ? v * MM : v);
-            }}
-            style={numInp}
-          />
-          <span style={{ fontSize: 10, color: tText('#555577') }}>{unit}</span>
-          <button
-            title={offsetInward ? 'Offset direction: Inward — click to switch to Outward' : 'Offset direction: Outward — click to switch to Inward'}
-            style={dirBtnStyle}
-            onClick={() => setOffsetInward(v => !v)}>
-            {offsetInward ? '◀ In' : 'Out ▶'}
-          </button>
-        </div>
-        {/* Action buttons row */}
+        <div style={HEAD}>Join</div>
         <div style={{ display: 'flex', gap: 3 }}>
-          <button
-            title="Offset Each — offset every selected entity individually, keep originals (need ≥1 selected)"
-            style={{ ...actionBtn(!canOffset), fontSize: 11, width: 'auto', padding: '0 7px' }}
-            disabled={!canOffset}
-            onClick={() => doOffset(false)}>
-            Each
-          </button>
-          <button
-            title="Offset & Union — offset all selected entities, then merge overlapping results into one perimeter (need ≥1 selected)"
-            style={{ ...actionBtn(!canOffset), fontSize: 11, width: 'auto', padding: '0 7px', flexShrink: 0 }}
-            disabled={!canOffset}
-            onClick={() => doOffset(true)}>
-            Union
-          </button>
+          <button title="Join — lines and arcs whose ends meet become one shape  [J]" style={word(false, !selEnts.length)} onClick={doJoin}>Join</button>
+          <button title="Explode — take a joined shape apart into its lines and arcs  [X]" style={word(false, !selEnts.length)} onClick={doExplode}>Explode</button>
         </div>
       </div>
 
-      <button title="Grid snap — snaps to 10 mm grid" style={snapBtn(gridSnap)} onClick={() => dispatch({ type: 'TOGGLE_GRID_SNAP' })}>
-        ⊞ <span style={{ fontSize: 10 }}>Grid Snap</span>
-      </button>
+      <div ref={offBox} onMouseEnter={() => setShowing(true)} onMouseLeave={() => document.activeElement !== offInput.current && setShowing(false)}>
+        <div style={HEAD}>Offset</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+          <input ref={offInput} type="text" inputMode="decimal" value={offText} aria-label="Offset distance" title="How far. Enter does it"
+            onFocus={e => { setShowing(true); e.target.select(); }}
+            onBlur={() => { setTyped(null); setShowing(!!offBox.current?.matches(':hover')); }}
+            onChange={e => { setTyped(e.target.value); const v = parseFloat(e.target.value); change({ mm: v > 0 ? (isInch ? v * MM : v) : 0 }); }}
+            onKeyDown={e => { if (e.key === 'Enter') { doOffset(); e.target.blur(); } if (e.key === 'Escape') e.target.blur(); }}
+            style={{ ...numInp, flex: 1, width: 0, minWidth: 0, fontSize: 14, padding: '5px 8px' }} />
+          <span style={{ fontSize: 12, color: tText('#8888aa'), width: 20 }}>{unit}</span>
+        </div>
+        <div style={{ display: 'flex', gap: 3, marginBottom: 4 }}>
+          {[['out', 'Out', 'Bigger. An open line moves to one side'], ['in', 'In', 'Smaller. An open line moves to the other side'], ['both', 'Both', 'One each way']].map(([k, t, tip]) =>
+            <button key={k} title={tip} style={word(off.side === k)} onMouseDown={e => e.preventDefault()} onClick={() => change({ side: k })}>{t}</button>)}
+        </div>
+        <label style={check}><input type="checkbox" checked={off.round} onChange={e => change({ round: e.target.checked })} />Round corners</label>
+        <label style={check} title="Only the outside of everything picked, as one shape. Good for a border around letters"><input type="checkbox" checked={off.merge} onChange={e => change({ merge: e.target.checked })} />One outline around all</label>
+        <button style={{ ...word(false, !selEnts.length), width: '100%', marginTop: 5, height: 30, fontSize: 12, fontWeight: 600 }} onMouseDown={e => e.preventDefault()} onClick={doOffset}>{selEnts.length ? 'Offset' : 'Pick a shape first'}</button>
+      </div>
+
+      <div>
+        <div style={HEAD}>Snap to</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+          {[['end', 'End', 'Ends and corners'], ['mid', 'Middle', 'Middle of a line or arc'], ['center', 'Center', 'Center of a circle or arc'], ['cross', 'Cross', 'Where two shapes cross'], ['tan', 'Tangent', 'Second point of a line: where it just touches a circle or arc']].map(([k, t, tip]) =>
+            <button key={k} title={tip} style={{ ...snapBtn(state.snaps[k]), fontSize: 11, padding: '0 6px', height: 24 }} onClick={() => dispatch({ type: 'TOGGLE_SNAP', payload: k })}>{t}</button>)}
+          <button title={isInch ? 'The grid lines, 1/4" apart' : 'The grid lines, 10 mm apart'} style={{ ...snapBtn(gridSnap), fontSize: 11, padding: '0 6px', height: 24 }} onClick={() => dispatch({ type: 'TOGGLE_GRID_SNAP' })}>Grid</button>
+        </div>
+      </div>
     </div>
   );
 }

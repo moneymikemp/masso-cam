@@ -2,6 +2,7 @@ import { packModel, unpackModel } from '../cam/relief';
 import { followText, textIdOf } from '../cam/textBox';
 import React, { createContext, useContext, useReducer, useCallback, useEffect } from 'react';
 import { v4 as uuid } from 'uuid';
+import { followDims } from '../cad/dims';
 
 const AppContext = createContext(null);
 
@@ -54,6 +55,11 @@ function applySharedNonDepth(targetParams, shared) {
   };
 }
 
+function savedSnaps() {
+  const all = { end: true, mid: true, center: true, cross: true, tan: true };
+  try { return { ...all, ...JSON.parse(localStorage.getItem('dmdcam.snaps') || '{}') }; } catch { return all; }
+}
+
 const initialState = {
   // Project
   projectPath: null,
@@ -94,6 +100,9 @@ const initialState = {
     stockOffset: 0,   // uniform per-side margin applied around part bounds (mm)
   },
 
+  dims: [], // dimensions on the drawing, see cad/dims.js
+  showDims: true,
+  snaps: savedSnaps(),
   stlModel: null, // 3D model to carve, from makeModel() in cam/relief.js
 
   // Machine / post config
@@ -161,7 +170,7 @@ const initialState = {
 
   // Drawing tools
   activeTool: 'select',  // 'select' | 'line' | 'circle' | 'arc' | 'rect'
-  gridSnap: false,
+  gridSnap: false, // to the grid lines: 1/4" or 10 mm
   cadMode: false,
   // PLASMA screen: its own operations (Plasma Cut) and post, kept apart from CAM's router operations.
   plasmaMode: false,
@@ -204,7 +213,7 @@ function reducer(state, action) {
 
     case 'SET_DXF': {
       const { entities, layers, bounds } = action.payload;
-      return { ...state, entities, layers, bounds, selectedEntityIds: [], entityHistory: [], entityFuture: [], textEdit: null, dirty: true };
+      return { ...state, entities, layers, bounds, ...(action.payload.fresh && { dims: [] }), selectedEntityIds: [], entityHistory: [], entityFuture: [], textEdit: null, dirty: true };
     }
 
     case 'SET_STL_MODEL':
@@ -549,6 +558,15 @@ function reducer(state, action) {
 
     // Drawing tools
     case 'SET_ACTIVE_TOOL': return { ...state, activeTool: action.payload };
+    case 'TOGGLE_SNAP': {
+      const snaps = { ...state.snaps, [action.payload]: !state.snaps[action.payload] };
+      try { localStorage.setItem('dmdcam.snaps', JSON.stringify(snaps)); } catch { /* only a convenience */ }
+      return { ...state, snaps };
+    }
+    case 'TOGGLE_DIMS': return { ...state, showDims: !state.showDims };
+    // A new list of dimensions, as one undo step.
+    case 'SET_DIMS':
+      return { ...state, dims: action.payload, showDims: true, entities: [...state.entities], entityHistory: [...state.entityHistory.slice(-49), state.entities], entityFuture: [], dirty: true };
     case 'TOGGLE_GRID_SNAP':  return { ...state, gridSnap: !state.gridSnap };
     case 'PLASMA_MATERIALS_SAVED': return { ...state, plasmaMaterialsVersion: (state.plasmaMaterialsVersion || 0) + 1 };
     case 'SET_SCREEN': {
@@ -705,6 +723,7 @@ function reducer(state, action) {
       return {
         ...state,
         entities:      p.entities || [],
+        dims:          p.dims || [],
         layers:        p.layers || {},
         bounds:        p.bounds || null,
         operations,
@@ -769,8 +788,19 @@ function withRecalc(state, action) {
   return { ...next, operations };
 }
 
+// Dimensions follow the drawing, and come back with it on undo.
+const dimsAt = new WeakMap(); // drawing → the dimensions it had
+function withDims(state, action) {
+  const next = withRecalc(state, action);
+  if (next.entities === state.entities) return next;
+  dimsAt.set(state.entities, state.dims);
+  if (action.type === 'UNDO_ENTITY' || action.type === 'REDO_ENTITY') return { ...next, dims: dimsAt.get(next.entities) ?? next.dims };
+  if (!state.dims.length || next.dims !== state.dims) return next;
+  return { ...next, dims: followDims(state.dims, state.entities, next.entities) };
+}
+
 export function AppProvider({ children }) {
-  const [state, dispatch] = useReducer(withRecalc, initialState);
+  const [state, dispatch] = useReducer(withDims, initialState);
 
   // Load machine profiles from electron-store on first mount.
   // Falls back to legacy pref.* keys if no profiles have been saved yet.
@@ -813,6 +843,7 @@ export function AppProvider({ children }) {
   const getProject = useCallback(() => ({
     projectName: state.projectName,
     entities: state.entities,
+    dims: state.dims,
     layers: state.layers,
     bounds: state.bounds,
     operations: state.operations,

@@ -330,6 +330,91 @@ export function offsetOpen(e, d) {
   return asPolyline(e, run, false);
 }
 
+const roomIn = segs => Math.abs(segs.reduce((t, s) => t + (s.a.x * s.b.y - s.b.x * s.a.y) / 2 + (s.c ? (s.r * s.r * (s.sw - Math.sin(s.sw))) / 2 : 0), 0));
+
+/**
+ * A closed polyline grown (d > 0) or shrunk, side by side: every line stays one
+ * line and every arc one arc about the same center. `like` is the same offset
+ * worked out from points; null when the sides alone don't give that outline
+ * (a side has closed up, or the shape runs into itself).
+ */
+export function offsetClosed(e, d, round, like) {
+  let segs = piecesOf(e).filter(s => lenOf(s) > 1e-6);
+  if (segs.length < 2) return null;
+  const signed = segs.reduce((t, s) => t + (s.a.x * s.b.y - s.b.x * s.a.y) / 2 + (s.c ? (s.r * s.r * (s.sw - Math.sin(s.sw))) / 2 : 0), 0);
+  if (signed < 0) segs = segs.reverse().map(flip);
+  const n = segs.length, over = segs.map(s => {
+    if (s.c) { const r = s.r + d * Math.sign(s.sw); return r > 1e-3 ? arcSeg(s.c, r, s.a0, s.sw) : null; }
+    const h = headingAt(s, 0), m = p => ({ x: p.x + d * h.y, y: p.y - d * h.x });
+    return lineSeg(m(s.a), m(s.b));
+  });
+  if (over.some(s => !s)) return null;
+  const from = Array(n).fill(0), to = Array(n).fill(1), corner = Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, s = over[i], q = over[j], p = segs[i].b;
+    if (hyp(s.b.x - q.a.x, s.b.y - q.a.y) < TOUCH / 4) continue;
+    const h = headingAt(segs[i], 1), k = headingAt(segs[j], 0), bend = h.x * k.y - h.y * k.x;
+    if (round && bend * d > 0) { corner[i] = arcSeg(p, Math.abs(d), Math.atan2(s.b.y - p.y, s.b.x - p.x), Math.atan2(bend, h.x * k.x + h.y * k.y)); continue; }
+    const c = meets(s, q).sort((a, b) => hyp(a.x - p.x, a.y - p.y) - hyp(b.x - p.x, b.y - p.y))[0];
+    if (!c) return null;
+    to[i] = along(s, c); from[j] = along(q, c);
+  }
+  if (over.some((_, i) => to[i] - from[i] < 1e-6)) return null;
+  const run = over.flatMap((s, i) => [from[i] || to[i] !== 1 ? cutSeg(s, from[i], to[i]) : s, corner[i]]).filter(Boolean);
+  const size = run.reduce((t, s) => t + lenOf(s), 0), want = roomIn(like.map((a, i) => lineSeg(a, like[(i + 1) % like.length])));
+  return Math.abs(roomIn(run) - want) < size * TOUCH * 2 ? asPolyline(e, run, true) : null;
+}
+
+// ── Join and explode ─────────────────────────────────────────────────────────
+
+/**
+ * Open lines, arcs and polylines whose ends meet, made into as few polylines as
+ * possible; arcs stay arcs. Ends up to `gap` apart count as meeting.
+ * → { remove: [ids], add: [shapes] }; both empty when nothing meets.
+ */
+export function join(shapes, gap = 0.25) {
+  const left = shapes.filter(e => ['line', 'arc', 'polyline'].includes(e.type) && !e.closed).map(e => ({ e, segs: piecesOf(e).filter(s => lenOf(s) > 1e-6) })).filter(q => q.segs.length);
+  const ends = c => [c.segs[0].a, c.segs[c.segs.length - 1].b], d = (p, q) => hyp(p.x - q.x, p.y - q.y), back = segs => [...segs].reverse().map(flip);
+  const out = { remove: [], add: [] };
+  while (left.length) {
+    const run = { ...left.shift(), ids: null };
+    run.ids = [run.e.id];
+    for (;;) { // always the closest end next, so an exact match wins over a near one
+      const [a, b] = ends(run);
+      if (run.ids.length > 1 && d(a, b) < TOUCH) break;
+      let best = null;
+      left.forEach((q, i) => { const [s, t] = ends(q); for (const [k, v] of [['bs', d(b, s)], ['bt', d(b, t)], ['at', d(a, t)], ['as', d(a, s)]]) if (v <= gap && (!best || v < best.v)) best = { i, k, v }; });
+      if (!best) break;
+      const [q] = left.splice(best.i, 1), k = best.k;
+      run.segs = k === 'bs' ? [...run.segs, ...q.segs] : k === 'bt' ? [...run.segs, ...back(q.segs)] : k === 'at' ? [...q.segs, ...run.segs] : [...back(q.segs), ...run.segs];
+      run.ids.push(q.e.id);
+    }
+    const [a, b] = ends(run), shut = run.segs.length > 1 && d(a, b) <= gap;
+    if (run.ids.length < 2 && !shut) continue;
+    // Small gaps are closed by running each piece on to where the next begins.
+    const v = run.segs.map(s => ({ x: s.a.x, y: s.a.y, ...(s.c && { bulge: Math.tan(s.sw / 4) }) }));
+    if (!shut) v.push({ x: b.x, y: b.y });
+    out.remove.push(...run.ids);
+    out.add.push({ id: uuid(), type: 'polyline', layer: run.e.layer || '0', vertices: v, closed: shut });
+  }
+  return out;
+}
+
+/** Polylines taken apart into their lines and arcs. → { remove, add } */
+export function explode(shapes) {
+  const out = { remove: [], add: [] };
+  for (const e of shapes) {
+    if (e.type !== 'polyline') continue;
+    out.remove.push(e.id);
+    for (const s of piecesOf(e)) {
+      if (lenOf(s) < 1e-6) continue;
+      const base = { id: uuid(), layer: e.layer || '0' };
+      out.add.push(s.c ? { ...base, type: 'arc', center: s.c, radius: s.r, ...angles(s) } : { ...base, type: 'line', start: s.a, end: s.b });
+    }
+  }
+  return out;
+}
+
 // ── Mirror ───────────────────────────────────────────────────────────────────
 
 export function mirrorShape(e, p1, p2) {
@@ -362,6 +447,19 @@ export function snapPoints(e) {
     if (s.c) out.push({ pt: s.c, type: 'center' });
     if (i === segs.length - 1 && !e.closed) out.push({ pt: s.b, type: 'endpoint' });
   });
+  return out;
+}
+
+/** Where a line from `from` just touches an arc or circle of a shape. */
+export function tangentPoints(e, from) {
+  const out = [];
+  for (const s of piecesOf(e)) {
+    if (!s.c) continue;
+    const dx = from.x - s.c.x, dy = from.y - s.c.y, d = hyp(dx, dy);
+    if (d <= s.r + 1e-6) continue; // from inside there is none
+    const a = Math.atan2(dy, dx), k = Math.acos(s.r / d);
+    for (const t of [a + k, a - k]) { const p = { x: s.c.x + s.r * Math.cos(t), y: s.c.y + s.r * Math.sin(t) }; if (onPiece(s, along(s, p))) out.push(p); }
+  }
   return out;
 }
 

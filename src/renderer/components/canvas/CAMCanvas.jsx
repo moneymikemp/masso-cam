@@ -7,7 +7,8 @@ import { computeAutoTabPositions, mirrorEntitiesX, mirrorEntitiesY } from '../..
 import { cubicBezierToPolyline } from '../../cam/textEngine';
 import { TEXT_DEFAULTS, textIdOf, newTextId, singleText, withText, copyWithNewIds, boxCorners, inBox, dragCorner, loadFont, cachedFont, buildText, xformBox } from '../../cam/textBox';
 import { visibleShapes, pickInBox } from '../../cam/pick';
-import { trim, extend, corner, mirrorShape, pieceAt, pieceShape, snapPoints, crossingNear } from '../../cad/edit';
+import { trim, extend, corner, mirrorShape, pieceAt, pieceShape, snapPoints, crossingNear, tangentPoints } from '../../cad/edit';
+import { placeDim, placeRound, pullDim, dimLayout } from '../../cad/dims';
 import { lastTextStyle } from '../panels/TextBoxPanel';
 import { tBack, tLine, tText, drawBack, drawGrid, getTheme, themedContext, useTheme } from '../../theme';
 
@@ -250,19 +251,25 @@ function applyGrip(entity, gripType, vertexIdx, newPos, arcMid, arcOther) {
   return entity;
 }
 
-function snapEntities(world, entities, layers, radius) {
+const SNAP_OF = { endpoint: 'end', midpoint: 'mid', center: 'center' };
+/** on: which snaps are switched on. from: the last point placed, for tangents. */
+function snapEntities(world, entities, layers, radius, on, from) {
   // Nearest wins; in a tie: endpoint > center > intersection > midpoint
-  const priority = { endpoint: 0, center: 1, intersection: 2, midpoint: 3 };
+  const priority = { endpoint: 0, center: 1, intersection: 2, tangent: 3, midpoint: 4 };
   let best = null, bestDist = Infinity, bestPri = 99;
   const shown = entities.filter(e => layers[e.layer]?.visible !== false);
-  for (const e of shown) for (const { pt, type } of snapPoints(e)) {
-    const d = Math.hypot(pt.x - world.x, pt.y - world.y), pri = priority[type] ?? 99;
+  const offer = (pt, type) => {
+    const d = Math.hypot(pt.x - world.x, pt.y - world.y), pri = priority[type];
     if (d < radius && (d < bestDist - 0.01 || (Math.abs(d - bestDist) < 0.01 && pri < bestPri))) {
       bestDist = d; bestPri = pri;
       best = { x: pt.x, y: pt.y, snapType: type };
     }
+  };
+  for (const e of shown) {
+    for (const { pt, type } of snapPoints(e)) if (on[SNAP_OF[type]]) offer(pt, type);
+    if (on.tan && from) for (const pt of tangentPoints(e, from)) offer(pt, 'tangent');
   }
-  if (bestPri > priority.intersection) {
+  if (on.cross && bestPri > priority.intersection) {
     const q = crossingNear(shown, world, Math.min(radius, bestDist));
     if (q) best = { x: q.x, y: q.y, snapType: 'intersection' };
   }
@@ -396,6 +403,8 @@ export default function CAMCanvas({ tracePreview = null }) {
   const isInch = appUnits(state) === 'inch';
 
   const [canvasDims, setCanvasDims] = useState({ w: 0, h: 0 });
+  const [selDim, setSelDim] = useState(null); // the dimension picked
+  const dimDrag = useRef(null), dimBoxes = useRef([]);
   const [liveXf, setLiveXf] = useState(null); // drives overlay position during drag
   const dragRef = useRef(null); // { type, startWorld, cx, cy, startAngle } — stable drag state
   const selBoxRef = useRef(null); // selection box: { x0, y0 (screen), click (what a plain click does), remove }
@@ -434,9 +443,9 @@ export default function CAMCanvas({ tracePreview = null }) {
   const gripDragRef = useRef(null); // { entityId, gripType, vertexIdx, curWorld, snapType }
   const [nearGrip, setNearGrip] = useState(false);
   const polygonSidesRef = useRef(6); // persists across polygon draws
-  const filletRadiusRef  = useRef(5);   // persists across fillet operations (mm)
-  const chamferDist1Ref  = useRef(5);   // chamfer first-side setback (mm)
-  const chamferDist2Ref  = useRef(5);   // chamfer second-side setback (mm)
+  const filletRadiusRef  = useRef(isInch ? 6.35 : 5);   // persists across fillet operations (mm)
+  const chamferDist1Ref  = useRef(isInch ? 6.35 : 5);   // chamfer first-side setback (mm)
+  const chamferDist2Ref  = useRef(isInch ? 6.35 : 5);   // chamfer second-side setback (mm)
   const [filletOverlayInch,  setFilletOverlayInch]  = useState(() => isInch);
   const [chamferOverlayInch, setChamferOverlayInch] = useState(() => isInch);
   // Local edit strings — decoupled from refs so mid-typing values survive re-renders
@@ -615,6 +624,10 @@ export default function CAMCanvas({ tracePreview = null }) {
   }
 
   // World to canvas
+  // Grid lines, and what Grid Snap snaps to.
+  const gridStep = isInch ? 6.35 : 10;
+  const onGrid = p => ({ x: Math.round(p.x / gridStep) * gridStep, y: Math.round(p.y / gridStep) * gridStep });
+
   const w2c = useCallback((x, y) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
@@ -711,6 +724,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     drawTracePreview(ctx);
     drawEntities(ctx);
     drawPreviewEntities(ctx);
+    drawDims(ctx);
     if (showToolpaths) {
       drawToolpaths(ctx);
       drawTextPreviews(ctx);
@@ -721,8 +735,8 @@ export default function CAMCanvas({ tracePreview = null }) {
   }
 
   function drawGrid(ctx) {
-    const gridSize = 10;
-    const majorEvery = 10;
+    const gridSize = gridStep;
+    const majorEvery = isInch ? 4 : 10;
     const topLeft = c2w(0, 0);
     const botRight = c2w(ctx.canvas.width, ctx.canvas.height);
 
@@ -733,7 +747,7 @@ export default function CAMCanvas({ tracePreview = null }) {
 
     for (let x = startX; x <= endX; x += gridSize) {
       const screen = w2c(x, 0);
-      const isMajor = x % (gridSize * majorEvery) === 0;
+      const isMajor = Math.round(x / gridSize) % majorEvery === 0;
       ctx.strokeStyle = isMajor ? COLORS.gridMajor : COLORS.grid;
       ctx.lineWidth = isMajor ? 0.5 : 0.3;
       ctx.beginPath();
@@ -743,7 +757,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     }
     for (let y = startY; y <= endY; y += gridSize) {
       const screen = w2c(0, y);
-      const isMajor = y % (gridSize * majorEvery) === 0;
+      const isMajor = Math.round(y / gridSize) % majorEvery === 0;
       ctx.strokeStyle = isMajor ? COLORS.gridMajor : COLORS.grid;
       ctx.lineWidth = isMajor ? 0.5 : 0.3;
       ctx.beginPath();
@@ -877,8 +891,8 @@ export default function CAMCanvas({ tracePreview = null }) {
       ctx.setLineDash([]);
 
       let drawn = entity;
-      if (gd && entity.id === gd.entityId && gd.curWorld) {
-        drawn = applyGrip(entity, gd.gripType, gd.vertexIdx, gd.curWorld, gd.arcMid, gd.arcOther);
+      if (gd?.curWorld && gd.parts.some(q => q.id === entity.id)) {
+        drawn = withNode(entity, gd);
       } else if (xf && isSelected) {
         drawn = applyXform(entity, xf);
       }
@@ -1377,6 +1391,10 @@ export default function CAMCanvas({ tracePreview = null }) {
       ctx.moveTo(s.x - sz/2, s.y - sz/2); ctx.lineTo(s.x + sz/2, s.y + sz/2);
       ctx.moveTo(s.x + sz/2, s.y - sz/2); ctx.lineTo(s.x - sz/2, s.y + sz/2);
       ctx.stroke();
+    } else if (type === 'tangent') {
+      ctx.strokeStyle = '#ff88ff';
+      ctx.beginPath(); ctx.arc(s.x, s.y + 1, sz/2, 0, Math.PI*2);
+      ctx.moveTo(s.x - sz, s.y - sz/2 + 1); ctx.lineTo(s.x + sz, s.y - sz/2 + 1); ctx.stroke();
     } else if (type === 'grid') {
       ctx.strokeStyle = '#44ff88'; ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1384,7 +1402,53 @@ export default function CAMCanvas({ tracePreview = null }) {
       ctx.moveTo(s.x, s.y - sz/2); ctx.lineTo(s.x, s.y + sz/2);
       ctx.stroke();
     }
+    const name = { endpoint: 'End', midpoint: 'Middle', center: 'Center', intersection: 'Crossing', tangent: 'Tangent' }[type];
+    if (name) {
+      ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fillText(name, s.x + 10, s.y - 12);
+    }
   }
+
+  // ── Dimensions ─────────────────────────────────────────────────────────────
+  const sayLen = mm => (isInch ? `${(mm / 25.4).toFixed(3)}"` : `${mm.toFixed(2)} mm`);
+  function drawDim(ctx, d, look) {
+    const L = dimLayout(d, entities);
+    if (!L) return null;
+    const color = look === 'picked' ? COLORS.entitySelected : look === 'new' ? '#88ff88' : '#ffb060';
+    const line = (a, b) => { const p = w2c(a.x, a.y), q = w2c(b.x, b.y); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke(); };
+    ctx.setLineDash([]); ctx.strokeStyle = color; ctx.lineWidth = 1;
+    for (const [a, b] of L.ext) { // from just off the point to just past the line
+      const p = w2c(a.x, a.y), q = w2c(b.x, b.y), l = Math.hypot(q.x - p.x, q.y - p.y);
+      if (l < 6) continue;
+      const u = { x: (q.x - p.x) / l, y: (q.y - p.y) / l };
+      ctx.beginPath(); ctx.moveTo(p.x + u.x * 4, p.y + u.y * 4); ctx.lineTo(q.x + u.x * 5, q.y + u.y * 5); ctx.stroke();
+    }
+    line(L.p, L.q);
+    if (L.tail) line(L.q, L.tail);
+    const P = w2c(L.p.x, L.p.y), Q = w2c(L.q.x, L.q.y), l = Math.hypot(Q.x - P.x, Q.y - P.y) || 1, u = { x: (Q.x - P.x) / l, y: (Q.y - P.y) / l };
+    const tip = (at, k) => { ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(at.x + k * u.x * 8 - u.y * 3, at.y + k * u.y * 8 + u.x * 3); ctx.lineTo(at.x + k * u.x * 8 + u.y * 3, at.y + k * u.y * 8 - u.x * 3); ctx.closePath(); ctx.fillStyle = color; ctx.fill(); };
+    const inside = l > 24 ? 1 : -1; // too short for the arrows: put them outside
+    tip(Q, -inside); if (!L.one) tip(P, inside);
+    const at = w2c(L.at.x, L.at.y), text = `${L.mark}${sayLen(L.size)}`;
+    ctx.font = '600 12px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(text).width + 8, h = 16;
+    // A dimension too short for its number has it beside the line.
+    if (!L.tail && d.kind !== 'r' && l < w + 20) { at.x += Math.abs(u.x) > 0.7 ? 0 : w / 2 + 6; at.y -= Math.abs(u.x) > 0.7 ? 14 : 0; }
+    ctx.rawFill(drawBack()); ctx.fillRect(at.x - w / 2, at.y - h / 2, w, h);
+    ctx.fillStyle = color; ctx.fillText(text, at.x, at.y);
+    return { x: at.x - w / 2, y: at.y - h / 2, w, h };
+  }
+  function drawDims(ctx) {
+    dimBoxes.current = [];
+    if (!state.showDims || plugCanvasEntities) return;
+    for (const d of state.dims) {
+      const pulled = dimDrag.current?.id === d.id && dimDrag.current.cur ? pullDim(d, dimDrag.current.cur, entities) : d;
+      const box = drawDim(ctx, pulled, selDim === d.id ? 'picked' : null);
+      if (box) dimBoxes.current.push({ id: d.id, ...box });
+    }
+  }
+  const dimUnder = (x, y) => dimBoxes.current.find(b => x >= b.x - 2 && x <= b.x + b.w + 2 && y >= b.y - 2 && y <= b.y + b.h + 2)?.id ?? null;
 
   function drawPreview(ctx) {
     const ds = drawStateRef.current;
@@ -1674,6 +1738,12 @@ export default function CAMCanvas({ tracePreview = null }) {
         }
         break;
       }
+      case 'dim': {
+        const d = ds.round ? placeRound(ds.round.id, ds.round.i, ds.round.piece, cur) : pts.length === 2 ? placeDim(pts[0], pts[1], cur) : null;
+        if (d) { drawDim(ctx, { id: 'new', ...d }, 'new'); return; }
+        if (pts.length === 1) { ctx.strokeStyle = '#88ff88'; ctx.setLineDash([5, 3]); const a = w2c(pts[0].x, pts[0].y), b = w2c(cur.x, cur.y); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+        break;
+      }
       case 'fillet': {
         // Highlight the first selected line in orange
         if (ds.ent1) {
@@ -1703,7 +1773,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     drawSnapIndicator(ctx, cur, snapType);
   }
 
-  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, cadMode, state.plasmaTable, textEdit, theme]);
+  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, cadMode, state.plasmaTable, textEdit, theme, state.dims, state.showDims, selDim, isInch]);
 
   // Mouse events
   const onMouseDown = useCallback((e) => {
@@ -1725,9 +1795,9 @@ export default function CAMCanvas({ tracePreview = null }) {
     if (e.button === 0 && cmdModeRef.current) {
       const snapped = (() => {
         const snapRadius = 14 / viewport.zoom;
-        const es = snapEntities(world, entities, layers, snapRadius);
+        const es = snapEntities(world, entities, layers, snapRadius, state.snaps);
         if (es) return es;
-        if (gridSnap) return { x: Math.round(world.x / 10) * 10, y: Math.round(world.y / 10) * 10 };
+        if (gridSnap) return onGrid(world);
         return world;
       })();
       if (handleCmdModeClick(snapped)) return;
@@ -1833,6 +1903,17 @@ export default function CAMCanvas({ tracePreview = null }) {
       return;
     }
 
+    // ── Dimensions: click the number to pick it, drag it to move it ───────
+    if (cadMode && e.button === 0 && activeTool === 'select') {
+      const id = dimUnder(cx, cy);
+      if (id !== selDim) setSelDim(id);
+      if (id) {
+        dimDrag.current = { id, x: e.clientX, y: e.clientY, cur: null };
+        if (selectedEntityIds.length) dispatch({ type: 'SELECT_ENTITIES', payload: [] });
+        return;
+      }
+    }
+
     // ── Grip drag ─────────────────────────────────────────────────────────
     if (cadMode && e.button === 0 && activeTool === 'select' && selectedEntityIds.length > 0) {
       const snapR = 10 / viewport.zoom;
@@ -1854,7 +1935,7 @@ export default function CAMCanvas({ tracePreview = null }) {
                 arcOther = sp; arcMid = ep;
               }
             }
-            gripDragRef.current = { entityId: entity.id, gripType: grip.gripType, vertexIdx: grip.vertexIdx ?? null, curWorld: null, snapType: null, arcMid, arcOther };
+            gripDragRef.current = { entityId: entity.id, gripType: grip.gripType, vertexIdx: grip.vertexIdx ?? null, curWorld: null, snapType: null, arcMid, arcOther, from: { x: grip.x, y: grip.y }, parts: nodeParts(entity, grip) };
             e.preventDefault();
             e.stopPropagation();
             return;
@@ -1891,7 +1972,7 @@ export default function CAMCanvas({ tracePreview = null }) {
         }
       }
     }
-  }, [viewport, c2w, dispatch, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, operations, selectedEntityIds, activeTool, entities, layers, cadMode, textEdit]);
+  }, [viewport, c2w, dispatch, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, operations, selectedEntityIds, activeTool, entities, layers, cadMode, textEdit, selDim, state.dims, state.snaps, isInch]);
 
   const onMouseMove = useCallback((e) => {
     const canvas = canvasRef.current;
@@ -1982,12 +2063,13 @@ export default function CAMCanvas({ tracePreview = null }) {
     if (!ds) return;
     const world = c2w(cx, cy);
     const snapRadius = 14 / viewport.zoom;
-    const entitySnap = snapEntities(world, entities, layers, snapRadius);
+    const last = ['line', 'polyline', 'measure', 'dim'].includes(ds.tool) && ds.nextSegType !== 'arc' && ds.pts.length ? ds.pts[ds.pts.length - 1] : null;
+    const entitySnap = snapEntities(world, entities, layers, snapRadius, state.snaps, last);
     let snapped = world, snapType = null;
     if (entitySnap) {
       snapped = entitySnap; snapType = entitySnap.snapType;
     } else if (gridSnap) {
-      snapped = { x: Math.round(world.x / 10) * 10, y: Math.round(world.y / 10) * 10 };
+      snapped = onGrid(world);
       snapType = 'grid';
     }
     previewRef.current = { cur: snapped, snapType, shift: shiftHeld };
@@ -2128,6 +2210,26 @@ export default function CAMCanvas({ tracePreview = null }) {
         } else {
           showStatus('No boundary found to extend to');
         }
+        break;
+      }
+      case 'dim': {
+        // Two points, or one click on a line, circle or arc; then where to put it.
+        const put = d => {
+          dispatch({ type: 'SET_DIMS', payload: [...state.dims, { id: uuid(), ...d }] });
+          drawStateRef.current = { tool: 'dim', pts: [] };
+        };
+        if (ds.round) { put(placeRound(ds.round.id, ds.round.i, ds.round.piece, world)); break; }
+        if (ds.pts.length === 2) { put(placeDim(ds.pts[0], ds.pts[1], world)); break; }
+        // A click on the middle of a line or the edge of a circle means the whole line or circle. Shift takes the point.
+        const snap = previewRef.current?.snapType, hit = findEntityAt(world, 8 / viewport.zoom);
+        const onPoint = shiftHeld || ['center', 'intersection'].includes(snap) || (snap === 'endpoint' && hit?.type !== 'circle');
+        if (!ds.pts.length && !onPoint) {
+          const at = hit && hit.type !== 'ellipse' && pieceAt(hit, world);
+          if (at?.piece.c) { drawStateRef.current = { ...ds, round: { id: hit.id, i: at.i, piece: at.piece } }; break; }
+          if (at) { drawStateRef.current = { ...ds, pts: [at.piece.a, at.piece.b] }; break; }
+        }
+        if (ds.pts.length && Math.hypot(snapped.x - ds.pts[0].x, snapped.y - ds.pts[0].y) < 1e-6) break;
+        drawStateRef.current = { ...ds, pts: [...ds.pts, { x: snapped.x, y: snapped.y }] };
         break;
       }
       case 'fillet':
@@ -2385,13 +2487,19 @@ export default function CAMCanvas({ tracePreview = null }) {
     const rect = canvas.getBoundingClientRect();
     const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
 
+    const pull = dimDrag.current;
+    if (pull) {
+      if (pull.cur || Math.hypot(e.clientX - pull.x, e.clientY - pull.y) > 3) { pull.cur = c2w(cx, cy); setDrawPhase(p => p + 1); }
+      return;
+    }
+
     // Grip drag
     if (gripDragRef.current) {
       const world = c2w(cx, cy);
       const snapRadius = 14 / viewport.zoom;
-      const others = entities.filter(en => en.id !== gripDragRef.current.entityId);
-      const snap = snapEntities(world, others, layers, snapRadius);
-      const snapped = snap || (gridSnap ? { x: Math.round(world.x/10)*10, y: Math.round(world.y/10)*10 } : world);
+      const others = entities.filter(en => !gripDragRef.current.parts.some(q => q.id === en.id));
+      const snap = snapEntities(world, others, layers, snapRadius, state.snaps);
+      const snapped = snap || (gridSnap ? onGrid(world) : world);
       gripDragRef.current = { ...gripDragRef.current, curWorld: snapped, snapType: snap?.snapType || (gridSnap ? 'grid' : null) };
       setDrawPhase(p => p + 1);
       return;
@@ -2426,7 +2534,7 @@ export default function CAMCanvas({ tracePreview = null }) {
         xf = { type: 'move', dx: cur.x - dr.startWorld.x, dy: cur.y - dr.startWorld.y };
         if (gridSnap) {
           const b = dr.from || (dr.from = selBoundsOf(entities, selectedEntityIds));
-          if (b) { xf.dx = Math.round((b.minX + xf.dx) / 10) * 10 - b.minX; xf.dy = Math.round((b.minY + xf.dy) / 10) * 10 - b.minY; }
+          if (b) { const g = onGrid({ x: b.minX + xf.dx, y: b.minY + xf.dy }); xf.dx = g.x - b.minX; xf.dy = g.y - b.minY; }
         }
         if (e.shiftKey) { if (Math.abs(xf.dx) > Math.abs(xf.dy)) xf.dy = 0; else xf.dx = 0; }
       } else if (dr.type === 'scale') {
@@ -2450,16 +2558,20 @@ export default function CAMCanvas({ tracePreview = null }) {
   };
 
   onDragUpRef.current = () => {
+    const pull = dimDrag.current;
+    if (pull) {
+      dimDrag.current = null;
+      if (pull.cur) dispatch({ type: 'SET_DIMS', payload: state.dims.map(d => (d.id === pull.id ? pullDim(d, pull.cur, entities) : d)) });
+      return;
+    }
+
     // Grip drag commit
     const gd = gripDragRef.current;
     if (gd) {
       gripDragRef.current = null;
       if (gd.curWorld) {
-        const entity = entities.find(e => e.id === gd.entityId);
-        if (entity) {
-          const updated = applyGrip(entity, gd.gripType, gd.vertexIdx, gd.curWorld, gd.arcMid, gd.arcOther);
-          dispatch({ type: 'TRANSFORM_ENTITIES', payload: [updated] });
-        }
+        const changed = entities.filter(e => gd.parts.some(q => q.id === e.id)).map(e => withNode(e, gd));
+        if (changed.length) dispatch({ type: 'TRANSFORM_ENTITIES', payload: changed });
       }
       setDrawPhase(p => p + 1);
       return;
@@ -2603,6 +2715,7 @@ export default function CAMCanvas({ tracePreview = null }) {
           setDrawPhase(p => p + 1);
           return;
         }
+        if (selDim) { setSelDim(null); return; }
         // Nothing left to cancel: clear the selection, unless a window is open over the drawing.
         if (selectedEntityIds.length && !over()) dispatch({ type: 'SELECT_ENTITIES', payload: [] });
         return;
@@ -2610,6 +2723,12 @@ export default function CAMCanvas({ tracePreview = null }) {
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a' && !over()) {
         e.preventDefault(); // or the Edit menu's Select All runs as well
         selectAll();
+        return;
+      }
+      if (e.key === 'Delete' && selDim && cadMode) {
+        e.preventDefault();
+        dispatch({ type: 'SET_DIMS', payload: state.dims.filter(d => d.id !== selDim) });
+        setSelDim(null);
         return;
       }
       if (e.key === 'Delete' && selectedEntityIds.length > 0) {
@@ -2630,7 +2749,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput, cadMode, textEdit, entities, layers]);
+  }, [selectedEntityIds, dispatch, coordInput, contextMenu, transformInput, cadMode, textEdit, entities, layers, selDim, state.dims]);
 
   // Leaving CAD drops whatever edit was half done.
   useEffect(() => {
@@ -2788,7 +2907,37 @@ export default function CAMCanvas({ tracePreview = null }) {
   }
 
   // Point-by-point editing is for one shape at a time; text is edited as text.
-  function gripsOn(entity) { return selectedEntityIds.length === 1 && !textIdOf(entity); }
+  // Nodes show on what is picked, unless that is a whole drawing's worth.
+  function gripsOn(entity) { return selectedEntityIds.length <= 60 && !textIdOf(entity); }
+
+  // Dragging one node takes along every picked shape that has an end there.
+  // → [{ id, ends }] with ends: 'start' | 'end' | vertex number, or { solo } to reshape one shape by itself.
+  function nodeParts(entity, grip) {
+    if (grip.gripType === 'center' || (grip.gripType === 'mid' && entity.type === 'arc')) return [{ id: entity.id, solo: true }];
+    const from = grip.gripType === 'mid' ? [entity.start, entity.end] : [grip], parts = [];
+    for (const e of entities) {
+      if (!selectedEntityIds.includes(e.id) || !gripsOn(e) || layers[e.layer]?.visible === false) continue;
+      const ends = getEntityGrips(e).filter(g => ['start', 'end', 'vertex'].includes(g.gripType) && from.some(p => Math.hypot(p.x - g.x, p.y - g.y) < 0.02)).map(g => g.vertexIdx ?? g.gripType);
+      if (ends.length) parts.push({ id: e.id, ends });
+    }
+    return parts;
+  }
+  function withNode(entity, gd) {
+    const part = gd?.curWorld && gd.parts.find(q => q.id === entity.id);
+    if (!part) return entity;
+    if (part.solo) return applyGrip(entity, gd.gripType, gd.vertexIdx, gd.curWorld, gd.arcMid, gd.arcOther);
+    const dx = gd.curWorld.x - gd.from.x, dy = gd.curWorld.y - gd.from.y;
+    const move = p => (gd.gripType === 'mid' ? { x: p.x + dx, y: p.y + dy } : { x: gd.curWorld.x, y: gd.curWorld.y });
+    if (entity.type === 'line') return { ...entity, ...(part.ends.includes('start') && { start: move(entity.start) }), ...(part.ends.includes('end') && { end: move(entity.end) }) };
+    if (entity.type === 'polyline') return { ...entity, vertices: entity.vertices.map((v, i) => (part.ends.includes(i) ? { ...v, ...move(v) } : v)) };
+    if (entity.type === 'arc') {
+      if (part.ends.length === 2) return { ...entity, center: { x: entity.center.x + dx, y: entity.center.y + dy } };
+      const [sp, ep, mp] = getEntityGrips(entity), a = part.ends.includes('start') ? move(sp) : sp, b = part.ends.includes('end') ? move(ep) : ep;
+      const arc = arcFrom3Pts(a, b, mp);
+      return arc ? { ...entity, ...arc } : entity;
+    }
+    return entity;
+  }
 
   function toggleWhole(entity) {
     const ids = withText(entity, entities), all = ids.every(id => selectedEntityIds.includes(id));
@@ -3035,12 +3184,13 @@ export default function CAMCanvas({ tracePreview = null }) {
           measure:  ds?.pts?.length === 2 ? 'Click third point to measure angle · Esc to reset' : ds?.pts?.length === 1 ? 'Click second point to lock distance' : 'Click first point',
           ellipse:  ds?.pts?.length === 2 ? 'Click to set minor-axis end' : ds?.pts?.length === 1 ? 'Click to set major-axis end' : 'Click to set center',
           bezier:   ds?.pts?.length === 3 ? 'Click end point (P3)' : ds?.pts?.length === 2 ? 'Click second control point (P2)' : ds?.pts?.length === 1 ? 'Click first control point (P1)' : 'Click start point',
-          trim:     'Click segment to trim · Esc to exit',
-          extend:   'Click near an end of a line or arc to extend it · Esc to exit',
-          fillet:   ds?.ent1 ? 'Click the second line to complete fillet' : 'Click first line to fillet',
-          chamfer:  ds?.ent1 ? 'Click the second line to complete chamfer' : 'Click first line to chamfer',
+          trim:     'Click the part to take away',
+          extend:   'Click near an open end',
+          fillet:   ds?.ent1 ? 'Click the other side of the corner' : 'Click one side of the corner',
+          chamfer:  ds?.ent1 ? 'Click the other side of the corner' : 'Click one side of the corner',
+          dim:      ds?.round || ds?.pts?.length === 2 ? 'Click where the dimension goes' : ds?.pts?.length === 1 ? 'Click the second point' : 'Click two points, or a line, circle or arc',
         };
-        const labels = { line: 'Line', circle: 'Circle', arc: 'Arc', rect: 'Rectangle', ellipse: 'Ellipse', bezier: 'Bezier', polyline: 'Polyline', polygon: 'Polygon', mirror: 'Mirror', measure: 'Measure', trim: 'Trim', extend: 'Extend', fillet: 'Fillet', chamfer: 'Chamfer' };
+        const labels = { line: 'Line', circle: 'Circle', arc: 'Arc', rect: 'Rectangle', ellipse: 'Ellipse', bezier: 'Bezier', polyline: 'Polyline', polygon: 'Polygon', mirror: 'Mirror', measure: 'Measure', dim: 'Dimension', trim: 'Trim', extend: 'Extend', fillet: 'Fillet', chamfer: 'Chamfer' };
         return (
           <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(10,30,10,0.9)'), color: tText('#88ff88'), padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: `1px solid ${tLine('rgba(68,255,68,0.4)')}`, whiteSpace: 'nowrap' }}>
             <strong>{labels[activeTool]}</strong> — {msgs[activeTool]} · Esc to cancel
@@ -3240,11 +3390,12 @@ export default function CAMCanvas({ tracePreview = null }) {
         const handleSize = 10;
         const hs = handleSize / 2;
         const rotHandleY = top - 24;
-        const scaleCorners = [
-          { key: 'tl', x: left,         y: top },
-          { key: 'tr', x: left + width, y: top },
-          { key: 'bl', x: left,         y: top + height },
-          { key: 'br', x: left + width, y: top + height },
+        // Set out from the box, so they never cover the corner of a shape.
+        const out = 14, scaleCorners = [
+          { key: 'tl', x: left - out,         y: top - out },
+          { key: 'tr', x: left + width + out, y: top - out },
+          { key: 'bl', x: left - out,         y: top + height + out },
+          { key: 'br', x: left + width + out, y: top + height + out },
         ];
         return (
           <>
@@ -3271,7 +3422,7 @@ export default function CAMCanvas({ tracePreview = null }) {
             {/* Delete button */}
             <div
               title="Delete (Del)"
-              style={{ position: 'absolute', left: left + width + 4, top: top - 2, background: tBack('#cc2222'), color: tText('#fff'), border: 'none', borderRadius: 3, width: 18, height: 18, fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}
+              style={{ position: 'absolute', left: left + width + (selectedEntityIds.length > 1 ? 24 : 4), top: top - (selectedEntityIds.length > 1 ? 23 : 2), background: tBack('#cc2222'), color: tText('#fff'), border: 'none', borderRadius: 3, width: 18, height: 18, fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}
               onMouseDown={e => { e.stopPropagation(); dispatch({ type: 'DELETE_ENTITIES', payload: selectedEntityIds }); }}
             >
               ✕

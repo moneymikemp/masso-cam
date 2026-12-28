@@ -93,6 +93,9 @@ When in polyline arc mode (`A`):
 | Fillet | F | ╭ | Click the two sides of a corner to round it: sides of one joined outline (AutoCAD polylines, rectangles), loose lines and arcs, or a mix. Do it again on a rounded corner to change the radius. Radius set in the bottom-right box |
 | Chamfer | H | ⌐ | Click the two sides of a corner to cut it off; works on the same shapes as Fillet, straight sides only. Distances set in the bottom-right box |
 | Measure | *(panel)* | ⊢→ | Click two points to read distance with a label; click a third point to show the included angle with an arc indicator; resets after third click |
+| Dimension | D | |↔| | Click a line, circle or arc (or two points), then click where the size goes. It stays on the drawing, follows the shape when the shape changes, and is saved with the project. Shift+click uses the exact point. Click a dimension to pick it, drag to move it, Delete removes it. Never cut or exported |
+| Join | J | *(button)* | Lines, arcs and open polylines whose ends meet become one polyline; arcs stay arcs |
+| Explode | X | *(button)* | Takes a polyline apart into its lines and arcs |
 
 ---
 
@@ -126,6 +129,7 @@ To move things on CAD, press and drag from anywhere inside the selection's box (
 | Context Menu — Rotate… | Right-click | Typed angle dialog; rotates selection around its centroid |
 | Context Menu — Erase | Right-click | Delete selected entities |
 | Delete | Del | Delete currently selected entities |
+| Nodes on several shapes | Drag | With several shapes picked, all their nodes show. Ends that sit on the same point move together |
 | Undo | Ctrl+Z | Undo last entity edit (up to 50 snapshots) |
 | Redo | Ctrl+Y | Redo last undone entity edit |
 | Coordinate input | Space (while drawing) | Opens X/Y dialog to enter an exact point position; Tab switches fields |
@@ -139,9 +143,11 @@ To move things on CAD, press and drag from anywhere inside the selection's box (
 | Endpoint snap | Automatic | Snaps cursor to line/arc/polyline endpoints |
 | Midpoint snap | Automatic | Snaps to segment midpoints |
 | Center snap | Automatic | Snaps to circle/arc centers |
+| Tangent snap | Automatic | While drawing a line: where it just touches a circle or arc |
+| Snap to | CAD Tools panel | Turns each kind on or off (End, Middle, Center, Cross, Tangent, Grid); remembered |
 | Intersection snap | Automatic | Snaps to line-line intersections |
-| Grid Snap | CAD Tools panel button | 10 mm snap grid; toggle on/off with the **⊞ Grid Snap** button |
-| Snap indicator | Canvas | Visual indicator (colored dot) shows which snap type is active at the cursor |
+| Grid snap | **Snap to → Grid** | 1/4" grid in inch mode, 10 mm in mm |
+| Snap indicator | Canvas | A mark with the name of the snap at the cursor |
 
 ---
 
@@ -511,14 +517,18 @@ Accessed from the **top toolbar** in CAD mode (require an active selection).
 | Circular | Center X / Y | Auto-calculated from selection bounds; editable |
 | Circular | Start angle | Angular offset of first copy |
 
-### Offset
+### Offset (CAD Tools panel; the ± Offset button and O key jump to it)
 
-| Option | Description |
+| Setting | Description |
 |---|---|
-| Distance | Offset distance with unit conversion |
-| Expand | Offsets outward (positive) |
-| Shrink | Offsets inward (negative) |
-| Both sides | Creates both +/− offsets simultaneously |
+| Distance | Typed in the project's units; Enter does it |
+| Out / In / Both | Bigger, smaller, or one of each. Open lines move to one side or the other |
+| Round corners | Rounds the outside corners instead of keeping them sharp |
+| One outline around all | A single outline around everything picked |
+| Preview | Shown in green while the pointer or cursor is in the Offset box |
+
+Lines stay lines and each arc stays one arc. Loose lines and arcs that make an outline are offset as that outline.
+
 
 ---
 
@@ -609,7 +619,9 @@ Pick a screen with the **✏ CAD / ⚙ CAM / ⚡ PLASMA** buttons (top left).
 | E | Extend tool |
 | F | Fillet tool |
 | H | Chamfer tool |
-| O | Open Offset dialog (selection required) |
+| O | Go to the Offset box |
+| D | Dimension |
+| J / X | Join / Explode |
 | Space | Open coordinate input dialog (while drawing) |
 | Escape | Cancel current draw operation / close dialog |
 

@@ -4,9 +4,9 @@
 
 import { v4 as uuid } from 'uuid';
 import { closedOutlines } from '../cam/toolpath';
-import { stripClose, offsetPolyline, roundedOffsetPolyline, isClockwise, pointInPolygon } from '../cam/offset';
+import { stripClose, offsetPolyline, roundedOffsetPolyline, isClockwise, pointInPolygon, unionPolygons } from '../cam/offset';
 import { offsetEntity } from '../cam/offsetEngine';
-import { offsetOpen, withArcs } from './edit';
+import { join, offsetClosed, offsetOpen, withArcs } from './edit';
 
 const isClosed = e => e.type === 'circle' || e.type === 'ellipse' || (e.type === 'polyline' && !!e.closed);
 
@@ -34,12 +34,25 @@ export const shapeOf = (pts, layer = '0') => ({ id: uuid(), type: 'polyline', la
 /** One outline grown (d > 0) or shrunk, as new shapes. round = round the outside corners. */
 export function growOutline(o, d, round) {
   if (o.from?.type === 'circle') { const c = offsetEntity(o.from, d); return c ? [{ ...c, id: uuid() }] : []; }
-  return (round ? roundedOffsetPolyline : offsetPolyline)(ccw(o.pts), -d, true).filter(r => r?.length >= 4).map(r => shapeOf(r, o.layer));
+  const rings = (round ? roundedOffsetPolyline : offsetPolyline)(ccw(o.pts), -d, true).filter(r => r?.length >= 4);
+  const clean = rings.length === 1 && o.from?.type === 'polyline' && offsetClosed(o.from, d, round, stripClose([...rings[0]]));
+  return clean ? [{ ...clean, layer: o.layer }] : rings.map(r => shapeOf(r, o.layer));
 }
 
-/** The toolbar's Offset: outlines out (+) or in (−), open lines to one side. */
-export function offsetShapes(shapes, d) {
-  const { list, open } = outlinesOf(shapes), made = list.flatMap(o => growOutline(o, d, false));
+/**
+ * Offset: outlines out (+) or in (−), open lines to one side (− = the other).
+ * round: round the corners. merge: only the outside of what is picked, as one.
+ */
+export function offsetShapes(shapes, d, { round = false, merge = false } = {}) {
+  // Loose lines and arcs that make an outline are offset as that outline.
+  const j = join(shapes.filter(e => !isClosed(e)), 0.02);
+  if (j.add.length && j.add.every(isClosed)) shapes = [...shapes.filter(e => !j.remove.includes(e.id)), ...j.add];
+  const { list, open } = outlinesOf(shapes);
+  if (merge) {
+    const grown = list.filter(o => !isInside(o, list)).flatMap(o => growOutline(o, d, round));
+    return grown.length > 1 ? unionPolygons(outlinesOf(grown).list.map(o => ccw(o.pts))).map(pts => shapeOf(pts, grown[0].layer)) : grown;
+  }
+  const made = list.flatMap(o => growOutline(o, d, round));
   if (!open) return made;
   // Lines that don't close: each one moved over by itself.
   const loose = shapes.filter(e => !isClosed(e) && !list.some(o => !o.from && touchesOutline(e, o)));
