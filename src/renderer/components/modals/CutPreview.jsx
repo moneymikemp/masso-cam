@@ -4,7 +4,7 @@ import { stepsOf } from '../../cam/steps';
 import { run } from '../../cam/background';
 import { previewOutlines, plugFit } from '../../cam/toolpath';
 import { stockLowerLeft } from '../../store/AppContext';
-import { tBack, tLine, tText } from '../../theme';
+import { getTheme, tBack, tLine, tText } from '../../theme';
 
 const MM = 25.4;
 const PLAY_SECONDS = 20;
@@ -61,7 +61,7 @@ function paintFit(ctx, sim, plug, fit) {
   const img = ctx.createImageData(W, H), px = img.data;
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
     const q = j * W + i, o = ((H - 1 - j) * W + i) * 4;
-    let c = [60, 56, 70];
+    let c = getTheme() === 'light' ? [236, 238, 243] : [60, 56, 70];
     if (depth[q] > 0.02) {
       const over = (fit.home - fit.room[q]) * fit.tan; // squeeze sideways, mm
       if (plug.depth[q] < 0.02 && over < 0) c = [120, 108, 92];       // glue space under the plug
@@ -159,7 +159,7 @@ export default function CutPreview({ state, isInch, onClose }) {
     if (!cv || !v || !size) return;
     const ctx = cv.getContext('2d');
     const X = x => size.w / 2 + (x - v.cx) * v.s, Y = y => size.h / 2 - (y - v.cy) * v.s;
-    ctx.fillStyle = tab === 'fit' ? '#3c3846' : '#8f7450';
+    ctx.fillStyle = tab === 'fit' ? (getTheme() === 'light' ? '#eceef3' : '#3c3846') : '#8f7450';
     ctx.fillRect(0, 0, size.w, size.h);
     const pic = picRef.current;
     if (pic) {
@@ -174,7 +174,7 @@ export default function CutPreview({ state, isInch, onClose }) {
       ctx.fill('evenodd');
     }
     if (showLines) {
-      ctx.strokeStyle = tab === 'fit' ? '#ffffff' : '#0a50d0'; ctx.lineWidth = 1.2;
+      ctx.strokeStyle = tab === 'fit' ? (getTheme() === 'light' ? '#303040' : '#ffffff') : '#0a50d0'; ctx.lineWidth = 1.2;
       const lines = tab === 'fit' && pair ? previewOutlines({ ...pair.plug, params: { ...pair.plug.params, mirror: 'none', mirrorX: false } }, entities) : outlines;
       for (const l of lines) { ctx.beginPath(); l.forEach((p, i) => (i ? ctx.lineTo(X(p.x), Y(p.y)) : ctx.moveTo(X(p.x), Y(p.y)))); ctx.stroke(); }
     }

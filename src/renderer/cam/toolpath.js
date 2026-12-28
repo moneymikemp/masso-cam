@@ -1840,7 +1840,7 @@ function generateText(op) {
 function generateCarving(op, ctx) {
   const p = op.params || {}, { model, stock } = ctx;
   const carves = p.roughEnabled || p.finishEnabled !== false;
-  const r = carves || !p.cutOut ? generateRelief(op, ctx) : { moves: [], subToolpaths: [], warnings: [] };
+  const { cleared, ...r } = carves || !p.cutOut ? generateRelief(op, ctx) : { moves: [], subToolpaths: [], warnings: [] };
   if (!p.cutOut || !model || !stock) return r;
   const warnings = [...r.warnings], out = extra => ({ ...r, warnings: [...warnings, ...extra] });
   if (!(stock.thickness > 0)) return out(['Not cut out: set the board thickness on the Stock tab.']);
@@ -1850,10 +1850,12 @@ function generateCarving(op, ctx) {
   const ents = modelOutline(model, cx, cy).map((pts, i) => ({ id: `edge${i}`, type: 'polyline', closed: true, vertices: pts.map(q => ({ ...q, bulge: 0 })) }));
   if (!ents.length) return out(['Not cut out: the model has no outside edge to follow.']);
   const room = Math.min(stock.x1 - stock.x0 - w, stock.y1 - stock.y0 - l) / 2, need = dia + gap + 6;
-  if (room < need - 0.01) warnings.push(`There is not enough wood around the model to hold it while it is cut out. Set Stock Offset on the Stock tab to at least ${(Math.ceil(need / 25.4 * 8) / 8).toFixed(3)}" (${Math.ceil(need)} mm).`);
+  if (room < need - 0.01) warnings.push(`There is not enough wood around the model to hold it while it is cut out. Under Board, set Extra Each Side to at least ${(Math.ceil(need / 25.4 * 8) / 8).toFixed(3)}" (${Math.ceil(need)} mm).`);
+  const top = p.topZ ?? 0, from = cleared && cleared.room >= dia + gap + 0.5 ? Math.min(top, cleared.z) : top, deep = stock.thickness - (top - from);
+  if (deep < 0.1) return out(['Not cut out: the carving already goes to the bottom of the board.']);
   const c = generateContour({ ...op, selectedIds: ents.map(e => e.id), params: {
-    topZ: p.topZ ?? 0, safeZ: p.safeZ, toolDiameter: dia, cutSide: 'outside', stockToLeave: gap, climb: true,
-    totalDepth: stock.thickness + Math.max(0, p.cutBelow ?? 0), depthPerPass: p.cutDepthPerPass > 0 ? p.cutDepthPerPass : stock.thickness * 2,
+    topZ: from, safeZ: p.safeZ, toolDiameter: dia, cutSide: 'outside', stockToLeave: gap, climb: true,
+    totalDepth: deep + Math.max(0, p.cutBelow ?? 0), depthPerPass: p.cutDepthPerPass > 0 ? p.cutDepthPerPass : stock.thickness * 2,
     feedRate: p.cutFeedRate ?? p.feedRate, plungeRate: p.plungeRate, leadInStyle: 'ramp', rampAngle: 3,
     tabs: p.cutTabs !== false, tabMode: 'auto', tabCount: p.cutTabCount ?? 4, tabWidth: p.cutTabWidth ?? 6.35, tabHeight: p.cutTabHeight ?? 3.175, tabProfile: 'flat',
   } }, ents);

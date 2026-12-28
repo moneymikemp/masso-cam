@@ -719,6 +719,12 @@ function reducer(state, action) {
 
 // A calculated toolpath is only good for the shapes and stock it was made from.
 // When those change it is dropped and marked `recalc`; App.jsx calculates it again.
+// Picking another X0 Y0 doesn't move the board, so a carving on it stays good.
+function sameWood(a, b) {
+  const p = stockLowerLeft(a), q = stockLowerLeft(b);
+  return [[p.x, q.x], [p.y, q.y], ...['width', 'length', 'thickness', 'topZ'].map(k => [a[k] ?? 0, b[k] ?? 0])].every(([u, v]) => Math.abs(u - v) < 1e-6);
+}
+
 function withRecalc(state, action) {
   const next = reducer(state, action);
   const redrawn = next.entities !== state.entities;
@@ -726,7 +732,7 @@ function withRecalc(state, action) {
   const before = new Map(state.operations.map(op => [op.id, op]));
   let changed = null; // ids of shapes that are new, gone or different
   const touched = op => {
-    if (op.type === 'stlraster') return next.stlModel !== state.stlModel || ((op.workspaceId ?? 'default') === state.activeWorkspaceId && next.stockConfig !== state.stockConfig);
+    if (op.type === 'stlraster') return next.stlModel !== state.stlModel || ((op.workspaceId ?? 'default') === state.activeWorkspaceId && !sameWood(next.stockConfig, state.stockConfig));
     if (!redrawn) return false;
     if (!changed) {
       const old = new Map(state.entities.map(e => [e.id, e]));
@@ -883,7 +889,7 @@ export function getDefaultParams(type) {
       },
     };
     case 'stlraster': return { topZ: 0, safeZ: 6.35, feedRate: 2540, plungeRate: 762, spindleRpm: 18000, direction: 'x', edges: 'past',
-      roughEnabled: true, toolShape: 'flat', toolDiameter: 6.35, toolTipDia: 1, toolTaper: 5, roughDepthPerPass: 3.175, roughStepover: 2.54, roughAllowance: 0.508, roughFeedRate: 2540,
+      roughEnabled: true, toolShape: 'flat', toolDiameter: 6.35, toolTipDia: 1, toolTaper: 5, roughDepthPerPass: 3.175, roughStepover: 2.54, clearAround: false, clearKeep: 0, roughAllowance: 0.508, roughFeedRate: 2540,
       finishEnabled: true, finishToolId: null, finishShape: 'ball', finishToolDiameter: 3.175, finishTipDia: 1, finishTaper: 5, finishDepthPerPass: 3.175, stepover: 0.381, finishRpm: 18000, finishPlungeRate: 762, zOffset: 0,
       cutOut: false, cutToolId: '', cutToolDiameter: 6.35, cutDepthPerPass: 3.175, cutGap: 0, cutBelow: 0, cutFeedRate: 2032, cutRpm: 18000, cutTabs: true, cutTabCount: 4, cutTabWidth: 6.35, cutTabHeight: 3.175 };
     case 'dogbone': return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 500, spindleRpm: 18000, totalDepth: 10, depthPerPass: 3, toolDiameter: 6.35, cornerMode: 'auto', selectedCorners: [] };

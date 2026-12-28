@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.18.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.18.1** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
@@ -700,8 +700,8 @@ The **◆ 3D** tab has what a carving needs and nothing else. Work down the righ
 | Step | Description |
 |---|---|
 | 1 Model | **Load STL**, then its size. **File Is In**: STL files don't say inches or mm; if the size is about 25 times off, change this. **Height** changes how deep the carving is without changing the rest. **Start Below Top** sinks the whole model. **Turn** and **Tip** are quarter turns. It says how deep it carves and how much wood is left |
-| 2 Board | Size, thickness and where zero is. **Fit Board to Model** sizes the board around it, with **Extra Each Side** |
-| 3 Rough | Clears in steps of **Depth per Pass**, leaving a little on every side for the finish bit |
+| 2 Board | Size, thickness and where zero is. **Fit Board to Model** sizes the board around it, thickness too, with **Extra Each Side**. The arrows on screen show X0 Y0 Z0 |
+| 3 Rough | Clears in steps of **Depth per Pass**, leaving a little on every side for the finish bit. **Clear Around Model** also takes the wood beside the model down to the lowest spot carved, so shorter bits reach; **Leave at Board Edge** keeps wood for clamps |
 | 4 Finish | Close lines that follow the model. Where roughing couldn't reach, it steps down by its own **Depth per Pass** first |
 | 5 Cut Out | Last of all, cuts around the outside of the model and through the board, with tabs to hold it |
 | 6 More | Direction of the lines, whether to cut to the model's edge or stay inside it, and Safe Z |

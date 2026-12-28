@@ -1339,6 +1339,8 @@ export function ReliefPart({ op, part }) {
         {bitFields(op.toolId, id => onChange({ toolId: id }), 'Type it in...', 'toolDiameter', 'toolShape', 'toolTipDia', 'toolTaper')}
         {num('Depth per Pass', 'roughDepthPerPass', 0, dppTip, 0, isInch ? 0.03125 : 0.5)}
         {num('Stepover', 'roughStepover', 2.54, 'Distance between lines. About 40% of the bit is typical.', isInch ? 0.004 : 0.1)}
+        <CheckField label="Clear Around Model" value={!!p.clearAround} onChange={v => set('clearAround', v)} tip="Also takes down the wood around the model, to the lowest spot carved. Then the bit doesn't work beside a tall wall, so it doesn't have to be as long. Takes longer." />
+        {p.clearAround && num('Leave at Board Edge', 'clearKeep', 0, 'Wood left standing around the outside of the board, for clamps. The bit runs beside that wood too, so it has to be longer again. 0 = clear right off the edge, so hold the board down some other way.')}
         {num('Leave for Finish', 'roughAllowance', 0.508, 'Wood left on every side for the finish bit. 0.02" is typical.', 0, isInch ? 0.005 : 0.1)}
         <Field label="Spindle RPM" unit="rpm"><NumInput value={p.spindleRpm || 18000} onChange={v => set('spindleRpm', v)} step={100} min={100} /></Field>
         {speed('Feed Rate', 'roughFeedRate', p.feedRate ?? 2540, 'Cutting speed. It slows down by itself going downhill into solid wood.')}

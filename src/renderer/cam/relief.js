@@ -141,13 +141,26 @@ function simplify(p, tol) {
   return p.filter((_, i) => keep[i]);
 }
 
+/**
+ * The lowest spot carved. Models have stray pinholes and slivers no bit gets
+ * into, so the lowest 1 in 5000 of it doesn't count.
+ */
+function lowest(z) {
+  const BINS = 4000, count = new Uint32Array(BINS + 1);
+  let low = 0, n = 0;
+  for (const v of z) if (v !== EMPTY) { n++; if (v < low) low = v; }
+  if (!(low < 0)) return 0;
+  for (const v of z) if (v !== EMPTY) count[Math.min(BINS, Math.max(0, Math.floor(v / low * BINS)))]++;
+  let b = BINS, below = 0;
+  while (b > 0 && (below += count[b]) <= n / 5000) b--;
+  return low * Math.min(1, (b + 1) / BINS);
+}
+
 /** How far down the carving goes, top to lowest spot seen from above, as a share of the model's height. */
 export function carvedShare(model) {
   const m = { ...model, scale: 1, zScale: 1 }, res = Math.max(m.w, m.l) / 400;
   const g = heightGrid(m, 0, 0, { x0: -m.w / 2, x1: m.w / 2, y0: -m.l / 2, y1: m.l / 2 }, res, 0);
-  let low = 0;
-  for (const v of g.z) if (v !== EMPTY && v < low) low = v;
-  return m.h > 0 ? -low / m.h : 0;
+  return m.h > 0 ? -lowest(g.z) / m.h : 0;
 }
 
 // Points closer than tol to a straight line go. pts: { s, z }.
@@ -363,6 +376,12 @@ function woodLeft(box, top, reach) {
   };
 }
 
+/** The part of the board the rough pass covers when it clears around the model. */
+function clearedBox(p, stock, box, cutter) {
+  const keep = Math.max(0, p.clearKeep ?? 0), inset = keep > 0 ? keep + cutter.R : 0; // the bit's side stops at the wood that stays
+  return { x0: Math.min(box.x0, stock.x0 + inset), x1: Math.max(box.x1, stock.x1 - inset), y0: Math.min(box.y0, stock.y0 + inset), y1: Math.max(box.y1, stock.y1 - inset) };
+}
+
 /** op with resolved params, stock = that board, model from makeModel(). */
 export function generateRelief(op, { model, stock, tools = [] }) {
   const p = op.params || {}, warnings = [];
@@ -386,7 +405,10 @@ export function generateRelief(op, { model, stock, tools = [] }) {
   const allow = Math.max(0, p.roughAllowance ?? 0.5), maxR = Math.max(...used.map(c => c.R)) + allow;
   const grid = heightGrid(model, cx, cy, box, res, Math.ceil(maxR / res) + 3);
 
-  const wall = p.edges === 'inside', axes = p.direction === 'both' ? ['x', 'y'] : [p.direction === 'y' ? 'y' : 'x'];
+  // Clearing around the model: the wood beside it comes down to the lowest spot
+  // carved, so a bit working at the edge doesn't have a tall wall next to it.
+  const clearing = roughOn && !!p.clearAround, ring = clearing ? clearedBox(p, stock, box, rough.cutter) : null;
+  const wall = p.edges === 'inside' && !clearing, axes = p.direction === 'both' ? ['x', 'y'] : [p.direction === 'y' ? 'y' : 'x'];
   const roughStep = Math.max(0.1, p.roughStepover ?? rough.cutter.R * 0.8);
   let deepest = 0;
   const lift = p.zOffset ?? 0;
@@ -396,7 +418,14 @@ export function generateRelief(op, { model, stock, tools = [] }) {
     const moves = [], c = rough.cutter;
     const step = roughStep, dpp = p.roughDepthPerPass > 0 ? p.roughDepthPerPass : Infinity;
     reliefStage(0.02, 0.08);
-    const L = makeLines(grid, c, allow, step, axes[0], wall, base);
+    let ground = grid;
+    if (clearing) {
+      const r2 = Math.max(res, Math.sqrt((ring.x1 - ring.x0) * (ring.y1 - ring.y0) / 6e6));
+      ground = heightGrid(model, cx, cy, ring, r2, Math.ceil(maxR / r2) + 3);
+      const { z, W, H, pad } = ground, floor = lowest(grid.z) - allow; // roughing stands `allow` off, so it ends right on the lowest spot
+      for (let j = pad; j < H - pad; j++) for (let i = pad; i < W - pad; i++) if (z[j * W + i] === EMPTY) z[j * W + i] = floor;
+    }
+    const L = makeLines(ground, c, allow, step, axes[0], wall, base);
     reliefStage(0.08, 0.1);
     let bottom = top;
     for (const ln of L.lines) for (const t of ln.t) if (t < bottom) bottom = t;
@@ -458,7 +487,9 @@ export function generateRelief(op, { model, stock, tools = [] }) {
   if (!subs.length) return { moves: [], subToolpaths: [], warnings: [...warnings, 'Nothing to cut: the model does not go below the top of the board.'] };
   const thick = stock.thickness;
   if (thick > 0 && deepest > thick + 0.05) warnings.push(`This cuts ${len(deepest)} deep and the board is ${len(thick)} thick, so it goes into the table.`);
-  return { moves: subs.flatMap(s => s.moves), subToolpaths: subs, warnings };
+  // With the wood around it cleared, cutting it out can start from down there.
+  const cleared = clearing && subs[0]?.name === 'Rough' ? { z: base + lowest(grid.z), room: (p.clearKeep ?? 0) > 0 ? Math.min(box.x0 - ring.x0, ring.x1 - box.x1, box.y0 - ring.y0, ring.y1 - box.y1) + rough.cutter.R : Infinity } : null;
+  return { moves: subs.flatMap(s => s.moves), subToolpaths: subs, warnings, cleared };
 }
 
 // ── Saving with the project ──────────────────────────────────────────────────

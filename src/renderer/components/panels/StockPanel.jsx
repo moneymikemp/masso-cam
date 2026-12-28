@@ -162,7 +162,8 @@ export default function StockPanel({ embedded = false }) {
   function fitStockToPart() {
     if (!hasGeometry) return;
     if (embedded) { // the model sits in the middle of the board, wherever that is
-      applyStockOffset(isInch ? (stockConfig.stockOffset ?? 0) / 25.4 : stockConfig.stockOffset ?? 0);
+      const thickness = stlSize.h + (stlModel.drop || 0); // the whole model, top to bottom
+      applyStockOffset(isInch ? (stockConfig.stockOffset ?? 0) / 25.4 : stockConfig.stockOffset ?? 0, { thickness, ...(zeroAtBottom ? { topZ: thickness } : {}) });
       return;
     }
 
@@ -267,9 +268,9 @@ export default function StockPanel({ embedded = false }) {
   // Apply a uniform per-side offset around the current part bounds.
   // Updates width, length, and the stock origin so the geometry stays centred.
   // If no geometry is loaded, only the stored offset value is updated.
-  function applyStockOffset(dispVal) {
+  function applyStockOffset(dispVal, more = {}) {
     const offMM = toMM(dispVal);
-    const updates = { stockOffset: offMM };
+    const updates = { stockOffset: offMM, ...more };
     if (hasDXF) {
       const { minX: gMinX, minY: gMinY, maxX: gMaxX, maxY: gMaxY } = bounds;
       const gW = gMaxX - gMinX, gH = gMaxY - gMinY;
@@ -385,7 +386,7 @@ export default function StockPanel({ embedded = false }) {
             style={S.actionBtn(embedded ? !!stlSize : hasGeometry)}
             disabled={embedded && !stlSize}
             onClick={fitStockToPart}
-            title="Size the stock to the part, plus the Stock Offset on each side"
+            title={embedded ? 'Make the board as wide, long and thick as the model, plus Extra Each Side. If your board is thicker, type its thickness after' : 'Size the stock to the part, plus the Stock Offset on each side'}
           >
             {embedded ? 'Fit Board to Model' : 'Fit Stock to Part'}
           </button>

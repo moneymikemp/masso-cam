@@ -142,6 +142,17 @@ function buildEntityLines(entities, topZ) {
   return lines;
 }
 
+/** Where X0 Y0 Z0 is: X red, Y green, Z blue. Shows through the wood. */
+function originMark() {
+  const g = new THREE.Group();
+  g.userData.origin = true;
+  for (const [dir, color] of [[new THREE.Vector3(1, 0, 0), 0xe03030], [new THREE.Vector3(0, 0, -1), 0x20a030], [new THREE.Vector3(0, 1, 0), 0x3060ff]])
+    g.add(new THREE.ArrowHelper(dir, new THREE.Vector3(), 1, color, 0.25, 0.12));
+  g.add(new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff8800 })));
+  g.traverse(o => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; } o.renderOrder = 10; });
+  return g;
+}
+
 function buildStockMesh(stockConfig) {
   const { width, length, thickness, topZ, datum,
           stockOriginX: ox = 0, stockOriginY: oy = 0 } = stockConfig;
@@ -352,7 +363,7 @@ export default function ThreeCanvas() {
     controls.addEventListener('change', () => { needRef.current = true; }); // the wheel moves the camera between frames
     controlsRef.current = controls;
 
-    scene.add(new THREE.AxesHelper(25));
+    scene.add(originMark());
     scene.add(new THREE.AmbientLight(0xffffff, 0.5));
     const dir = new THREE.DirectionalLight(0xffffff, 0.7);
     dir.position.set(200, 400, 200);
@@ -559,7 +570,7 @@ export default function ThreeCanvas() {
       run('wood', 'job', { steps: raw, cutters: passes.map(p => p.cutter.spec), topZ: wd.topZ, board: wd.board }, { transfer: [raw.p.buffer, raw.cum.buffer, raw.pass.buffer, raw.rapid.buffer] });
       // The same cut as last time (another tab was open): nothing to do again.
       const key = [wd.topZ, x0, y0, res, W, H, state.tools, ...operations.filter(o => o.enabled).map(o => o.toolpath)];
-      const known = lastCut && lastCut.key.length === key.length && lastCut.key.every((v, i) => v === key[i]) ? lastCut : null;
+      const known = lastCut && lastCut.key.length === key.length && lastCut.key.every((v, i) => v === key[i] || (typeof v === 'number' && Math.abs(v - key[i]) < 1e-6)) ? lastCut : null;
       const check = () => {
         setRapids(null);
         wd.check = run('wood', 'rapids', {});
@@ -596,7 +607,10 @@ export default function ThreeCanvas() {
     boundsRef.current = firstBounds;
     // The grid sits under the board, not through it.
     const floor = scene.children.find(c => c.userData.floor);
-    if (floor) floor.position.y = block ? block.bounds.minZ - 0.5 : 0;
+    const { stockOriginX: ox = 0, stockOriginY: oy = 0, width: bw = 0, length: bl = 0 } = stockConfig;
+    if (floor) floor.position.set(wx(ox), firstBounds ? firstBounds.minZ - 0.5 : 0, wz(oy));
+    const mark = scene.children.find(c => c.userData.origin);
+    if (mark) { mark.position.set(wx(ox), 0, wz(oy)); mark.scale.setScalar(Math.max(8, Math.min(bw, bl) * 0.12)); }
 
     // Reframe for a different board; keep the view otherwise.
     const size = firstBounds && [firstBounds.minX, firstBounds.maxX, firstBounds.minY, firstBounds.maxY].map(Math.round).join();

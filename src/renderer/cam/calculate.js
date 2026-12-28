@@ -37,6 +37,8 @@ export function calculateOperation(op, state) {
   const at = state.operations.findIndex(o => o.id === op.id);
   const before = state.operations.slice(0, Math.max(0, at)).filter(o => sameBoard(o, op) && o.enabled && o.type !== 'plasma' && o.toolpath?.moves?.length);
   const { problems, notes } = reachWarnings(reachNeeded({ ...op, toolpath }, before, tools, board));
+  if (op.type === 'stlraster' && op.params.roughEnabled && !op.params.clearAround && (problems.length || notes.length))
+    notes.push('If the tall wood around the model is what needs the long bit, turn on Clear Around Model, under Rough.');
   return problems.length || notes.length ? { ...toolpath, warnings: [...problems, ...(toolpath.warnings || []), ...notes] } : toolpath;
 }
 
