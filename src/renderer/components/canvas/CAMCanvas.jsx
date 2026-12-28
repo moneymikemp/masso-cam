@@ -393,7 +393,9 @@ export default function CAMCanvas({ tracePreview = null }) {
     statusTimerRef.current = setTimeout(() => setStatusMsg(''), Math.max(2000, msg.length * 70));
   }
 
-  const { viewport, entities, layers, operations: allOperations, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, bounds, stockConfig, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, postConfig, activeTool, gridSnap, refImage, previewEntities, zSliderPos, activeWorkspaceId, nestSheets, textEdit } = state;
+  const { viewport, entities, layers, operations: allOperations, selectedEntityIds, hoveredEntityId, showToolpaths: camPaths, showRapids: camRapids, showCadPaths, cadMode: onCad, bounds, stockConfig, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, postConfig, activeTool, gridSnap, refImage, previewEntities, zSliderPos, activeWorkspaceId, nestSheets, textEdit } = state;
+  // CAD: paths only when asked for there, and no rapids.
+  const showToolpaths = onCad ? showCadPaths : camPaths, showRapids = camRapids && !onCad;
   const plasmaScreen = !!state.plasmaMode && !state.cadMode;
   const cadMode = !!state.cadMode; // the drawing can only be changed on the CAD tab
   // Carvings are drawn on the 3D tab; here only where they go.
@@ -486,7 +488,7 @@ export default function CAMCanvas({ tracePreview = null }) {
   }, [operations]);
 
   // Resolved index into zLevels (null = show all).
-  const filterZIndex = zSliderPos === 0 ? null : zSliderPos - 1;
+  const filterZIndex = onCad || zSliderPos === 0 ? null : zSliderPos - 1;
 
   // On a plug workspace tab: show only the plug's selected geometry, mirrored as it will be cut,
   // plus any boundary entities stored on a layer named after the plug op (already at plug position).
@@ -718,18 +720,23 @@ export default function CAMCanvas({ tracePreview = null }) {
 
     drawGrid(ctx);
     drawStock(ctx);
-    if (showToolpaths && showOnionSkin) drawOnionSkin(ctx);
+    if (showToolpaths && showOnionSkin && !onCad) drawOnionSkin(ctx);
     drawCarving(ctx);
     drawOrigin(ctx);
+    if (showToolpaths && onCad) { // behind the drawing, out of its way
+      ctx.save(); ctx.globalAlpha = 0.4;
+      drawToolpaths(ctx); drawTextPreviews(ctx);
+      ctx.restore();
+    }
     drawTracePreview(ctx);
     drawEntities(ctx);
     drawPreviewEntities(ctx);
     drawDims(ctx);
-    if (showToolpaths) {
+    if (showToolpaths && !onCad) {
       drawToolpaths(ctx);
       drawTextPreviews(ctx);
     }
-    if (medialAxisPolylines?.length) drawMedialAxis(ctx);
+    if (medialAxisPolylines?.length && !onCad) drawMedialAxis(ctx);
     drawPreview(ctx);
     drawMouseCoords(ctx);
   }
@@ -1095,7 +1102,7 @@ export default function CAMCanvas({ tracePreview = null }) {
 
   function drawToolpaths(ctx) {
     for (const op of operations) {
-      if (!op.enabled || !op.toolpath?.moves) continue;
+      if (!op.enabled || !op.toolpath?.moves || (onCad && op.type === 'stlraster')) continue;
       if (op.toolpath.subToolpaths?.length > 0) {
         // Draw each sub-toolpath in its own colour (tapered inlay etc.)
         for (const sub of op.toolpath.subToolpaths) {
@@ -3103,7 +3110,7 @@ export default function CAMCanvas({ tracePreview = null }) {
         <CanvasButton title="Zoom In" onClick={() => dispatch({ type: 'SET_VIEWPORT', payload: { zoom: viewport.zoom * 1.4 } })}>+</CanvasButton>
         <CanvasButton title="Zoom Out" onClick={() => dispatch({ type: 'SET_VIEWPORT', payload: { zoom: viewport.zoom / 1.4 } })}>−</CanvasButton>
       </div>
-      {showToolpaths && zLevels.length > 0 && (
+      {showToolpaths && !onCad && zLevels.length > 0 && (
         <div style={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(10,10,30,0.88)'), border: `1px solid ${tLine('#2a2a50')}`, borderRadius: 6, padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 8, pointerEvents: 'all', userSelect: 'none' }}>
           <button
             onClick={togglePlay}

@@ -559,7 +559,7 @@ Pick a screen with the **✏ CAD / ⚙ CAM / ⚡ PLASMA** buttons (top left).
 
 | Mode | Available Features |
 |---|---|
-| **CAD** | The only place the drawing is changed: drawing and edit tools, text boxes, measure, mirror, array, offset, layers, reference image and trace |
+| **CAD** | The only place the drawing is changed: drawing and edit tools, text boxes, measure, mirror, array, offset, layers, reference image and trace. Right side: Props and Stock. Toolpaths are hidden; **⬡ Paths** shows them faded behind the drawing, and they follow the changes. CAD and CAM each remember their own Paths setting |
 | **CAM** | Router jobs: Stock, Tools, Ops and G-code tabs, inlays, Cut Preview, Z-level slider |
 | **PLASMA** | Plasma jobs: Nest, Materials, Machine, and the Sheet, Ops and G-code tabs |
 

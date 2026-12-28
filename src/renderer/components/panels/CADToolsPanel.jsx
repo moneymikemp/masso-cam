@@ -148,17 +148,17 @@ export default function CADToolsPanel() {
   }, []);
 
   function doJoin() {
-    const { remove, add } = join(selEnts.filter(e => !textIdOf(e)));
+    const { remove, add, from } = join(selEnts.filter(e => !textIdOf(e)));
     if (!add.length) { say(selEnts.length ? 'Nothing to join: no open ends meet in what you picked.' : 'Pick the lines and arcs to join first.'); return; }
-    dispatch({ type: 'EDIT_ENTITIES', payload: { remove, add } });
+    dispatch({ type: 'EDIT_ENTITIES', payload: { remove, add, from } });
     const shut = add.filter(e => e.closed).length;
     say(`Joined ${remove.length} pieces into ${add.length}${shut === add.length ? ' closed' : ''} shape${add.length > 1 ? 's' : ''}${shut < add.length ? ` (${add.length - shut} still open)` : ''}.`);
   }
   function doExplode() {
-    const { remove, add } = explode(selEnts.filter(e => !textIdOf(e)));
+    const { remove, add, from } = explode(selEnts.filter(e => !textIdOf(e)));
     if (!add.length) { say(selEnts.length ? 'Nothing to take apart: pick a joined shape.' : 'Pick a joined shape first.'); return; }
     if (add.length > 2000 && !window.confirm(`That makes ${add.length} separate pieces. Go ahead?`)) return;
-    dispatch({ type: 'EDIT_ENTITIES', payload: { remove, add } });
+    dispatch({ type: 'EDIT_ENTITIES', payload: { remove, add, from } });
     say(`Taken apart into ${add.length} lines and arcs.`);
   }
   const keys = useRef(null);

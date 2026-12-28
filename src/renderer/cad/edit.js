@@ -375,7 +375,7 @@ export function offsetClosed(e, d, round, like) {
 export function join(shapes, gap = 0.25) {
   const left = shapes.filter(e => ['line', 'arc', 'polyline'].includes(e.type) && !e.closed).map(e => ({ e, segs: piecesOf(e).filter(s => lenOf(s) > 1e-6) })).filter(q => q.segs.length);
   const ends = c => [c.segs[0].a, c.segs[c.segs.length - 1].b], d = (p, q) => hyp(p.x - q.x, p.y - q.y), back = segs => [...segs].reverse().map(flip);
-  const out = { remove: [], add: [] };
+  const out = { remove: [], add: [], from: {} };
   while (left.length) {
     const run = { ...left.shift(), ids: null };
     run.ids = [run.e.id];
@@ -395,20 +395,23 @@ export function join(shapes, gap = 0.25) {
     const v = run.segs.map(s => ({ x: s.a.x, y: s.a.y, ...(s.c && { bulge: Math.tan(s.sw / 4) }) }));
     if (!shut) v.push({ x: b.x, y: b.y });
     out.remove.push(...run.ids);
-    out.add.push({ id: uuid(), type: 'polyline', layer: run.e.layer || '0', vertices: v, closed: shut });
+    const id = uuid();
+    out.from[id] = run.ids;
+    out.add.push({ id, type: 'polyline', layer: run.e.layer || '0', vertices: v, closed: shut });
   }
   return out;
 }
 
 /** Polylines taken apart into their lines and arcs. → { remove, add } */
 export function explode(shapes) {
-  const out = { remove: [], add: [] };
+  const out = { remove: [], add: [], from: {} };
   for (const e of shapes) {
     if (e.type !== 'polyline') continue;
     out.remove.push(e.id);
     for (const s of piecesOf(e)) {
       if (lenOf(s) < 1e-6) continue;
       const base = { id: uuid(), layer: e.layer || '0' };
+      out.from[base.id] = [e.id];
       out.add.push(s.c ? { ...base, type: 'arc', center: s.c, radius: s.r, ...angles(s) } : { ...base, type: 'line', start: s.a, end: s.b });
     }
   }

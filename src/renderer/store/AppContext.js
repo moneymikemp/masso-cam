@@ -55,12 +55,14 @@ function applySharedNonDepth(targetParams, shared) {
   };
 }
 
+export const CAD_TABS = ['props', 'stock'];
+function savedCadPaths() { try { return localStorage.getItem('dmdcam.cadPaths') === '1'; } catch { return false; } }
 function savedSnaps() {
   const all = { end: true, mid: true, center: true, cross: true, tan: true };
   try { return { ...all, ...JSON.parse(localStorage.getItem('dmdcam.snaps') || '{}') }; } catch { return all; }
 }
 
-const initialState = {
+export const initialState = {
   // Project
   projectPath: null,
   projectName: '', // typed by the user; names the .dmdcam and .nc files
@@ -156,6 +158,7 @@ const initialState = {
   // UI state
   viewport: { zoom: 1, panX: 0, panY: 0 },
   showToolpaths: true,
+  showCadPaths: savedCadPaths(), // the CAD tab has its own
   showRapids: true,
   tabPlacementActive: false,
   tabPlacementOpId: null,
@@ -440,9 +443,10 @@ function reducer(state, action) {
     // One edit, one undo: shapes changed, taken out and put in. Cuts that used
     // a shape taken out carry on with what took its place.
     case 'EDIT_ENTITIES': {
-      const { change = [], remove = [], add = [] } = action.payload;
+      // from: { new id: [the ids it was made of] }, so each cut gets only what its own shapes became.
+      const { change = [], remove = [], add = [], from } = action.payload;
       const map = new Map(change.map(e => [e.id, e])), gone = new Set(remove);
-      const swap = ids => (ids?.some(id => gone.has(id)) ? [...ids.filter(id => !gone.has(id)), ...add.map(e => e.id)] : ids);
+      const swap = ids => (ids?.some(id => gone.has(id)) ? [...ids.filter(id => !gone.has(id)), ...add.filter(e => !from?.[e.id] || from[e.id].some(id => ids.includes(id))).map(e => e.id)] : ids);
       const at = state.entities.findIndex(e => gone.has(e.id));
       const kept = state.entities.filter(e => !gone.has(e.id)).map(e => map.get(e.id) || e);
       return {
@@ -563,6 +567,11 @@ function reducer(state, action) {
       try { localStorage.setItem('dmdcam.snaps', JSON.stringify(snaps)); } catch { /* only a convenience */ }
       return { ...state, snaps };
     }
+    case 'TOGGLE_CAD_PATHS': {
+      const on = !state.showCadPaths;
+      try { localStorage.setItem('dmdcam.cadPaths', on ? '1' : '0'); } catch { /* only a convenience */ }
+      return { ...state, showCadPaths: on };
+    }
     case 'TOGGLE_DIMS': return { ...state, showDims: !state.showDims };
     // A new list of dimensions, as one undo step.
     case 'SET_DIMS':
@@ -576,9 +585,13 @@ function reducer(state, action) {
         ...from, cadMode: cad, plasmaMode: action.payload === 'plasma', carveMode: action.payload === '3d',
         // Drawing tools and Props belong to CAD: put them away on the way out.
         activeTool: cad ? state.activeTool : 'select',
+        // Picking tabs, corners or a text spot is finished from the Ops tab, which CAD doesn't have.
+        ...(cad && { tabPlacementActive: false, tabPlacementOpId: null, dogboneSelectionActive: false, dogboneSelectionOpId: null, textPlacementActive: false, textPlacementOpId: null }),
+        // CAD and the others each come back to the tab they were on.
+        ...(cad ? !state.cadMode && { camTab: state.activePanelTab } : state.cadMode && { cadTab: state.activePanelTab }),
         // Nothing to cut yet: start at the stock, so it isn't forgotten.
-        activePanelTab: action.payload === '3d' ? 'operations' : !cad && !state.operations.some(op => (op.type === 'plasma') === (action.payload === 'plasma')) ? 'stock'
-          : !cad && state.activePanelTab === 'props' ? 'operations' : state.activePanelTab,
+        activePanelTab: cad ? (state.cadMode ? state.activePanelTab : state.cadTab || 'stock') : action.payload === '3d' ? 'operations' : !cad && !state.operations.some(op => (op.type === 'plasma') === (action.payload === 'plasma')) ? 'stock'
+          : state.cadMode ? state.camTab || 'operations' : state.activePanelTab,
       };
     }
     case 'SET_REF_IMAGE':     return { ...state, refImage: action.payload };
@@ -665,7 +678,8 @@ function reducer(state, action) {
     case 'RESET_VIEWPORT': return { ...state, viewport: { zoom: 1, panX: 0, panY: 0 } };
 
     // UI
-    case 'SET_PANEL_TAB':       return { ...state, activePanelTab: action.payload };
+    case 'SET_PANEL_TAB': // cuts and G-code are not on CAD: go where they are
+      return { ...(state.cadMode && !CAD_TABS.includes(action.payload) ? reducer(state, { type: 'SET_SCREEN', payload: 'cam' }) : state), activePanelTab: action.payload };
     case 'SET_GCODE':           return { ...state, gcodeOutput: action.payload };
     case 'SET_STATUS':          return { ...state, statusMessage: action.payload };
     case 'TOGGLE_TOOLPATHS':    return { ...state, showToolpaths: !state.showToolpaths };
@@ -790,10 +804,28 @@ function withRecalc(state, action) {
 
 // Dimensions follow the drawing, and come back with it on undo.
 const dimsAt = new WeakMap(); // drawing → the dimensions it had
-function withDims(state, action) {
-  const next = withRecalc(state, action);
+// Undo brings back shapes under their old ids; the cuts that had them get them back.
+const picksAt = new WeakMap(); // drawing → { cut id: its shapes }
+const picksOf = op => ({ selectedIds: op.selectedIds, boundaryIds: op.boundaryIds });
+function givePicksBack(state, next) {
+  const was = picksAt.get(next.entities), old = new Set(state.entities.map(e => e.id)), now = new Set(next.entities.map(e => e.id));
+  const back = (ids, then) => {
+    if (!ids) return ids;
+    const lost = (then || []).filter(id => now.has(id) && !old.has(id) && !ids.includes(id)), kept = ids.filter(id => now.has(id));
+    // Never emptied: a cut with no shapes listed would take the whole drawing.
+    return (lost.length || kept.length < ids.length) && (kept.length || lost.length) ? [...kept, ...lost] : ids;
+  };
+  return next.operations.map(op => {
+    const then = was?.[op.id], selectedIds = back(op.selectedIds, then?.selectedIds), boundaryIds = back(op.boundaryIds, then?.boundaryIds);
+    return selectedIds === op.selectedIds && boundaryIds === op.boundaryIds ? op : { ...op, selectedIds, ...(boundaryIds && { boundaryIds }) };
+  });
+}
+export function withDims(state, action) {
+  let next = withRecalc(state, action);
   if (next.entities === state.entities) return next;
   dimsAt.set(state.entities, state.dims);
+  picksAt.set(state.entities, Object.fromEntries(state.operations.map(op => [op.id, picksOf(op)])));
+  if (/^(UNDO|REDO)_ENTITY$/.test(action.type)) next = { ...next, operations: givePicksBack(state, next) };
   if (action.type === 'UNDO_ENTITY' || action.type === 'REDO_ENTITY') return { ...next, dims: dimsAt.get(next.entities) ?? next.dims };
   if (!state.dims.length || next.dims !== state.dims) return next;
   return { ...next, dims: followDims(state.dims, state.entities, next.entities) };

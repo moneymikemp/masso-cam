@@ -1,6 +1,6 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { v4 as uuid } from 'uuid';
-import { useApp, appUnits, plasmaZero, rectCorner, workspaceStock } from './store/AppContext';
+import { useApp, CAD_TABS, appUnits, plasmaZero, rectCorner, workspaceStock } from './store/AppContext';
 import CAMCanvas from './components/canvas/CAMCanvas';
 import ThreeCanvas from './components/canvas/ThreeCanvas';
 import OperationsPanel from './components/panels/OperationsPanel';
@@ -190,9 +190,10 @@ function RefWidth({ mm, isInch, onChange }) {
 
 export default function App() {
   const { state, dispatch, getProject } = useApp();
-  const { activePanelTab, statusMessage, selectedEntityIds, entities, operations, postConfig, activeTool, cadMode, refImage, workspaces, activeWorkspaceId } = state;
+  const { statusMessage, selectedEntityIds, entities, operations, postConfig, activeTool, cadMode, refImage, workspaces, activeWorkspaceId } = state;
   const isInch = appUnits(state) === 'inch';
   const plasmaMode = !!state.plasmaMode;
+  const activePanelTab = cadMode && !CAD_TABS.includes(state.activePanelTab) ? 'stock' : state.activePanelTab;
   const onPlasma = plasmaMode && !cadMode;
   const carveMode = !!state.carveMode && !cadMode && !plasmaMode;
   const calc = useCalcId();
@@ -224,11 +225,12 @@ export default function App() {
   useEffect(() => { dropOldCalc(state, dispatch); }, [operations, state.stlModel, state.stockConfig, state.workspaces]); // eslint-disable-line
 
   // Toolpaths dropped because the stock or the drawing changed are made again, one
-  // at a time, once the changing is over (off the Stock tab, and off CAD).
+  // at a time, once the changing is over: off the Stock tab, and off CAD unless the
+  // paths are showing there.
   useEffect(() => {
-    if (cadMode || activePanelTab === 'stock') return undefined;
+    if (cadMode ? !state.showCadPaths || state.textEdit : activePanelTab === 'stock') return undefined;
     const here = id => entities.some(e => e.id === id);
-    const waiting = operations.filter(o => o.recalc && !o.toolpath && o.enabled && calc !== o.id && (o.type === 'stlraster' ? state.stlModel : !o.selectedIds?.length ? entities.length : o.selectedIds.some(here)));
+    const waiting = operations.filter(o => o.recalc && !o.toolpath && o.enabled && calc !== o.id && !(cadMode && o.type === 'stlraster') && (o.type === 'stlraster' ? state.stlModel : !o.selectedIds?.length ? entities.length : o.selectedIds.some(here)));
     if (!waiting.length) return undefined;
     const op = waiting[0];
     dispatch({ type: 'SET_STATUS', payload: `Recalculating ${op.name}…${waiting.length > 1 ? ` (${waiting.length} to go)` : ''}` });
@@ -243,9 +245,9 @@ export default function App() {
       catch (e) { console.error(e); status = `${op.name} could not be recalculated: ${e.message}`; }
       dispatch({ type: 'SET_OPERATION_TOOLPATH', payload: { id: op.id, toolpath } });
       dispatch({ type: 'SET_STATUS', payload: status });
-    }, 60);
+    }, cadMode ? 500 : 60); // drawing: wait for a pause
     return () => clearTimeout(timer);
-  }, [operations, entities, cadMode, activePanelTab, state.stockConfig, state.workspaces, state.tools, calc]); // eslint-disable-line
+  }, [operations, entities, cadMode, state.showCadPaths, state.textEdit, activePanelTab, state.stockConfig, state.workspaces, state.tools, calc]); // eslint-disable-line
 
   const grayRef = useRef(null); // the image's grey levels: { img, gray, w, h, scale }
   const [traceOn, setTraceOn] = useState(false);             // auto-trace is opt-in: off = image only, to draw over by hand
@@ -963,6 +965,8 @@ export default function App() {
             <button title="Array (rectangular or circular)" style={{ ...S.tbBtn, ...(selectedEntityIds.length === 0 ? { opacity:0.4 } : {}) }}
               onClick={() => selectedEntityIds.length > 0 && setShowArrayModal(true)}>⊞ Array</button>
             <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />
+            <button title="Show the toolpaths, faded, behind the drawing. They follow your changes" style={{ ...S.tbBtn, ...(state.showCadPaths ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_CAD_PATHS' })}>⬡ Paths</button>
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />
             <button style={S.tbBtn} onClick={importDxf}>📐 Import DXF</button>
             <button style={S.tbBtn} onClick={importSvg} title="Import SVG (Ctrl+Shift+V)">🖋 Import SVG</button>
             <button style={S.tbBtn} onClick={exportDxfFile} title="Export all entities as DXF (Ctrl+Shift+D)">⬡ Export DXF</button>
@@ -1210,12 +1214,12 @@ export default function App() {
           <div style={S.tabBar}>
             {cadMode && <div style={S.tab(activePanelTab === 'props')} onClick={() => dispatch({ type: 'SET_PANEL_TAB', payload: 'props' })}>Props</div>}
             {/* PLASMA: no router tools; Stock becomes the sheet. */}
-            {(onPlasma ? [['stock','Sheet'],['operations','Ops'],['gcode','G-code']] : [['stock','Stock'],['tools','Tools'],['operations','Ops'],['gcode','G-code']]).map(([tab, label]) => (
+            {(onPlasma ? [['stock','Sheet'],['operations','Ops'],['gcode','G-code']] : cadMode ? [['stock','Stock']] : [['stock','Stock'],['tools','Tools'],['operations','Ops'],['gcode','G-code']]).map(([tab, label]) => (
               <div key={tab} style={S.tab(activePanelTab === tab)} onClick={() => dispatch({ type: 'SET_PANEL_TAB', payload: tab })}>{label}</div>
             ))}
           </div>
           {selectedEntityIds.length > 0 && activePanelTab === 'operations' && (
-            <div style={S.selInfo}>{selectedEntityIds.length} selected · click or drag a box to add{cadMode ? '' : ' · Shift+click = one piece'}
+            <div style={S.selInfo}>{selectedEntityIds.length} selected · click or drag a box to add · Shift+click = one piece
               <button title="Clear the selection (Esc)" style={{ marginLeft:8, background:'none', border:`1px solid ${tLine('#3a3a60')}`, borderRadius:3, color:tText('#9999cc'), fontSize:10, padding:'1px 7px', cursor:'pointer' }}
                 onClick={() => dispatch({ type: 'SELECT_ENTITIES', payload: [] })}>Clear</button></div>
           )}
