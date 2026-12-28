@@ -359,9 +359,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           <Field label="Tab Height" unit={distUnit} tip="Height of the tab measured from the bottom of the cut. Must be less than Total Depth. Typical: 1–2 mm.">
             <NumInput value={toDisp(p.tabHeight ?? 1.5)} onChange={v => set('tabHeight', toMM(v))} min={isInch ? 0.005 : 0.1} step={dStep} />
           </Field>
-          <Field label="Profile" tip="Cross-section shape of each tab.\nFlat: constant height.\nDMD Curve: gradual wave profile, smoother tool entry/exit.\nTriangle: sharp peak — easiest to snap off.">
-            <Sel value={p.tabProfile || 'flat'} onChange={v => set('tabProfile', v)} options={[['flat','Flat'],['dmd','DMD Curve'],['triangle','Triangle']]} />
-          </Field>
+          <TabShape value={p.tabProfile} onChange={v => set('tabProfile', v)} />
           <Field label="Placement" tip="Auto: distributes tabs evenly around the path.\nManual: click directly on the canvas to place each tab after calculating the toolpath.">
             <Sel value={p.tabMode || 'auto'} onChange={v => set('tabMode', v)} options={[['auto','Automatic'],['manual','Manual']]} />
           </Field>
@@ -1294,6 +1292,16 @@ export function ModelFields({ onLoad }) {
   );
 }
 
+/** Shape of hold-down tabs. No shape saved = flat, from before there was a choice. */
+function TabShape({ value, onChange }) {
+  return <>
+    <Field label="Tab Shape" tip={'DMD Curve: the bit eases up and over each tab in a wave, with no sudden up or down, and the thin edges sand off easily.\nFlat: straight up, across and straight down.\nTriangle: a sharp peak, easiest to snap off.'}>
+      <Sel value={value || 'flat'} onChange={onChange} options={[['dmd', 'DMD Curve'], ['flat', 'Flat'], ['triangle', 'Triangle']]} />
+    </Field>
+    {(value || 'flat') !== 'flat' && <div style={{ fontSize: 10, color: tText('#8888aa'), margin: '2px 0 4px' }}>Leaves about half the wood of a flat tab the same size. If you switch, change the width to match.</div>}
+  </>;
+}
+
 /** One part of a 3D carving's settings: 'rough', 'finish', 'cut' or 'more'. */
 export function ReliefPart({ op, part }) {
   const { state, dispatch } = useApp();
@@ -1380,9 +1388,11 @@ export function ReliefPart({ op, part }) {
         {num('Cut Below Board', 'cutBelow', 0, 'How far past the bottom of the board to go. 0 stops right at the bottom. About 0.01\" makes sure it is through, but it marks what is under the board.', 0, isInch ? 0.005 : 0.1)}
         <CheckField label="Tabs" value={p.cutTabs !== false} onChange={v => set('cutTabs', v)} tip="Small bridges of wood that hold the piece until you cut them by hand." />
         {p.cutTabs !== false && <>
-          <Field label="Tab Count"><NumInput value={p.cutTabCount ?? 4} onChange={v => set('cutTabCount', Math.round(v))} min={2} max={24} step={1} /></Field>
-          {num('Tab Width', 'cutTabWidth', 6.35, 'Width of wood left in each tab.', isInch ? 0.04 : 1)}
+          <TabShape value={p.cutTabProfile} onChange={v => set('cutTabProfile', v)} />
+          <Field label="Tab Count" tip="Spaced evenly around the outside of the model."><NumInput value={p.cutTabCount ?? 4} onChange={v => set('cutTabCount', Math.round(v))} min={2} max={24} step={1} /></Field>
+          {num('Tab Width', 'cutTabWidth', 6.35, 'Width of wood left in each tab, at the bottom. The bit is allowed for.', isInch ? 0.04 : 1)}
           {num('Tab Height', 'cutTabHeight', 3.175, 'Measured up from the bottom of the cut.', isInch ? 0.01 : 0.2)}
+          <Field label="Slide Tabs" unit="%" tip="Moves all the tabs around the edge together, to get one off a spot that is hard to sand. 50 puts each one halfway to where the next one was."><NumInput value={p.cutTabSlide ?? 0} onChange={v => set('cutTabSlide', v)} min={0} max={100} step={5} /></Field>
         </>}
         {p.cutToolId && <Field label="Spindle RPM" unit="rpm"><NumInput value={p.cutRpm || 18000} onChange={v => set('cutRpm', v)} step={100} min={100} /></Field>}
         {speed('Feed Rate', 'cutFeedRate', 2032, 'Cutting speed going around.')}

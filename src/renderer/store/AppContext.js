@@ -850,7 +850,7 @@ export function getDefaultParams(type) {
   switch (type) {
     // Plasma Cut: mm / mm-per-min; defaults are Mild Steel 1/8" from the plasma material library.
     case 'plasma':   return { materialId: 'mild-steel', thicknessId: '1-8', materialName: 'Mild Steel 1/8"', kerf: 1.143, feedRate: 3556, leadInStyle: 'arc', leadInLength: 3.556, overcut: 0 };
-    case 'contour':  return { ...base, toolDiameter: 6.35, cutSide: 'outside', stockToLeave: 0, leadInStyle: 'ramp', rampAngle: 3, leadInArcRadius: null, rampEntry: true, tabs: false, tabMode: 'auto', tabHeight: 1.5, tabWidth: 6, tabCount: 4, tabPositions: [], tabProfile: 'flat', finishPass: false, finishStockToLeave: 0 };
+    case 'contour':  return { ...base, toolDiameter: 6.35, cutSide: 'outside', stockToLeave: 0, leadInStyle: 'ramp', rampAngle: 3, leadInArcRadius: null, rampEntry: true, tabs: false, tabMode: 'auto', tabHeight: 1.5, tabWidth: 12, tabCount: 4, tabPositions: [], tabProfile: 'dmd', finishPass: false, finishStockToLeave: 0 };
     case 'pocket':   return { ...base, toolDiameter: 6.35, stepover: 0.45, leadInStyle: 'plunge', rampAngle: 3, finishPass: true, finishAllowance: 0.2, startFromCenter: false };
     case 'adaptive': return { ...base, toolDiameter: 6.35, stepover: 0.35, optimalLoad: 0.3, leadInStyle: 'ramp', rampAngle: 2, depthPerPass: 5 };
     case 'face':     return { ...base, toolDiameter: 25.4, stepover: 0.75, depthPerPass: 1, totalDepth: 3, feedRate: 3000, plungeRate: 800, angle: 0, leadInStyle: 'plunge', rampAngle: 3, stockLeft: 2, stockRight: 2, stockFront: 2, stockBack: 2 };
@@ -891,7 +891,7 @@ export function getDefaultParams(type) {
     case 'stlraster': return { topZ: 0, safeZ: 6.35, feedRate: 2540, plungeRate: 762, spindleRpm: 18000, direction: 'x', edges: 'past',
       roughEnabled: true, toolShape: 'flat', toolDiameter: 6.35, toolTipDia: 1, toolTaper: 5, roughDepthPerPass: 3.175, roughStepover: 2.54, clearAround: false, clearKeep: 0, roughAllowance: 0.508, roughFeedRate: 2540,
       finishEnabled: true, finishToolId: null, finishShape: 'ball', finishToolDiameter: 3.175, finishTipDia: 1, finishTaper: 5, finishDepthPerPass: 3.175, stepover: 0.381, finishRpm: 18000, finishPlungeRate: 762, zOffset: 0,
-      cutOut: false, cutToolId: '', cutToolDiameter: 6.35, cutDepthPerPass: 3.175, cutGap: 0, cutBelow: 0, cutFeedRate: 2032, cutRpm: 18000, cutTabs: true, cutTabCount: 4, cutTabWidth: 6.35, cutTabHeight: 3.175 };
+      cutOut: false, cutToolId: '', cutToolDiameter: 6.35, cutDepthPerPass: 3.175, cutGap: 0, cutBelow: 0, cutFeedRate: 2032, cutRpm: 18000, cutTabs: true, cutTabCount: 4, cutTabProfile: 'dmd', cutTabWidth: 12.7, cutTabHeight: 3.175, cutTabSlide: 0 };
     case 'dogbone': return { safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 500, spindleRpm: 18000, totalDepth: 10, depthPerPass: 3, toolDiameter: 6.35, cornerMode: 'auto', selectedCorners: [] };
     case 'text':    return {
       safeZ: 25, topZ: 0, feedRate: 1500, plungeRate: 500, spindleRpm: 18000,

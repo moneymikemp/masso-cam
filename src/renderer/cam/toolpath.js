@@ -128,6 +128,8 @@ function generateContour(op, entities) {
     if (closed) contours.push(pts);
     const fwd = measured(pts, closed);
     if (!(fwd.len > 1e-3)) continue;
+    if (tabsOn && closed && tabTValues.length * (p.tabWidth + toolR * 2) > fwd.len * 0.8)
+      warnings.push('The tabs take up most of the way around, so little of it is cut through. Use fewer or narrower tabs.');
     const back = p.climb === 'both' ? measured([pts[0], ...pts.slice(1).reverse()], closed) : null;
     let at = null, prev = topZ;
 
@@ -1852,12 +1854,13 @@ function generateCarving(op, ctx) {
   const room = Math.min(stock.x1 - stock.x0 - w, stock.y1 - stock.y0 - l) / 2, need = dia + gap + 6;
   if (room < need - 0.01) warnings.push(`There is not enough wood around the model to hold it while it is cut out. Under Board, set Extra Each Side to at least ${(Math.ceil(need / 25.4 * 8) / 8).toFixed(3)}" (${Math.ceil(need)} mm).`);
   const top = p.topZ ?? 0, from = cleared && cleared.room >= dia + gap + 0.5 ? Math.min(top, cleared.z) : top, deep = stock.thickness - (top - from);
+  const count = Math.max(1, Math.round(p.cutTabCount ?? 4));
   if (deep < 0.1) return out(['Not cut out: the carving already goes to the bottom of the board.']);
   const c = generateContour({ ...op, selectedIds: ents.map(e => e.id), params: {
     topZ: from, safeZ: p.safeZ, toolDiameter: dia, cutSide: 'outside', stockToLeave: gap, climb: true,
     totalDepth: deep + Math.max(0, p.cutBelow ?? 0), depthPerPass: p.cutDepthPerPass > 0 ? p.cutDepthPerPass : stock.thickness * 2,
     feedRate: p.cutFeedRate ?? p.feedRate, plungeRate: p.plungeRate, leadInStyle: 'ramp', rampAngle: 3,
-    tabs: p.cutTabs !== false, tabMode: 'auto', tabCount: p.cutTabCount ?? 4, tabWidth: p.cutTabWidth ?? 6.35, tabHeight: p.cutTabHeight ?? 3.175, tabProfile: 'flat',
+    tabs: p.cutTabs !== false, tabMode: 'manual', tabPositions: computeAutoTabPositions(count).map(t => (t + (p.cutTabSlide ?? 0) / 100 / count) % 1), tabWidth: p.cutTabWidth ?? 6.35, tabHeight: p.cutTabHeight ?? 3.175, tabProfile: p.cutTabProfile || 'flat',
   } }, ents);
   if (p.cutTabs === false) warnings.push('Cut Out has no tabs, so the piece will be loose at the end of the cut.');
   const sub = { name: 'Cut Out', color: '#cc44ff', toolKey: cut.key, toolDesc: bitWords(cut.cutter), rpm: (cut === rough ? p.spindleRpm : p.cutRpm ?? p.spindleRpm) || 18000, moves: c.moves };

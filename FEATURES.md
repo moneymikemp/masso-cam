@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.18.1** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.18.2** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
@@ -156,7 +156,7 @@ Profile cut following a closed or open curve.
 - **Cut side:** Outside / Inside / Center-line  
 - **Stock to leave:** Radial allowance for finish passes  
 - **Lead-in:** Plunge, Ramp (configurable angle), or Tangential Arc  
-- **Tabs:** Auto or manual placement; tab profiles: Flat, DMD Curve, or Triangle; configurable width/height  
+- **Tabs:** Auto or manual placement; tab shapes: DMD Curve (the default), Flat or Triangle; width and height  
 - **Finish pass:** Optional second pass with separate stock allowance and feed rate  
 - **Depth per pass / number of passes**
 
@@ -703,7 +703,7 @@ The **◆ 3D** tab has what a carving needs and nothing else. Work down the righ
 | 2 Board | Size, thickness and where zero is. **Fit Board to Model** sizes the board around it, thickness too, with **Extra Each Side**. The arrows on screen show X0 Y0 Z0 |
 | 3 Rough | Clears in steps of **Depth per Pass**, leaving a little on every side for the finish bit. **Clear Around Model** also takes the wood beside the model down to the lowest spot carved, so shorter bits reach; **Leave at Board Edge** keeps wood for clamps |
 | 4 Finish | Close lines that follow the model. Where roughing couldn't reach, it steps down by its own **Depth per Pass** first |
-| 5 Cut Out | Last of all, cuts around the outside of the model and through the board, with tabs to hold it |
+| 5 Cut Out | Last of all, cuts around the outside of the model and through the board, with tabs to hold it: DMD Curve, Flat or Triangle. **Slide Tabs** moves them all around the edge |
 | 6 More | Direction of the lines, whether to cut to the model's edge or stay inside it, and Safe Z |
 | Calculate | Runs in the background and shows a percent; the rest of the app keeps working. **Cancel** stops it. Changing something while it runs starts it over |
 | G-code | One file per bit, or tool changes with a toolchanger. Cuts from the CAM tab on the same board are saved too |
