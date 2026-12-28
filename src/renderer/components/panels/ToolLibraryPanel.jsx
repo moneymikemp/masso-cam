@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../store/AppContext';
+import { tBack, tLine, tText } from '../../theme';
 
 const TOOL_TYPES = ['flat','ball','tapered','upcut','downcut','compression','diamond'];
 const MATERIALS = ['MDF','Plywood','Softwood','Hardwood','Aluminum','HDPE','Acrylic','Foam','Brass','Steel'];
@@ -18,30 +19,30 @@ const fmtDia = (t) => {
 };
 
 const S = {
-  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: '#13132a', color: '#ccc', overflow: 'hidden' },
-  header: { padding: '8px 10px', borderBottom: '1px solid #2a2a50', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
-  title: { fontSize: 12, fontWeight: 600, color: '#8888bb', textTransform: 'uppercase', letterSpacing: 1 },
+  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: tBack('#13132a'), color: tText('#ccc'), overflow: 'hidden' },
+  header: { padding: '8px 10px', borderBottom: `1px solid ${tLine('#2a2a50')}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
+  title: { fontSize: 12, fontWeight: 600, color: tText('#8888bb'), textTransform: 'uppercase', letterSpacing: 1 },
   list: { flex: 1, overflow: 'auto' },
-  row: (sel) => ({ padding: '6px 10px', cursor: 'pointer', background: sel ? '#22224a' : 'transparent', borderLeft: `3px solid ${sel ? '#5555cc' : 'transparent'}`, display: 'flex', alignItems: 'center', gap: 6 }),
-  name: { flex: 1, fontSize: 11, color: '#ccccdd' },
-  dia: { fontSize: 10, color: '#666688', flexShrink: 0 },
-  iconBtn: { background: 'none', border: 'none', color: '#666688', cursor: 'pointer', fontSize: 12, padding: '1px 4px' },
-  addBtn: { fontSize: 18, background: 'none', border: '1px solid #3a3a70', color: '#6666cc', borderRadius: 4, width: 24, height: 24, cursor: 'pointer' },
-  form: { borderTop: '1px solid #2a2a50', padding: '8px 10px', overflow: 'auto', fontSize: 11 },
+  row: (sel) => ({ padding: '6px 10px', cursor: 'pointer', background: sel ? tBack('#22224a') : 'transparent', borderLeft: `3px solid ${sel ? tLine('#5555cc') : 'transparent'}`, display: 'flex', alignItems: 'center', gap: 6 }),
+  name: { flex: 1, fontSize: 11, color: tText('#ccccdd') },
+  dia: { fontSize: 10, color: tText('#666688'), flexShrink: 0 },
+  iconBtn: { background: 'none', border: 'none', color: tText('#666688'), cursor: 'pointer', fontSize: 12, padding: '1px 4px' },
+  addBtn: { fontSize: 18, background: 'none', border: `1px solid ${tLine('#3a3a70')}`, color: tText('#6666cc'), borderRadius: 4, width: 24, height: 24, cursor: 'pointer' },
+  form: { borderTop: `1px solid ${tLine('#2a2a50')}`, padding: '8px 10px', overflow: 'auto', fontSize: 11 },
   row2: { display: 'flex', alignItems: 'center', marginBottom: 5, gap: 4 },
-  label: { color: '#8888aa', width: 110, flexShrink: 0, fontSize: 10 },
-  input: { flex: 1, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 },
-  select: { flex: 1, minWidth: 0, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 4px', fontSize: 11 },
-  unitSel: { background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 4px', fontSize: 10, width: 46, flexShrink: 0 },
-  unitTag: { color: '#666688', fontSize: 10, flexShrink: 0 },
-  section: { color: '#5555aa', fontSize: 9, textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 3, borderBottom: '1px solid #1a1a38', paddingBottom: 2 },
-  saveBtn: { background: '#2a2a5a', border: '1px solid #3a3aaa', color: '#8888ff', cursor: 'pointer', fontSize: 10, padding: '4px 12px', borderRadius: 3, marginTop: 8, width: '100%' },
-  dupWarn: { fontSize: 10, color: '#ffaa44', background: '#2a1a00', border: '1px solid #554400', borderRadius: 3, padding: '4px 6px', marginTop: 4 },
-  feedRow: { background: '#0d0d20', borderRadius: 3, padding: '4px 6px', marginBottom: 4 },
-  feedLabel: { color: '#7777aa', fontSize: 9, marginBottom: 2 },
+  label: { color: tText('#8888aa'), width: 110, flexShrink: 0, fontSize: 10 },
+  input: { flex: 1, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 },
+  select: { flex: 1, minWidth: 0, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 4px', fontSize: 11 },
+  unitSel: { background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 4px', fontSize: 10, width: 46, flexShrink: 0 },
+  unitTag: { color: tText('#666688'), fontSize: 10, flexShrink: 0 },
+  section: { color: tText('#5555aa'), fontSize: 9, textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 3, borderBottom: `1px solid ${tLine('#1a1a38')}`, paddingBottom: 2 },
+  saveBtn: { background: tBack('#2a2a5a'), border: `1px solid ${tLine('#3a3aaa')}`, color: tText('#8888ff'), cursor: 'pointer', fontSize: 10, padding: '4px 12px', borderRadius: 3, marginTop: 8, width: '100%' },
+  dupWarn: { fontSize: 10, color: tText('#ffaa44'), background: tBack('#2a1a00'), border: `1px solid ${tLine('#554400')}`, borderRadius: 3, padding: '4px 6px', marginTop: 4 },
+  feedRow: { background: tBack('#0d0d20'), borderRadius: 3, padding: '4px 6px', marginBottom: 4 },
+  feedLabel: { color: tText('#7777aa'), fontSize: 9, marginBottom: 2 },
   feedGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 3 },
-  feedInput: { background: '#151528', border: '1px solid #222244', color: '#aaaacc', borderRadius: 2, padding: '2px 4px', fontSize: 10, width: '100%' },
-  delFeed: { background: 'none', border: 'none', color: '#884444', cursor: 'pointer', fontSize: 10, padding: 0 },
+  feedInput: { background: tBack('#151528'), border: `1px solid ${tLine('#222244')}`, color: tText('#aaaacc'), borderRadius: 2, padding: '2px 4px', fontSize: 10, width: '100%' },
+  delFeed: { background: 'none', border: 'none', color: tText('#884444'), cursor: 'pointer', fontSize: 10, padding: 0 },
 };
 
 const newTool = () => ({ name: '', type: 'flat', diameter: 6.35, flutes: 2, material: 'Carbide', notes: '', tool_number: 1, units: 'mm', feeds: [] });
@@ -156,11 +157,11 @@ export default function ToolLibraryPanel() {
             <span style={S.name}>{t.name}</span>
             <span style={S.dia}>{fmtDia(t)}</span>
             {t.id === selected && (
-              <button style={{ ...S.iconBtn, color: '#884444' }} onClick={(e) => deleteTool(t.id, e)}>✕</button>
+              <button style={{ ...S.iconBtn, color: tText('#884444') }} onClick={(e) => deleteTool(t.id, e)}>✕</button>
             )}
           </div>
         ))}
-        {tools.length === 0 && <div style={{ padding: 20, textAlign: 'center', color: '#444466', fontSize: 12 }}>No tools yet</div>}
+        {tools.length === 0 && <div style={{ padding: 20, textAlign: 'center', color: tText('#444466'), fontSize: 12 }}>No tools yet</div>}
       </div>
 
       {editTool && (
@@ -237,7 +238,7 @@ export default function ToolLibraryPanel() {
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, marginBottom: 4 }}>
             <span style={{ ...S.section, margin: 0 }}>Feeds & Speeds</span>
-            <button style={{ ...S.iconBtn, color: '#44aa88', fontSize: 14 }} onClick={addFeed}>+ Add Material</button>
+            <button style={{ ...S.iconBtn, color: tText('#44aa88'), fontSize: 14 }} onClick={addFeed}>+ Add Material</button>
           </div>
 
           {editTool.feeds.map((f, i) => (
@@ -276,7 +277,7 @@ export default function ToolLibraryPanel() {
           ))}
 
           {saveError && (
-            <div style={{ fontSize: 10, color: '#ff8888', background: '#3a1a1a', border: '1px solid #5a2a2a', borderRadius: 3, padding: '4px 6px', marginTop: 4, lineHeight: 1.4 }}>
+            <div style={{ fontSize: 10, color: tText('#ff8888'), background: tBack('#3a1a1a'), border: `1px solid ${tLine('#5a2a2a')}`, borderRadius: 3, padding: '4px 6px', marginTop: 4, lineHeight: 1.4 }}>
               ⚠ {saveError}
             </div>
           )}

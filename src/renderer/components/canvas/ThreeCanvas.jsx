@@ -5,6 +5,10 @@ import { useApp, getDefaultParams, stockLowerLeft } from '../../store/AppContext
 import { pickStl } from '../../cam/stlFile';
 import { previewPasses } from '../../cam/cutSim';
 import { buildWood, cutSteps, bitGeometry } from './woodMesh';
+import { sharpen } from './sharpWood';
+import { tBack, tLine, tText, drawColor, getTheme, useTheme } from '../../theme';
+
+const lineColor = c => drawColor(`#${c.toString(16).padStart(6, '0')}`);
 
 // Coordinate mapping: world (X right, Y forward, Z up) → Three.js (X right, Y up, Z toward viewer)
 function wx(x) { return x; }
@@ -12,12 +16,12 @@ function wy(z) { return z ?? 0; }
 function wz(y) { return -(y ?? 0); }
 
 const COLORS = {
-  bg:        0x0a0a1e,
-  grid1:     0x1a1a36,
-  grid2:     0x141428,
-  stockFace: 0x1a2a40,
+  get bg() { return getTheme() === 'light' ? 0xdfe2e9 : 0x0a0a1e; },
+  get grid1() { return getTheme() === 'light' ? 0xc3c7d3 : 0x1a1a36; },
+  get grid2() { return getTheme() === 'light' ? 0xd1d4de : 0x141428; },
+  get stockFace() { return getTheme() === 'light' ? 0xc79a5a : 0x1a2a40; },
   stockEdge: 0x3355aa,
-  rapid:     0x2a3a5a,
+  get rapid() { return getTheme() === 'light' ? 0x8a97b4 : 0x2a3a5a; },
   plunge:    0xcc6622,
 };
 
@@ -222,7 +226,7 @@ function buildToolpathLines(operations, showRapids, zSliderPos) {
         if (verts.length < 6) return;
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-        const s = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color }));
+        const s = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: lineColor(color) }));
         s.userData.managed = true;
         groups.push(s);
       };
@@ -280,10 +284,10 @@ function interpolatePosition(dist, waypoints) {
 // ── Component ────────────────────────────────────────────────────────────────
 
 const BTN = {
-  background: '#111128', border: '1px solid #2a2a50', color: '#8888cc',
+  background: tBack('#111128'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#8888cc'),
   borderRadius: 3, padding: '4px 8px', fontSize: 11, cursor: 'pointer',
 };
-const BTN_ACTIVE = { ...BTN, background: '#1a1a48', borderColor: '#5555cc', color: '#bbbbff' };
+const BTN_ACTIVE = { ...BTN, background: tBack('#1a1a48'), borderColor: tLine('#5555cc'), color: tText('#bbbbff') };
 
 export default function ThreeCanvas() {
   const { state, dispatch } = useApp();
@@ -294,6 +298,7 @@ export default function ThreeCanvas() {
   const [view, setView] = useState('wood'); // 'wood' | 'paths'
   const wood = view === 'wood' && passes.length > 0;
 
+  const theme = useTheme();
   const mountRef    = useRef(null);
   const rendererRef = useRef(null);
   const sceneRef    = useRef(null);
@@ -345,7 +350,6 @@ export default function ThreeCanvas() {
     if (!mount) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(COLORS.bg);
     sceneRef.current = scene;
 
     const w = mount.clientWidth || 800, h = mount.clientHeight || 600;
@@ -366,9 +370,6 @@ export default function ThreeCanvas() {
     controls.addEventListener('change', () => { needRef.current = true; }); // the wheel moves the camera between frames
     controlsRef.current = controls;
 
-    const floor = new THREE.GridHelper(1000, 50, COLORS.grid1, COLORS.grid2);
-    floor.userData.floor = true;
-    scene.add(floor);
     scene.add(new THREE.AxesHelper(25));
     scene.add(new THREE.AmbientLight(0xffffff, 0.5));
     const dir = new THREE.DirectionalLight(0xffffff, 0.7);
@@ -449,6 +450,8 @@ export default function ThreeCanvas() {
         const behind = wd.at < sim.dist;
         if (behind !== wd.behind) { wd.behind = behind; setCutting(behind); }
       }
+      // Zoomed in on finished wood: carve what is on screen again, finer.
+      if (wd && sharpen(wd, { waypoints, camera, scene, height: mount.clientHeight, busy: sim.playing || wd.at !== sim.dist, now })) needRef.current = true;
       // Which pass the bit is in, and that pass's bit.
       if (waypoints.length) {
         const ends = waypointsRef.current.ends;
@@ -496,6 +499,18 @@ export default function ThreeCanvas() {
       fittedRef.current = false;
     };
   }, []);
+
+  // Background and floor grid follow the theme.
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    scene.background = new THREE.Color(COLORS.bg);
+    const old = scene.children.find(c => c.userData.floor), floor = new THREE.GridHelper(1000, 50, COLORS.grid1, COLORS.grid2);
+    floor.userData.floor = true;
+    if (old) { floor.position.copy(old.position); scene.remove(old); old.geometry.dispose(); old.material.dispose(); }
+    scene.add(floor);
+    needRef.current = true;
+  }, [theme]);
 
   // Rebuild geometry + waypoints when data changes
   useEffect(() => {
@@ -555,7 +570,7 @@ export default function ThreeCanvas() {
       fittedRef.current = size;
       fitCamera(firstBounds);
     }
-  }, [operations, passes, wood, stockConfig, wood ? 0 : showToolpaths, wood ? 0 : showRapids, wood ? 0 : zSliderPos, wood ? 0 : entities, fitCamera]); // eslint-disable-line
+  }, [operations, passes, wood, stockConfig, wood ? 0 : showToolpaths, wood ? 0 : showRapids, wood ? 0 : zSliderPos, wood ? 0 : entities, wood ? 0 : theme, fitCamera]); // eslint-disable-line
 
   // Simulation controls
   const handlePlayPause = () => {
@@ -678,7 +693,7 @@ export default function ThreeCanvas() {
         {stlModel && <button onClick={carveModel} style={BTN} title="Add a 3D Raster cut for the loaded model">▦ Raster TP</button>}
 
         {/* Simulation controls */}
-        <div style={{ background: 'rgba(8,8,28,0.92)', border: '1px solid #2a2a50', borderRadius: 4, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div style={{ background: tBack('rgba(8,8,28,0.92)'), border: `1px solid ${tLine('#2a2a50')}`, borderRadius: 4, padding: '6px 8px', display: 'flex', flexDirection: 'column', gap: 5 }}>
           <div style={{ display: 'flex', gap: 4 }}>
             <button
               onClick={handlePlayPause}
@@ -690,18 +705,18 @@ export default function ThreeCanvas() {
             {wood && <button onClick={() => { const s = simRef.current; s.playing = false; setSimPlaying(false); s.dist = waypointsRef.current.totalDist; }} style={BTN} title="Finished cut">⏭</button>}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <span style={{ fontSize: 9, color: '#555577', width: 36 }}>Speed</span>
+            <span style={{ fontSize: 9, color: tText('#555577'), width: 36 }}>Speed</span>
             <input
               type="range" min={50} max={5000} step={50}
               value={simSpeed}
               onChange={e => setSimSpeed(Number(e.target.value))}
               style={{ width: 80, accentColor: '#5566aa' }}
             />
-            <span style={{ fontSize: 9, color: '#8888aa', width: 40, textAlign: 'right' }}>{speedLabel}</span>
+            <span style={{ fontSize: 9, color: tText('#8888aa'), width: 40, textAlign: 'right' }}>{speedLabel}</span>
           </div>
 
           {passes.length > 0 && (
-            <div style={{ fontSize: 10, color: '#9999cc', maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 10, color: tText('#9999cc'), maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {cutting && !simPlaying ? 'Cutting…' : passNow >= 0 && passes[passNow] ? `${passNow + 1}. ${passes[passNow].name}` : ''}
             </div>
           )}
@@ -714,14 +729,14 @@ export default function ThreeCanvas() {
                 onPointerDown={handleProgressPointerDown}
                 onPointerMove={handleProgressPointerMove}
                 onPointerUp={handleProgressPointerUp}
-                style={{ position: 'relative', width: '100%', height: 8, background: '#111130', borderRadius: 4, cursor: 'pointer', overflow: 'hidden' }}
+                style={{ position: 'relative', width: '100%', height: 8, background: tBack('#111130'), borderRadius: 4, cursor: 'pointer', overflow: 'hidden' }}
               >
                 <div
                   ref={progressFillRef}
-                  style={{ position: 'absolute', left: 0, top: 0, height: '100%', width: '0%', background: '#4455cc', borderRadius: 4, pointerEvents: 'none' }}
+                  style={{ position: 'absolute', left: 0, top: 0, height: '100%', width: '0%', background: tBack('#4455cc'), borderRadius: 4, pointerEvents: 'none' }}
                 />
               </div>
-              <div ref={progressLabelRef} style={{ fontSize: 9, color: '#555577', textAlign: 'center' }}>
+              <div ref={progressLabelRef} style={{ fontSize: 9, color: tText('#555577'), textAlign: 'center' }}>
                 0%  ·  0mm / 0mm
               </div>
             </div>
@@ -731,23 +746,23 @@ export default function ThreeCanvas() {
       </div>
 
       {/* Legend — bottom left */}
-      {!wood && <div style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(8,8,24,0.75)', border: '1px solid #1a1a38', borderRadius: 4, padding: '5px 8px', fontSize: 10, color: '#666688', lineHeight: 1.8, maxHeight: '40vh', overflowY: 'auto' }}>
+      {!wood && <div style={{ position: 'absolute', bottom: 8, left: 8, background: tBack('rgba(8,8,24,0.75)'), border: `1px solid ${tLine('#1a1a38')}`, borderRadius: 4, padding: '5px 8px', fontSize: 10, color: tText('#666688'), lineHeight: 1.8, maxHeight: '40vh', overflowY: 'auto' }}>
         {operations.filter(op => op.enabled && op.toolpath).map((op, i) => {
           const hex = '#' + OP_PALETTE[i % OP_PALETTE.length].toString(16).padStart(6, '0');
           return (
             <div key={op.id} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <span style={{ color: hex, fontSize: 13, lineHeight: 1 }}>■</span>
-              <span style={{ color: '#8888aa' }}>{op.name || `Op ${i + 1}`}</span>
+              <span style={{ color: tText('#8888aa') }}>{op.name || `Op ${i + 1}`}</span>
             </div>
           );
         })}
-        <div style={{ borderTop: '1px solid #1a1a38', marginTop: 3, paddingTop: 3 }}>
-          <div><span style={{ color: '#cc6622' }}>■</span> Plunge</div>
-          <div><span style={{ color: '#2a3a5a' }}>■</span> Rapid</div>
+        <div style={{ borderTop: `1px solid ${tLine('#1a1a38')}`, marginTop: 3, paddingTop: 3 }}>
+          <div><span style={{ color: tText('#cc6622') }}>■</span> Plunge</div>
+          <div><span style={{ color: tText('#2a3a5a') }}>■</span> Rapid</div>
         </div>
       </div>}
 
-      <div style={{ position: 'absolute', bottom: 8, right: 8, fontSize: 10, color: '#7777aa' }}>
+      <div style={{ position: 'absolute', bottom: 8, right: 8, fontSize: 10, color: tText('#7777aa') }}>
         Left drag: orbit · Right drag: pan · Scroll: zoom
       </div>
     </div>

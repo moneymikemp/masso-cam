@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { tBack, tLine, tText, tShade } from '../../theme';
 
 const MM = 25.4;
 
@@ -16,38 +17,38 @@ const PRESET_KEYS = [
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const S = {
-  overlay:  { position:'fixed', inset:0, background:'rgba(0,0,0,0.78)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
-  wizard:   { background:'#1a1a38', border:'1px solid #3a3a70', borderRadius:10, width:900, maxWidth:'96vw', maxHeight:'92vh', display:'flex', flexDirection:'column', fontFamily:'system-ui,sans-serif', color:'#ccc', overflow:'hidden' },
-  hdr:      { padding:'14px 20px 12px', borderBottom:'1px solid #2a2a50', flexShrink:0 },
-  hdrTitle: { fontSize:15, fontWeight:700, color:'#aaaaff', marginBottom:12 },
+  overlay:  { position:'fixed', inset:0, background:tShade('rgba(0,0,0,0.78)'), zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
+  wizard:   { background:tBack('#1a1a38'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:10, width:900, maxWidth:'96vw', maxHeight:'92vh', display:'flex', flexDirection:'column', fontFamily:'system-ui,sans-serif', color:tText('#ccc'), overflow:'hidden' },
+  hdr:      { padding:'14px 20px 12px', borderBottom:`1px solid ${tLine('#2a2a50')}`, flexShrink:0 },
+  hdrTitle: { fontSize:15, fontWeight:700, color:tText('#aaaaff'), marginBottom:12 },
   body:     { flex:1, overflow:'auto', padding:'18px 22px', minHeight:0 },
-  footer:   { padding:'12px 20px', borderTop:'1px solid #2a2a50', display:'flex', justifyContent:'space-between', alignItems:'center', gap:8, flexShrink:0 },
+  footer:   { padding:'12px 20px', borderTop:`1px solid ${tLine('#2a2a50')}`, display:'flex', justifyContent:'space-between', alignItems:'center', gap:8, flexShrink:0 },
 
   btn:    { padding:'7px 18px', borderRadius:4, cursor:'pointer', fontSize:12, border:'none', fontWeight:600 },
-  btnPri: { background:'#3a3aaa', color:'#fff' },
-  btnSec: { background:'#22224a', color:'#9999cc', border:'1px solid #3a3a60' },
-  btnGrn: { background:'#1a3a2a', color:'#44cc88', border:'1px solid #2a5a3a' },
-  btnRed: { background:'#2a1a1a', color:'#cc6666', border:'1px solid #5a2a2a' },
+  btnPri: { background:tBack('#3a3aaa'), color:tText('#fff') },
+  btnSec: { background:tBack('#22224a'), color:tText('#9999cc'), border:`1px solid ${tLine('#3a3a60')}` },
+  btnGrn: { background:tBack('#1a3a2a'), color:tText('#44cc88'), border:`1px solid ${tLine('#2a5a3a')}` },
+  btnRed: { background:tBack('#2a1a1a'), color:tText('#cc6666'), border:`1px solid ${tLine('#5a2a2a')}` },
 
-  sec:   { fontSize:10, color:'#5555aa', textTransform:'uppercase', letterSpacing:1, marginTop:14, marginBottom:7, borderBottom:'1px solid #1a1a38', paddingBottom:3 },
+  sec:   { fontSize:10, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1, marginTop:14, marginBottom:7, borderBottom:`1px solid ${tLine('#1a1a38')}`, paddingBottom:3 },
   row:   { display:'flex', alignItems:'center', gap:6, marginBottom:7 },
-  lbl:   { fontSize:11, color:'#8888aa', width:140, flexShrink:0 },
-  inp:   { flex:1, background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 7px', fontSize:11 },
-  sel:   { flex:1, background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 5px', fontSize:11 },
-  unit:  { fontSize:10, color:'#555577', width:50, flexShrink:0 },
+  lbl:   { fontSize:11, color:tText('#8888aa'), width:140, flexShrink:0 },
+  inp:   { flex:1, background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 7px', fontSize:11 },
+  sel:   { flex:1, background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 5px', fontSize:11 },
+  unit:  { fontSize:10, color:tText('#555577'), width:50, flexShrink:0 },
   grid2: { display:'grid', gridTemplateColumns:'1fr 1fr', gap:'0 24px' },
 
-  warn: { background:'#1a1000', border:'1px solid #443300', borderRadius:4, padding:'9px 13px', fontSize:11, color:'#ffaa44', marginBottom:10 },
-  info: { background:'#001022', border:'1px solid #003366', borderRadius:4, padding:'9px 13px', fontSize:11, color:'#6699cc', marginBottom:10 },
+  warn: { background:tBack('#1a1000'), border:`1px solid ${tLine('#443300')}`, borderRadius:4, padding:'9px 13px', fontSize:11, color:tText('#ffaa44'), marginBottom:10 },
+  info: { background:tBack('#001022'), border:`1px solid ${tLine('#003366')}`, borderRadius:4, padding:'9px 13px', fontSize:11, color:tText('#6699cc'), marginBottom:10 },
 
-  card:  { background:'#0d0d20', border:'1px solid #2a2a50', borderRadius:6, padding:'12px 14px' },
-  cardT: { fontSize:12, fontWeight:700, color:'#8888cc', marginBottom:8 },
+  card:  { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, borderRadius:6, padding:'12px 14px' },
+  cardT: { fontSize:12, fontWeight:700, color:tText('#8888cc'), marginBottom:8 },
   kv:    { display:'flex', justifyContent:'space-between', marginBottom:4, fontSize:11 },
-  kvK:   { color:'#555577' },
-  kvV:   { color:'#ccccee' },
+  kvK:   { color:tText('#555577') },
+  kvV:   { color:tText('#ccccee') },
 
-  fitCard: { background:'#080f08', border:'1px solid #1a3a1a', borderRadius:6, padding:'13px 15px', marginTop:14 },
-  fitTit:  { fontSize:11, fontWeight:700, color:'#44cc88', marginBottom:9 },
+  fitCard: { background:tBack('#080f08'), border:`1px solid ${tLine('#1a3a1a')}`, borderRadius:6, padding:'13px 15px', marginTop:14 },
+  fitTit:  { fontSize:11, fontWeight:700, color:tText('#44cc88'), marginBottom:9 },
 };
 
 // ─── Step Indicator ───────────────────────────────────────────────────────────
@@ -63,14 +64,14 @@ function StepBar({ current }) {
       {[1,2,3,4,5].map((n, i) => (
         <React.Fragment key={n}>
           {i > 0 && (
-            <div style={{ height:2, background: current > i ? '#4444aa' : '#1a1a38', alignSelf:'center' }} />
+            <div style={{ height:2, background: current > i ? tBack('#4444aa') : tBack('#1a1a38'), alignSelf:'center' }} />
           )}
           <div style={{
             width:26, height:26, borderRadius:'50%', display:'flex', alignItems:'center', justifyContent:'center',
             fontSize:11, fontWeight:700,
-            background: current > n ? '#3a3aaa' : current === n ? '#5555cc' : '#0d0d20',
-            color: current >= n ? '#fff' : '#444466',
-            border: `2px solid ${current > n ? '#5555cc' : current === n ? '#8888ff' : '#2a2a50'}`,
+            background: current > n ? tBack('#3a3aaa') : current === n ? tBack('#5555cc') : tBack('#0d0d20'),
+            color: current >= n ? tText('#fff') : tText('#444466'),
+            border: `2px solid ${current > n ? tLine('#5555cc') : current === n ? tLine('#8888ff') : tLine('#2a2a50')}`,
           }}>
             {current > n ? '✓' : n}
           </div>
@@ -80,7 +81,7 @@ function StepBar({ current }) {
       {STEP_LABELS.map((lbl, i) => (
         <React.Fragment key={`L${i}`}>
           {i > 0 && <div />}
-          <div style={{ textAlign:'center', fontSize:9, whiteSpace:'nowrap', color: current === i+1 ? '#aaaaff' : '#444466', alignSelf:'start' }}>
+          <div style={{ textAlign:'center', fontSize:9, whiteSpace:'nowrap', color: current === i+1 ? tText('#aaaaff') : tText('#444466'), alignSelf:'start' }}>
             {lbl}
           </div>
         </React.Fragment>
@@ -292,7 +293,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
   const widthNeeded  = wiz.tipDia + 2 * plugDepth * Math.tan(taperRad); // bit diameter at full plug depth
   const bitTooNarrow = widthNeeded > wiz.taperDia + 0.01;
   const fitQuality   = squeezeIn < 0.00295 ? 'loose' : squeezeIn > 0.009 ? 'tight' : squeezeIn > 0.007 ? 'getting_tight' : 'ideal';
-  const fitColor     = { tight:'#ff4444', ideal:'#44cc88', getting_tight:'#ffaa33', loose:'#ff4444' }[fitQuality];
+  const fitColor     = { tight:tText('#ff4444'), ideal:tText('#44cc88'), getting_tight:tText('#ffaa33'), loose:tText('#ff4444') }[fitQuality];
   const fitLabel     = { tight:'Too Tight', ideal:'Ideal', getting_tight:'Getting Tight', loose:'Too Loose' }[fitQuality];
 
   // Passes → depth per pass; 0 = all of it at once.
@@ -432,7 +433,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
                 <F label="Stock Height" unit={dUnit}>
                   <Num value={d(plug.stockH)} onChange={v => updatePlug(plug.id, 'stockH', m(v))} min={0} step={dStep} />
                 </F>
-                <div style={{ gridColumn:'1 / -1', fontSize:10, color:'#7777aa' }}>Leave at 0 to size it around the design. You can change it later in this plug's Stock tab.</div>
+                <div style={{ gridColumn:'1 / -1', fontSize:10, color:tText('#7777aa') }}>Leave at 0 to size it around the design. You can change it later in this plug's Stock tab.</div>
               </div>
               <div style={{ ...S.row, marginTop: 8 }}>
                 <input type="checkbox" style={{ marginRight: 6, cursor: 'pointer' }}
@@ -491,7 +492,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
           <div style={S.row}>
             <span style={S.lbl}>Taper Angle</span>
             <Num value={wiz.angle} onChange={v => set('angle', v)} min={1} max={60} step={0.01} />
-            <span style={{ fontSize:10, color:'#555577', whiteSpace:'nowrap', flexShrink:0 }}>
+            <span style={{ fontSize:10, color:tText('#555577'), whiteSpace:'nowrap', flexShrink:0 }}>
               ° incl. ({(wiz.angle / 2).toFixed(2)}°/side)
             </span>
           </div>
@@ -599,7 +600,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
     const engPct   = Math.min(100, Math.max(0, (engVal - engMin) / (engMax - engMin) * 100));
 
     // Zone gradient: tight(red) 0–20% | ideal(green) 18.18–60% | getting loose(yellow) 63.64–80% | too loose(red) 81.82–100%
-    const trackGrad = 'linear-gradient(to right,#6b1f1f 0%,#6b1f1f 20%,#1a4a2a 20%,#1a4a2a 60%,#5a4000 60%,#5a4000 80%,#6b1f1f 80%,#6b1f1f 100%)';
+    const trackGrad = `linear-gradient(to right,${tBack('#6b1f1f')} 0%,${tBack('#6b1f1f')} 20%,${tBack('#1a4a2a')} 20%,${tBack('#1a4a2a')} 60%,${tBack('#5a4000')} 60%,${tBack('#5a4000')} 80%,${tBack('#6b1f1f')} 80%,${tBack('#6b1f1f')} 100%)`;
 
     return (
       <>
@@ -670,7 +671,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
         {/* Color zone strip with position indicator */}
         <div style={{ position:'relative', height:10, borderRadius:5, marginBottom:4, background:trackGrad }}>
           <div style={{
-            position:'absolute', top:-3, width:3, height:16, background:'#ffffff',
+            position:'absolute', top:-3, width:3, height:16, background:tBack('#ffffff'),
             borderRadius:2, transform:'translateX(-50%)', left:`${engPct}%`,
             boxShadow:'0 0 4px rgba(0,0,0,0.7)',
           }} />
@@ -678,10 +679,10 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
 
         {/* Zone labels aligned to zone centers */}
         <div style={{ position:'relative', height:14, marginBottom:8, fontSize:9 }}>
-          <span style={{ position:'absolute', left:0,       color:'#aa4444' }}>Too Loose</span>
-          <span style={{ position:'absolute', left:'40%', color:'#44aa66', transform:'translateX(-50%)' }}>Ideal</span>
-          <span style={{ position:'absolute', left:'70%', color:'#aa8833', transform:'translateX(-50%)' }}>Getting Tight</span>
-          <span style={{ position:'absolute', right:0,      color:'#aa4444' }}>Too Tight</span>
+          <span style={{ position:'absolute', left:0,       color:tText('#aa4444') }}>Too Loose</span>
+          <span style={{ position:'absolute', left:'40%', color:tText('#44aa66'), transform:'translateX(-50%)' }}>Ideal</span>
+          <span style={{ position:'absolute', left:'70%', color:tText('#aa8833'), transform:'translateX(-50%)' }}>Getting Tight</span>
+          <span style={{ position:'absolute', right:0,      color:tText('#aa4444') }}>Too Tight</span>
         </div>
 
         {/* Slider + numeric input row */}
@@ -728,7 +729,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             <span style={S.kvK}>Fit Quality</span>
             <span style={{ color:fitColor, fontWeight:700, fontSize:12 }}>● {fitLabel}</span>
           </div>
-          <div style={{ fontSize:9, color:'#444466', marginTop:8, lineHeight:1.5 }}>
+          <div style={{ fontSize:9, color:tText('#444466'), marginTop:8, lineHeight:1.5 }}>
             Above the line depth the plug is slightly smaller than the design, below it slightly bigger.
             Ideal range: {isInch ? '0.003–0.007" per side' : '0.08–0.18 mm per side'}.
           </div>
@@ -754,9 +755,9 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             <button key={val}
               onClick={() => set('mirror', val)}
               style={{ ...S.btn, flex:1,
-                background: wiz.mirror === val ? '#3a3aaa' : '#0d0d20',
-                color:      wiz.mirror === val ? '#ffffff' : '#666688',
-                border:     `1px solid ${wiz.mirror === val ? '#6666cc' : '#2a2a50'}`,
+                background: wiz.mirror === val ? tBack('#3a3aaa') : tBack('#0d0d20'),
+                color:      wiz.mirror === val ? tText('#ffffff') : tText('#666688'),
+                border:     `1px solid ${wiz.mirror === val ? tLine('#6666cc') : tLine('#2a2a50')}`,
               }}>
               {label}
             </button>
@@ -769,7 +770,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
         </div>
 
         <div style={S.sec}>Shared with Pocket</div>
-        <div style={{ fontSize:11, color:'#555577', lineHeight:1.8 }}>
+        <div style={{ fontSize:11, color:tText('#555577'), lineHeight:1.8 }}>
           Taper angle: {wiz.angle}° included ({(wiz.angle / 2).toFixed(2)}°/side) &nbsp;·&nbsp; Tip dia: {fmt(wiz.tipDia)} {dUnit} &nbsp;·&nbsp; Depth: {fmt(wiz.pocketDepth)} {dUnit}
         </div>
       </>
@@ -803,7 +804,7 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
               <div style={S.kv}><span style={S.kvK}>Stock</span><span style={S.kvV}>{fmt(wiz.pocketStockW)} × {fmt(wiz.pocketStockH)} {dUnit}</span></div>
             )}
             <div style={S.kv}><span style={S.kvK}>Taper</span><span style={S.kvV}>{wiz.angle}° / ⌀{fmt(wiz.tipDia)}{dUnit} tip</span></div>
-            <div style={{ marginTop:8, fontSize:10, color:'#444466', lineHeight:1.6 }}>
+            <div style={{ marginTop:8, fontSize:10, color:tText('#444466'), lineHeight:1.6 }}>
               Passes: {pocketPassList.join(' · ')}
             </div>
           </div>
@@ -811,18 +812,18 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             {wiz.plugs.map(plug => (
               <div key={plug.id} style={S.card}>
                 <div style={S.cardT}>{plug.name} — {wiz.jobName}</div>
-                <div style={S.kv}><span style={S.kvK}>Entities</span><span style={{ ...S.kvV, color: plug.entityIds.length === 0 ? '#aaaacc' : S.kvV.color }}>{plug.entityIds.length === 0 ? `pocket (${wiz.entityIds.length})` : plug.entityIds.length}</span></div>
+                <div style={S.kv}><span style={S.kvK}>Entities</span><span style={{ ...S.kvV, color: plug.entityIds.length === 0 ? tText('#aaaacc') : S.kvV.color }}>{plug.entityIds.length === 0 ? `pocket (${wiz.entityIds.length})` : plug.entityIds.length}</span></div>
                 <div style={S.kv}><span style={S.kvK}>Top of Stock</span><span style={S.kvV}>{fmt(plug.topZ)} {dUnit}</span></div>
                 <div style={S.kv}><span style={S.kvK}>Safe Z</span><span style={S.kvV}>{fmt(plug.safeZ)} {dUnit}</span></div>
                 {(plug.stockW > 0 || plug.stockH > 0) && (
                   <div style={S.kv}><span style={S.kvK}>Stock</span><span style={S.kvV}>{fmt(plug.stockW)} × {fmt(plug.stockH)} {dUnit}</span></div>
                 )}
-                <div style={S.kv}><span style={S.kvK}>Mirror</span><span style={{ ...S.kvV, color: wiz.mirror === 'none' ? '#cc6666' : '#44cc88' }}>{mirrorLabels[wiz.mirror]}</span></div>
+                <div style={S.kv}><span style={S.kvK}>Mirror</span><span style={{ ...S.kvV, color: wiz.mirror === 'none' ? tText('#cc6666') : tText('#44cc88') }}>{mirrorLabels[wiz.mirror]}</span></div>
                 <div style={S.kv}><span style={S.kvK}>Stands Proud</span><span style={{ ...S.kvV, color:fitColor }}>{fmt(plugProud, isInch ? 3 : 2)} {dUnit} ({fitLabel})</span></div>
                 {plug.boundaryEnabled && (
-                  <div style={S.kv}><span style={S.kvK}>Boundary Offset</span><span style={{ ...S.kvV, color: '#cc88ff' }}>{fmt(plug.boundaryOffset ?? 5)} {dUnit}</span></div>
+                  <div style={S.kv}><span style={S.kvK}>Boundary Offset</span><span style={{ ...S.kvV, color: tText('#cc88ff') }}>{fmt(plug.boundaryOffset ?? 5)} {dUnit}</span></div>
                 )}
-                <div style={{ marginTop:8, fontSize:10, color:'#444466', lineHeight:1.6 }}>
+                <div style={{ marginTop:8, fontSize:10, color:tText('#444466'), lineHeight:1.6 }}>
                   Passes: {plugPassList.join(' · ')}
                 </div>
               </div>
@@ -834,19 +835,19 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
           <div style={S.fitTit}>Fit Preview — applies to all plugs</div>
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:8, fontSize:11 }}>
             <div>
-              <div style={{ color:'#444466', marginBottom:3 }}>Plug On the Line At</div>
-              <div style={{ color:'#ccccee', fontWeight:700, fontSize:15 }}>{fmt(lineDepth, isInch ? 3 : 2)} {dUnit}</div>
+              <div style={{ color:tText('#444466'), marginBottom:3 }}>Plug On the Line At</div>
+              <div style={{ color:tText('#ccccee'), fontWeight:700, fontSize:15 }}>{fmt(lineDepth, isInch ? 3 : 2)} {dUnit}</div>
             </div>
             <div>
-              <div style={{ color:'#444466', marginBottom:3 }}>Stands Proud Before Clamping</div>
-              <div style={{ color:'#ccccee', fontWeight:700, fontSize:15 }}>{fmt(plugProud, isInch ? 3 : 2)} {dUnit}</div>
+              <div style={{ color:tText('#444466'), marginBottom:3 }}>Stands Proud Before Clamping</div>
+              <div style={{ color:tText('#ccccee'), fontWeight:700, fontSize:15 }}>{fmt(plugProud, isInch ? 3 : 2)} {dUnit}</div>
             </div>
             <div>
-              <div style={{ color:'#444466', marginBottom:3 }}>Fit Quality</div>
+              <div style={{ color:tText('#444466'), marginBottom:3 }}>Fit Quality</div>
               <div style={{ color:fitColor, fontWeight:700, fontSize:15 }}>● {fitLabel}</div>
             </div>
           </div>
-          <div style={{ fontSize:10, color:'#335533', marginTop:10 }}>
+          <div style={{ fontSize:10, color:tText('#335533'), marginTop:10 }}>
             Ideal range: {isInch ? '0.003–0.007" per side' : '0.08–0.18 mm per side'} squeeze
           </div>
         </div>
@@ -878,23 +879,23 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
     return (
       <div style={{ textAlign:'center', padding:'32px 16px' }}>
         <div style={{ fontSize:52, marginBottom:12 }}>✓</div>
-        <div style={{ fontSize:18, fontWeight:700, color:'#44cc88', marginBottom:8 }}>Operations Created</div>
-        <div style={{ fontSize:12, color:'#8888aa', marginBottom:18 }}>
+        <div style={{ fontSize:18, fontWeight:700, color:tText('#44cc88'), marginBottom:8 }}>Operations Created</div>
+        <div style={{ fontSize:12, color:tText('#8888aa'), marginBottom:18 }}>
           {1 + plugNames.length} operations added — each with its own workspace tab:
         </div>
         <div style={{ marginBottom:8 }}>
-          <span style={{ display:'inline-block', background:'#1a2a1a', border:'1px solid #2a5a2a', borderRadius:4, padding:'5px 16px', fontSize:12, color:'#66cc66' }}>
+          <span style={{ display:'inline-block', background:tBack('#1a2a1a'), border:`1px solid ${tLine('#2a5a2a')}`, borderRadius:4, padding:'5px 16px', fontSize:12, color:tText('#66cc66') }}>
             {created?.pocketName}
           </span>
         </div>
         {plugNames.map((name, i) => (
           <div key={i} style={{ marginBottom:8 }}>
-            <span style={{ display:'inline-block', background:'#1a1a2a', border:'1px solid #2a2a5a', borderRadius:4, padding:'5px 16px', fontSize:12, color:'#6688cc' }}>
+            <span style={{ display:'inline-block', background:tBack('#1a1a2a'), border:`1px solid ${tLine('#2a2a5a')}`, borderRadius:4, padding:'5px 16px', fontSize:12, color:tText('#6688cc') }}>
               {name}
             </span>
           </div>
         ))}
-        <div style={{ fontSize:11, color:'#555577', lineHeight:1.8, marginTop:14 }}>
+        <div style={{ fontSize:11, color:tText('#555577'), lineHeight:1.8, marginTop:14 }}>
           Select each operation and click Calculate to generate toolpaths,<br />
           then export — each workspace produces its own G-code file.
         </div>
@@ -911,11 +912,11 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
       : `Selecting geometry for: ${wiz.plugs.find(p => p.id === pickingFor)?.name ?? 'Plug'}`;
     return (
       <div style={{ position:'fixed', bottom:0, left:0, right:0, zIndex:1000,
-        background:'#1a1a38', borderTop:'2px solid #5555cc',
+        background:tBack('#1a1a38'), borderTop:`2px solid ${tLine('#5555cc')}`,
         padding:'10px 20px', display:'flex', alignItems:'center', justifyContent:'space-between' }}>
-        <div style={{ fontSize:12, color:'#aaaaff' }}>
+        <div style={{ fontSize:12, color:tText('#aaaaff') }}>
           {pickingLabel} — click to toggle entities.
-          <span style={{ color:'#6666aa', marginLeft:10 }}>
+          <span style={{ color:tText('#6666aa'), marginLeft:10 }}>
             {selectedEntityIds.length} selected
           </span>
         </div>

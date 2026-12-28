@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { v4 as uuid } from 'uuid';
 import { useApp } from '../../store/AppContext';
 import { POST_PROCESSORS, PP_LIST } from '../../gcode/postProcessors';
+import { tBack, tLine, tText, tShade } from '../../theme';
 
 const MACHINE_CONFIG_DEFAULTS = {
   workAreaX: 1200,
@@ -41,62 +42,62 @@ function newProfile(ppId = 'massoG3') {
 }
 
 const S = {
-  overlay: { position:'fixed', inset:0, background:'rgba(0,0,0,0.75)', zIndex:1100, display:'flex', alignItems:'center', justifyContent:'center' },
-  box: { display:'flex', flexDirection:'column', width:1060, maxWidth:'96vw', height:700, maxHeight:'92vh', background:'#13132a', border:'1px solid #3a3a70', borderRadius:8, color:'#ccc', fontFamily:'system-ui,sans-serif', overflow:'hidden' },
-  titleBar: { display:'flex', alignItems:'center', justifyContent:'space-between', padding:'12px 18px', borderBottom:'1px solid #2a2a50', flexShrink:0 },
-  title: { fontSize:15, fontWeight:700, color:'#aaaaff' },
-  closeBtn: { background:'none', border:'none', color:'#666688', fontSize:18, cursor:'pointer', lineHeight:1, padding:'0 4px' },
+  overlay: { position:'fixed', inset:0, background:tShade('rgba(0,0,0,0.75)'), zIndex:1100, display:'flex', alignItems:'center', justifyContent:'center' },
+  box: { display:'flex', flexDirection:'column', width:1060, maxWidth:'96vw', height:700, maxHeight:'92vh', background:tBack('#13132a'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:8, color:tText('#ccc'), fontFamily:'system-ui,sans-serif', overflow:'hidden' },
+  titleBar: { display:'flex', alignItems:'center', justifyContent:'space-between', padding:'12px 18px', borderBottom:`1px solid ${tLine('#2a2a50')}`, flexShrink:0 },
+  title: { fontSize:15, fontWeight:700, color:tText('#aaaaff') },
+  closeBtn: { background:'none', border:'none', color:tText('#666688'), fontSize:18, cursor:'pointer', lineHeight:1, padding:'0 4px' },
   body: { display:'flex', flex:1, overflow:'hidden' },
 
   // Left panel
-  left: { width:230, flexShrink:0, borderRight:'1px solid #2a2a50', display:'flex', flexDirection:'column' },
-  leftHdr: { padding:'8px 10px', borderBottom:'1px solid #1a1a3a', display:'flex', alignItems:'center', justifyContent:'space-between' },
-  leftHdrLabel: { fontSize:10, color:'#5555aa', textTransform:'uppercase', letterSpacing:1 },
-  addBtn: { fontSize:18, background:'none', border:'1px solid #3a3a70', color:'#6666cc', borderRadius:4, width:22, height:22, cursor:'pointer', lineHeight:1, display:'flex', alignItems:'center', justifyContent:'center' },
+  left: { width:230, flexShrink:0, borderRight:`1px solid ${tLine('#2a2a50')}`, display:'flex', flexDirection:'column' },
+  leftHdr: { padding:'8px 10px', borderBottom:`1px solid ${tLine('#1a1a3a')}`, display:'flex', alignItems:'center', justifyContent:'space-between' },
+  leftHdrLabel: { fontSize:10, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1 },
+  addBtn: { fontSize:18, background:'none', border:`1px solid ${tLine('#3a3a70')}`, color:tText('#6666cc'), borderRadius:4, width:22, height:22, cursor:'pointer', lineHeight:1, display:'flex', alignItems:'center', justifyContent:'center' },
   profileList: { flex:1, overflow:'auto' },
   profileRow: (sel, active) => ({
     padding:'8px 10px', cursor:'pointer', display:'flex', alignItems:'center', gap:6,
-    background: sel ? '#22224a' : 'transparent',
-    borderLeft: `3px solid ${sel ? '#5555cc' : 'transparent'}`,
+    background: sel ? tBack('#22224a') : 'transparent',
+    borderLeft: `3px solid ${sel ? tLine('#5555cc') : 'transparent'}`,
   }),
-  profileRowName: { flex:1, fontSize:11, color:'#ccccdd', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' },
-  profileRowPP: { fontSize:9, color:'#555577', flexShrink:0 },
-  activeBadge: { fontSize:8, background:'#2a4a2a', border:'1px solid #448844', color:'#88cc88', borderRadius:3, padding:'1px 4px', flexShrink:0 },
-  delRowBtn: { background:'none', border:'none', color:'#664444', fontSize:11, cursor:'pointer', padding:'0 2px', flexShrink:0 },
+  profileRowName: { flex:1, fontSize:11, color:tText('#ccccdd'), overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' },
+  profileRowPP: { fontSize:9, color:tText('#555577'), flexShrink:0 },
+  activeBadge: { fontSize:8, background:tBack('#2a4a2a'), border:`1px solid ${tLine('#448844')}`, color:tText('#88cc88'), borderRadius:3, padding:'1px 4px', flexShrink:0 },
+  delRowBtn: { background:'none', border:'none', color:tText('#664444'), fontSize:11, cursor:'pointer', padding:'0 2px', flexShrink:0 },
 
   // Right panel
   right: { flex:1, display:'flex', flexDirection:'column', overflow:'hidden' },
   rightScroll: { flex:1, overflow:'auto', padding:'14px 18px' },
-  emptyState: { display:'flex', alignItems:'center', justifyContent:'center', height:'100%', color:'#444466', fontSize:13 },
+  emptyState: { display:'flex', alignItems:'center', justifyContent:'center', height:'100%', color:tText('#444466'), fontSize:13 },
 
   // Form
-  section: { fontSize:10, color:'#5555aa', textTransform:'uppercase', letterSpacing:1, marginBottom:6, marginTop:14, borderBottom:'1px solid #1a1a38', paddingBottom:3 },
+  section: { fontSize:10, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1, marginBottom:6, marginTop:14, borderBottom:`1px solid ${tLine('#1a1a38')}`, paddingBottom:3 },
   grid: { display:'grid', gridTemplateColumns:'160px 1fr', gap:'6px 10px', alignItems:'start', marginBottom:4 },
-  label: { fontSize:11, color:'#8888aa', paddingTop:4 },
-  input: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 6px', fontSize:11, width:'100%', boxSizing:'border-box' },
-  select: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 5px', fontSize:11, width:'100%' },
-  textarea: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'4px 6px', fontSize:10, width:'100%', height:52, resize:'vertical', fontFamily:'monospace', boxSizing:'border-box' },
-  note: { fontSize:9, color:'#444466', marginTop:2, lineHeight:1.4 },
+  label: { fontSize:11, color:tText('#8888aa'), paddingTop:4 },
+  input: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 6px', fontSize:11, width:'100%', boxSizing:'border-box' },
+  select: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 5px', fontSize:11, width:'100%' },
+  textarea: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'4px 6px', fontSize:10, width:'100%', height:52, resize:'vertical', fontFamily:'monospace', boxSizing:'border-box' },
+  note: { fontSize:9, color:tText('#444466'), marginTop:2, lineHeight:1.4 },
   checkRow: { display:'flex', alignItems:'center', gap:6, paddingTop:4 },
-  unitTag: { fontSize:10, color:'#555577', marginLeft:4 },
+  unitTag: { fontSize:10, color:tText('#555577'), marginLeft:4 },
 
   // Tool numbers table
   tnTable: { width:'100%', borderCollapse:'collapse', fontSize:11 },
-  tnTh: { textAlign:'left', fontSize:9, color:'#5555aa', textTransform:'uppercase', letterSpacing:1, padding:'4px 6px', borderBottom:'1px solid #1a1a38' },
-  tnTd: { padding:'3px 6px', borderBottom:'1px solid #111128', color:'#aaaacc', verticalAlign:'middle' },
-  tnInput: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'2px 5px', fontSize:11, width:60, textAlign:'center' },
+  tnTh: { textAlign:'left', fontSize:9, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1, padding:'4px 6px', borderBottom:`1px solid ${tLine('#1a1a38')}` },
+  tnTd: { padding:'3px 6px', borderBottom:`1px solid ${tLine('#111128')}`, color:tText('#aaaacc'), verticalAlign:'middle' },
+  tnInput: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'2px 5px', fontSize:11, width:60, textAlign:'center' },
 
   // Footer
-  footer: { padding:'10px 16px', borderTop:'1px solid #2a2a50', display:'flex', alignItems:'center', justifyContent:'space-between', flexShrink:0 },
+  footer: { padding:'10px 16px', borderTop:`1px solid ${tLine('#2a2a50')}`, display:'flex', alignItems:'center', justifyContent:'space-between', flexShrink:0 },
   footLeft: { display:'flex', gap:8 },
   footRight: { display:'flex', gap:8, alignItems:'center' },
   btn: { padding:'5px 14px', borderRadius:4, cursor:'pointer', fontSize:11, border:'none' },
-  btnPrimary: { background:'#3a3aaa', color:'#fff' },
-  btnSecondary: { background:'#1e1e3a', border:'1px solid #3a3a60', color:'#aaa' },
-  btnDanger: { background:'#3a1a1a', border:'1px solid #5a2a2a', color:'#cc7777' },
-  btnActivate: { background:'#1a3a1a', border:'1px solid #2a5a2a', color:'#88cc88' },
-  statusMsg: { fontSize:10, color:'#6688aa', marginRight:8 },
-  dirtyDot: { width:6, height:6, borderRadius:'50%', background:'#aaaa44', flexShrink:0 },
+  btnPrimary: { background:tBack('#3a3aaa'), color:tText('#fff') },
+  btnSecondary: { background:tBack('#1e1e3a'), border:`1px solid ${tLine('#3a3a60')}`, color:tText('#aaa') },
+  btnDanger: { background:tBack('#3a1a1a'), border:`1px solid ${tLine('#5a2a2a')}`, color:tText('#cc7777') },
+  btnActivate: { background:tBack('#1a3a1a'), border:`1px solid ${tLine('#2a5a2a')}`, color:tText('#88cc88') },
+  statusMsg: { fontSize:10, color:tText('#6688aa'), marginRight:8 },
+  dirtyDot: { width:6, height:6, borderRadius:'50%', background:tBack('#aaaa44'), flexShrink:0 },
 };
 
 function SettingField({ spec, value, onChange }) {
@@ -300,7 +301,7 @@ export default function MachineProfilesModal({ onClose }) {
                 </div>
               ))}
               {machineProfiles.length === 0 && (
-                <div style={{ padding:16, color:'#444466', fontSize:11 }}>No profiles yet</div>
+                <div style={{ padding:16, color:tText('#444466'), fontSize:11 }}>No profiles yet</div>
               )}
             </div>
           </div>
@@ -376,7 +377,7 @@ export default function MachineProfilesModal({ onClose }) {
                 {tools.length > 0 && (
                   <>
                     <div style={S.section}>Tool Number Assignments</div>
-                    <div style={{ fontSize:10, color:'#555577', marginBottom:8 }}>
+                    <div style={{ fontSize:10, color:tText('#555577'), marginBottom:8 }}>
                       Override the default tool number for each tool on this specific machine.
                     </div>
                     <table style={S.tnTable}>
@@ -396,8 +397,8 @@ export default function MachineProfilesModal({ onClose }) {
                           return (
                             <tr key={tool.id}>
                               <td style={S.tnTd}>{tool.name}</td>
-                              <td style={{ ...S.tnTd, color:'#555577' }}>{tool.type}</td>
-                              <td style={{ ...S.tnTd, color:'#445566' }}>T{defNum}</td>
+                              <td style={{ ...S.tnTd, color:tText('#555577') }}>{tool.type}</td>
+                              <td style={{ ...S.tnTd, color:tText('#445566') }}>T{defNum}</td>
                               <td style={S.tnTd}>
                                 <input
                                   type="number" style={S.tnInput}
@@ -431,7 +432,7 @@ export default function MachineProfilesModal({ onClose }) {
                       </button>
                     )}
                     {isActive && (
-                      <span style={{ fontSize:10, color:'#88cc88', padding:'5px 0' }}>✓ Active profile</span>
+                      <span style={{ fontSize:10, color:tText('#88cc88'), padding:'5px 0' }}>✓ Active profile</span>
                     )}
                   </>
                 )}

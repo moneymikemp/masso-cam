@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { POST_PROCESSORS, PLASMA_PP_LIST } from '../../gcode/postProcessors';
 import { loadPlasmaMachine, savePlasmaMachine } from '../../plasma/plasmaMaterials';
+import { tBack, tLine, tText, tShade } from '../../theme';
 
 // Plasma machine setup (PLASMA screen → ⚙ Machine): which plasma post the
 // 💾 Plasma G-code button uses, and that post's settings. Settings are kept
@@ -10,19 +11,19 @@ import { loadPlasmaMachine, savePlasmaMachine } from '../../plasma/plasmaMateria
 const MM = 25.4;
 
 const S = {
-  overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  box: { background: '#1a1a38', border: '1px solid #3a3a70', borderRadius: 8, padding: '18px 22px', width: 620, maxWidth: '94vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', color: '#ccc', fontFamily: 'system-ui,sans-serif' },
-  title: { fontSize: 15, fontWeight: 700, color: '#ffbb66', marginBottom: 12 },
+  overlay: { position: 'fixed', inset: 0, background: tShade('rgba(0,0,0,0.7)'), zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  box: { background: tBack('#1a1a38'), border: `1px solid ${tLine('#3a3a70')}`, borderRadius: 8, padding: '18px 22px', width: 620, maxWidth: '94vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column', color: tText('#ccc'), fontFamily: 'system-ui,sans-serif' },
+  title: { fontSize: 15, fontWeight: 700, color: tText('#ffbb66'), marginBottom: 12 },
   body: { overflowY: 'auto', minHeight: 0 },
   grid: { display: 'grid', gridTemplateColumns: '180px 1fr', gap: '8px 12px', alignItems: 'center' },
-  label: { fontSize: 11, color: '#8888aa', textAlign: 'right' },
-  input: { background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 4, padding: '4px 8px', fontSize: 12, boxSizing: 'border-box' },
-  note: { fontSize: 10, color: '#666688', marginLeft: 6 },
-  desc: { fontSize: 11, color: '#666688', margin: '4px 0 12px' },
+  label: { fontSize: 11, color: tText('#8888aa'), textAlign: 'right' },
+  input: { background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 4, padding: '4px 8px', fontSize: 12, boxSizing: 'border-box' },
+  note: { fontSize: 10, color: tText('#666688'), marginLeft: 6 },
+  desc: { fontSize: 11, color: tText('#666688'), margin: '4px 0 12px' },
   btnRow: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 },
   btn: { padding: '6px 16px', borderRadius: 4, cursor: 'pointer', fontSize: 12, border: 'none' },
-  primary: { background: '#aa6a2a', color: '#fff' },
-  secondary: { background: '#2a2a4a', color: '#aaa', border: '1px solid #3a3a60' },
+  primary: { background: tBack('#aa6a2a'), color: tText('#fff') },
+  secondary: { background: tBack('#2a2a4a'), color: tText('#aaa'), border: `1px solid ${tLine('#3a3a60')}` },
 };
 
 function Field({ spec, value, onChange, isInch }) {

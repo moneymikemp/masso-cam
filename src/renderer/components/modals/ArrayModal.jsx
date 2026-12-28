@@ -1,23 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { v4 as uuid } from 'uuid';
 import { translateEntity, rotateEntityAround, selectionBoundingBox } from '../../cam/offsetEngine';
+import { tBack, tLine, tText, tShade } from '../../theme';
 
 const MM_PER_INCH = 25.4;
 
 const S = {
-  overlay: { position:'fixed', inset:0, background:'rgba(0,0,0,0.7)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
-  box: { background:'#1a1a38', border:'1px solid #3a3a70', borderRadius:8, padding:'20px 24px', minWidth:380, color:'#ccc', fontFamily:'system-ui,sans-serif' },
-  title: { fontSize:14, fontWeight:700, color:'#aaaaff', marginBottom:12 },
-  tabs: { display:'flex', gap:2, marginBottom:14, borderBottom:'1px solid #2a2a50' },
-  tab: active => ({ padding:'5px 14px', fontSize:11, cursor:'pointer', color: active ? '#aaaaff' : '#555577', background: active ? '#1a1a38' : 'transparent', borderBottom: active ? '2px solid #5555cc' : '2px solid transparent', fontWeight: active ? 600 : 400 }),
+  overlay: { position:'fixed', inset:0, background:tShade('rgba(0,0,0,0.7)'), zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
+  box: { background:tBack('#1a1a38'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:8, padding:'20px 24px', minWidth:380, color:tText('#ccc'), fontFamily:'system-ui,sans-serif' },
+  title: { fontSize:14, fontWeight:700, color:tText('#aaaaff'), marginBottom:12 },
+  tabs: { display:'flex', gap:2, marginBottom:14, borderBottom:`1px solid ${tLine('#2a2a50')}` },
+  tab: active => ({ padding:'5px 14px', fontSize:11, cursor:'pointer', color: active ? tText('#aaaaff') : tText('#555577'), background: active ? tBack('#1a1a38') : 'transparent', borderBottom: active ? `2px solid ${tLine('#5555cc')}` : '2px solid transparent', fontWeight: active ? 600 : 400 }),
   grid: { display:'grid', gridTemplateColumns:'120px 1fr', gap:'6px 10px', alignItems:'center', marginBottom:10 },
-  label: { fontSize:11, color:'#8888aa', textAlign:'right' },
-  input: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:4, padding:'4px 8px', fontSize:12, width:'100%', boxSizing:'border-box' },
-  preview: { fontSize:10, color:'#555588', background:'#0d0d22', border:'1px solid #1a1a40', borderRadius:4, padding:'6px 10px', marginBottom:10 },
+  label: { fontSize:11, color:tText('#8888aa'), textAlign:'right' },
+  input: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:4, padding:'4px 8px', fontSize:12, width:'100%', boxSizing:'border-box' },
+  preview: { fontSize:10, color:tText('#555588'), background:tBack('#0d0d22'), border:`1px solid ${tLine('#1a1a40')}`, borderRadius:4, padding:'6px 10px', marginBottom:10 },
   btnRow: { display:'flex', justifyContent:'flex-end', gap:8, marginTop:14 },
   btn: { padding:'6px 16px', borderRadius:4, cursor:'pointer', fontSize:12, border:'none' },
-  btnPrimary: { background:'#3a3aaa', color:'#fff' },
-  btnSecondary: { background:'#2a2a4a', color:'#aaa', border:'1px solid #3a3a60' },
+  btnPrimary: { background:tBack('#3a3aaa'), color:tText('#fff') },
+  btnSecondary: { background:tBack('#2a2a4a'), color:tText('#aaa'), border:`1px solid ${tLine('#3a3a60')}` },
 };
 
 export default function ArrayModal({ selectedEntityIds, entities, isInch, onClose, dispatch }) {
@@ -131,7 +132,7 @@ export default function ArrayModal({ selectedEntityIds, entities, isInch, onClos
         )}
 
         <div style={S.preview}>
-          Will create <strong style={{ color: '#aaaaff' }}>{previewCount}</strong> new {previewCount === 1 ? 'entity' : 'entities'} (original{sel.length > 1 ? 's' : ''} kept in place).
+          Will create <strong style={{ color: tText('#aaaaff') }}>{previewCount}</strong> new {previewCount === 1 ? 'entity' : 'entities'} (original{sel.length > 1 ? 's' : ''} kept in place).
           {tab === 'circular' && count >= 2 && <span>  Angular step: {(360/count).toFixed(1)}°</span>}
         </div>
 

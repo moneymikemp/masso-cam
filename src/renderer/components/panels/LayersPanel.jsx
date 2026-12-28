@@ -1,16 +1,17 @@
 import React from 'react';
 import { useApp } from '../../store/AppContext';
+import { tBack, tLine, tText } from '../../theme';
 
 const S = {
-  panel: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: '#13132a', color: '#ccc', overflow: 'hidden' },
-  header: { padding: '8px 10px', borderBottom: '1px solid #2a2a50', fontSize: 12, fontWeight: 600, color: '#8888bb', textTransform: 'uppercase', letterSpacing: 1 },
+  panel: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: tBack('#13132a'), color: tText('#ccc'), overflow: 'hidden' },
+  header: { padding: '8px 10px', borderBottom: `1px solid ${tLine('#2a2a50')}`, fontSize: 12, fontWeight: 600, color: tText('#8888bb'), textTransform: 'uppercase', letterSpacing: 1 },
   list: { flex: 1, overflow: 'auto' },
   row: { padding: '5px 8px', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' },
-  swatch: (color) => ({ width: 12, height: 12, borderRadius: 2, background: color, flexShrink: 0, border: '1px solid rgba(255,255,255,0.2)' }),
-  name: { flex: 1, fontSize: 11, color: '#ccccdd' },
-  count: { fontSize: 10, color: '#555577' },
-  eyeBtn: { background: 'none', border: 'none', cursor: 'pointer', color: '#666688', fontSize: 12, padding: '1px 2px' },
-  empty: { padding: 16, color: '#444466', fontSize: 11, textAlign: 'center' },
+  swatch: (color) => ({ width: 12, height: 12, borderRadius: 2, background: color, flexShrink: 0, border: `1px solid ${tLine('rgba(255,255,255,0.2)')}` }),
+  name: { flex: 1, fontSize: 11, color: tText('#ccccdd') },
+  count: { fontSize: 10, color: tText('#555577') },
+  eyeBtn: { background: 'none', border: 'none', cursor: 'pointer', color: tText('#666688'), fontSize: 12, padding: '1px 2px' },
+  empty: { padding: 16, color: tText('#444466'), fontSize: 11, textAlign: 'center' },
 };
 
 export default function LayersPanel() {
@@ -47,7 +48,7 @@ export default function LayersPanel() {
         ))}
       </div>
       {layerList.length > 0 && (
-        <div style={{ padding: '6px 10px', borderTop: '1px solid #2a2a50', fontSize: 10, color: '#555577' }}>
+        <div style={{ padding: '6px 10px', borderTop: `1px solid ${tLine('#2a2a50')}`, fontSize: 10, color: tText('#555577') }}>
           Click layer name to select all entities
         </div>
       )}

@@ -18,19 +18,21 @@ const LIGHT = `
 
 const topVert = `
   uniform sampler2D uDepth; uniform vec2 uCells; uniform float uThick, uBottom;
-  attribute float low; varying float vD; varying vec2 vUv;
+  attribute float low; varying float vD; varying vec2 vUv, vAt;
   void main() {
-    vUv = uv;
+    vUv = uv; vAt = position.xz;
     float d = min(texture2D(uDepth, uv).r, uThick);
     vD = d;
     float down = max(d, low * uThick);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x, position.y - (uBottom > 0.5 ? uThick : down), position.z, 1.0);
   }`;
 const topFrag = `
-  uniform sampler2D uDepth, uHit; uniform vec2 uCells; uniform float uRes, uThick, uDeep, uBottom, uSide;
-  varying float vD; varying vec2 vUv;
+  uniform sampler2D uDepth, uHit; uniform vec2 uCells; uniform float uRes, uThick, uDeep, uBottom, uSide, uFine;
+  varying float vD; varying vec2 vUv, vAt; uniform vec4 uGap;
   ${LIGHT}
   void main() {
+    // A finer piece stands in here (sharpWood.js).
+    if (uBottom < 0.5 && uSide < 0.5 && vAt.x > uGap.x && vAt.y > uGap.y && vAt.x < uGap.z && vAt.y < uGap.w) discard;
     float here = texture2D(uDepth, vUv).r;
     if ((uBottom > 0.5 ? here : vD) >= uThick - 0.01) discard;
     if (uSide > 0.5) { gl_FragColor = vec4(vec3(0.62, 0.49, 0.33), 1.0); return; }
@@ -38,15 +40,20 @@ const topFrag = `
     vec2 s = 1.0 / uCells;
     // Slope over a few cells each way, so walls don't pick up the grid's stairs.
     float gx = 0.0, gy = 0.0;
+    // The finer piece has small enough cells to look at the nearest ones only.
+    int n = uFine > 0.5 ? 1 : 2;
     for (int k = -2; k <= 2; k++) {
+      if (k < -n || k > n) continue;
       float o = float(k);
       for (int m = 1; m <= 2; m++) {
+        if (m > n) break;
         float r = float(m);
         gx += texture2D(uDepth, vUv + vec2(-r, o) * s).r - texture2D(uDepth, vUv + vec2(r, o) * s).r;
         gy += texture2D(uDepth, vUv + vec2(o, -r) * s).r - texture2D(uDepth, vUv + vec2(o, r) * s).r;
       }
     }
-    gx /= 15.0; gy /= 15.0;
+    float sum = uFine > 0.5 ? 3.0 : 15.0;
+    gx /= sum; gy /= sum;
     vec3 c = shade(vec3(-gx / (2.0 * uRes), -gy / (2.0 * uRes), 1.0), vD);
     if (texture2D(uHit, vUv).r > 0.0) c = vec3(1.0, 0.18, 0.14);
     gl_FragColor = vec4(c, 1.0);
@@ -68,6 +75,41 @@ function cutArea(passes, topZ, board) {
   if (!board) return { x0: x0 - 5, y0: y0 - 5, x1: x1 + 5, y1: y1 + 5 };
   const a = { x0: Math.max(x0, board.x0), y0: Math.max(y0, board.y0), x1: Math.min(x1, board.x1), y1: Math.min(y1, board.y1) };
   return a.x1 - a.x0 > 0.5 && a.y1 - a.y0 > 0.5 ? a : null;
+}
+
+/** Just the cut surface over a rectangle, for a closer look: { mesh, sim, refresh, dispose } */
+export function woodPiece(area, res, { topZ, board, thick, deep }) {
+  const W = Math.max(2, Math.floor((area.x1 - area.x0) / res) + 1), H = Math.max(2, Math.floor((area.y1 - area.y0) / res) + 1), n = W * H;
+  const sim = createSim({ x0: area.x0, y0: area.y0, res, W, H }, topZ, board);
+  const texture = (data, type) => { const t = new THREE.DataTexture(data, W, H, THREE.RedFormat, type); t.unpackAlignment = type === THREE.FloatType ? 4 : 1; return t; };
+  const depthTex = texture(sim.depth, THREE.FloatType), hitTex = texture(sim.hit, THREE.UnsignedByteType);
+  const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), idx = new Uint32Array((W - 1) * (H - 1) * 6);
+  for (let j = 0, q = 0; j < H; j++) for (let i = 0; i < W; i++, q++) {
+    pos[q * 3] = area.x0 + i * res; pos[q * 3 + 1] = topZ; pos[q * 3 + 2] = -(area.y0 + j * res);
+    uv[q * 2] = (i + 0.5) / W; uv[q * 2 + 1] = (j + 0.5) / H;
+  }
+  for (let j = 0, k = 0; j < H - 1; j++) for (let i = 0; i < W - 1; i++) {
+    const a = j * W + i, c = a + W;
+    idx[k++] = a; idx[k++] = a + 1; idx[k++] = c; idx[k++] = a + 1; idx[k++] = c + 1; idx[k++] = c;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('low', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    vertexShader: topVert, fragmentShader: topFrag, side: THREE.DoubleSide,
+    uniforms: {
+      uDepth: { value: depthTex }, uHit: { value: hitTex }, uCells: { value: new THREE.Vector2(W, H) }, uRes: { value: res },
+      uThick: { value: thick }, uDeep: { value: deep }, uBottom: { value: 0 }, uSide: { value: 0 }, uFine: { value: 1 }, uGap: { value: new THREE.Vector4(0, 0, 0, 0) },
+    },
+  }));
+  mesh.frustumCulled = false;
+  return {
+    mesh, sim,
+    refresh() { depthTex.needsUpdate = true; hitTex.needsUpdate = true; },
+    dispose() { g.dispose(); mesh.material.dispose(); depthTex.dispose(); hitTex.dispose(); },
+  };
 }
 
 /** board: { x0, y0, x1, y1 } or null. Returns { group, sim, bounds, refresh, dispose } or null. */
@@ -94,9 +136,11 @@ export function buildWood(passes, topZ, board, thickness) {
   const refresh = () => { depthTex.needsUpdate = true; hitTex.needsUpdate = true; };
   refresh();
 
+  const gap = { value: new THREE.Vector4(0, 0, 0, 0) };
   const material = (bottom, side) => new THREE.ShaderMaterial({
     vertexShader: topVert, fragmentShader: topFrag, side: THREE.DoubleSide,
     uniforms: {
+      uGap: gap, uFine: { value: 0 },
       uDepth: { value: depthTex }, uHit: { value: hitTex }, uCells: { value: new THREE.Vector2(W, H) }, uRes: { value: res },
       uThick: { value: thick }, uDeep: { value: Math.min(deep, thick) }, uBottom: { value: bottom ? 1 : 0 }, uSide: { value: side ? 1 : 0 },
     },
@@ -175,9 +219,10 @@ export function buildWood(passes, topZ, board, thickness) {
   block(area.x0, Y1 - (Y1 < outer.y1 - 0.01 ? res : 0), X1, outer.y1);
 
   return {
-    group, sim, refresh,
+    group, sim, refresh, gap, area, res, topZ, board, thick, deep: Math.min(deep, thick),
     bounds: { minX: outer.x0, maxX: outer.x1, minY: outer.y0, maxY: outer.y1, minZ: topZ - thick, maxZ: topZ },
     dispose() {
+      this.piece?.dispose(); this.next?.piece.dispose();
       group.traverse(o => { o.geometry?.dispose(); [].concat(o.material || []).forEach(m => m.dispose()); });
       depthTex.dispose(); hitTex.dispose();
     },

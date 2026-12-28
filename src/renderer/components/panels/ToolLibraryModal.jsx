@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useApp, appUnits } from '../../store/AppContext';
+import { tBack, tLine, tText, tShade } from '../../theme';
 
 const MM_PER_INCH = 25.4;
 const TOOL_TYPES   = ['flat','ball','tapered','upcut','downcut','compression','diamond'];
@@ -254,66 +255,66 @@ function convertVCarve(rows) {
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 const S = {
-  overlay:  { position:'fixed', inset:0, background:'rgba(0,0,0,0.75)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
-  modal:    { position:'relative', background:'#13132a', border:'1px solid #3a3a70', borderRadius:8, display:'flex', flexDirection:'column', width:'min(95vw,1140px)', height:'min(90vh,760px)', color:'#ccc', fontFamily:'system-ui,sans-serif', overflow:'hidden', boxShadow:'0 8px 40px rgba(0,0,0,0.6)' },
-  header:   { display:'flex', alignItems:'center', gap:8, padding:'10px 16px', borderBottom:'1px solid #2a2a50', flexShrink:0, background:'#1a1a38' },
-  title:    { fontSize:14, fontWeight:700, color:'#aaaaff', flex:1 },
-  iconBtn:  { background:'none', border:'1px solid #2a2a50', color:'#8888aa', borderRadius:3, padding:'3px 10px', cursor:'pointer', fontSize:11 },
+  overlay:  { position:'fixed', inset:0, background:tShade('rgba(0,0,0,0.75)'), zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
+  modal:    { position:'relative', background:tBack('#13132a'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:8, display:'flex', flexDirection:'column', width:'min(95vw,1140px)', height:'min(90vh,760px)', color:tText('#ccc'), fontFamily:'system-ui,sans-serif', overflow:'hidden', boxShadow:'0 8px 40px rgba(0,0,0,0.6)' },
+  header:   { display:'flex', alignItems:'center', gap:8, padding:'10px 16px', borderBottom:`1px solid ${tLine('#2a2a50')}`, flexShrink:0, background:tBack('#1a1a38') },
+  title:    { fontSize:14, fontWeight:700, color:tText('#aaaaff'), flex:1 },
+  iconBtn:  { background:'none', border:`1px solid ${tLine('#2a2a50')}`, color:tText('#8888aa'), borderRadius:3, padding:'3px 10px', cursor:'pointer', fontSize:11 },
   body:     { display:'flex', flex:1, overflow:'hidden' },
 
   // Left panel
-  left:     { width:240, flexShrink:0, display:'flex', flexDirection:'column', borderRight:'1px solid #2a2a50', background:'#0f0f22' },
-  searchWrap:{ padding:'8px', borderBottom:'1px solid #1a1a38' },
-  search:   { width:'100%', background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:4, padding:'4px 8px', fontSize:11, boxSizing:'border-box' },
+  left:     { width:240, flexShrink:0, display:'flex', flexDirection:'column', borderRight:`1px solid ${tLine('#2a2a50')}`, background:tBack('#0f0f22') },
+  searchWrap:{ padding:'8px', borderBottom:`1px solid ${tLine('#1a1a38')}` },
+  search:   { width:'100%', background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:4, padding:'4px 8px', fontSize:11, boxSizing:'border-box' },
   listBody: { flex:1, overflow:'auto' },
-  catHdr:   { display:'flex', alignItems:'center', gap:4, padding:'5px 8px 3px', fontSize:9, color:'#5555aa', textTransform:'uppercase', letterSpacing:1, cursor:'pointer', userSelect:'none', borderBottom:'1px solid #1a1a38' },
-  toolRow:  (sel) => ({ display:'flex', alignItems:'center', gap:5, padding:'5px 10px', cursor:'pointer', background: sel ? '#22224a' : 'transparent', borderLeft:`3px solid ${sel ? '#5555cc' : 'transparent'}` }),
-  toolName: { flex:1, fontSize:11, color:'#ccccdd', overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis' },
-  toolDia:  { fontSize:10, color:'#555577', flexShrink:0 },
-  addBtn:   { margin:'8px', padding:'5px', background:'#1a1a3a', border:'1px solid #2a2a50', color:'#6666cc', borderRadius:4, cursor:'pointer', fontSize:11, textAlign:'center' },
+  catHdr:   { display:'flex', alignItems:'center', gap:4, padding:'5px 8px 3px', fontSize:9, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1, cursor:'pointer', userSelect:'none', borderBottom:`1px solid ${tLine('#1a1a38')}` },
+  toolRow:  (sel) => ({ display:'flex', alignItems:'center', gap:5, padding:'5px 10px', cursor:'pointer', background: sel ? tBack('#22224a') : 'transparent', borderLeft:`3px solid ${sel ? tLine('#5555cc') : 'transparent'}` }),
+  toolName: { flex:1, fontSize:11, color:tText('#ccccdd'), overflow:'hidden', whiteSpace:'nowrap', textOverflow:'ellipsis' },
+  toolDia:  { fontSize:10, color:tText('#555577'), flexShrink:0 },
+  addBtn:   { margin:'8px', padding:'5px', background:tBack('#1a1a3a'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#6666cc'), borderRadius:4, cursor:'pointer', fontSize:11, textAlign:'center' },
 
   // Right panel
   right:    { flex:1, display:'flex', flexDirection:'column', overflow:'hidden' },
-  empty:    { flex:1, display:'flex', alignItems:'center', justifyContent:'center', color:'#333355', fontSize:13 },
+  empty:    { flex:1, display:'flex', alignItems:'center', justifyContent:'center', color:tText('#333355'), fontSize:13 },
   formWrap: { flex:1, overflow:'auto', padding:'12px 16px' },
-  section:  { fontSize:9, color:'#5555aa', textTransform:'uppercase', letterSpacing:1, marginTop:14, marginBottom:6, borderBottom:'1px solid #1a1a38', paddingBottom:3 },
+  section:  { fontSize:9, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1, marginTop:14, marginBottom:6, borderBottom:`1px solid ${tLine('#1a1a38')}`, paddingBottom:3 },
   grid:     { display:'grid', gridTemplateColumns:'120px 1fr', gap:'6px 10px', alignItems:'center' },
-  label:    { fontSize:10, color:'#8888aa', textAlign:'right' },
-  input:    { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 7px', fontSize:11, width:'100%', boxSizing:'border-box' },
-  select:   { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 5px', fontSize:11, width:'100%' },
-  textarea: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 7px', fontSize:11, width:'100%', resize:'vertical', minHeight:36, boxSizing:'border-box', fontFamily:'inherit' },
+  label:    { fontSize:10, color:tText('#8888aa'), textAlign:'right' },
+  input:    { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 7px', fontSize:11, width:'100%', boxSizing:'border-box' },
+  select:   { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 5px', fontSize:11, width:'100%' },
+  textarea: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 7px', fontSize:11, width:'100%', resize:'vertical', minHeight:36, boxSizing:'border-box', fontFamily:'inherit' },
   inlineRow:{ display:'flex', alignItems:'center', gap:6 },
-  unitTag:  { fontSize:10, color:'#555577', flexShrink:0 },
+  unitTag:  { fontSize:10, color:tText('#555577'), flexShrink:0 },
 
   // Feeds table
   feedsWrap:{ overflowX:'auto', marginTop:4 },
   feedTable:{ width:'100%', borderCollapse:'collapse', fontSize:10 },
-  thCell:   { padding:'4px 6px', color:'#555577', textAlign:'left', borderBottom:'1px solid #1a1a38', whiteSpace:'nowrap' },
+  thCell:   { padding:'4px 6px', color:tText('#555577'), textAlign:'left', borderBottom:`1px solid ${tLine('#1a1a38')}`, whiteSpace:'nowrap' },
   tdCell:   { padding:'2px 4px', verticalAlign:'middle' },
-  feedInput:{ background:'#0d0d1e', border:'1px solid #1a1a38', color:'#aaaacc', borderRadius:2, padding:'2px 4px', fontSize:10, width:'100%', boxSizing:'border-box' },
-  feedSelect:{ background:'#0d0d1e', border:'1px solid #1a1a38', color:'#aaaacc', borderRadius:2, padding:'2px 3px', fontSize:10, width:'100%' },
-  addFeedBtn:{ marginTop:4, background:'none', border:'1px solid #2a2a50', color:'#5555aa', borderRadius:3, padding:'3px 10px', cursor:'pointer', fontSize:10 },
-  delFeedBtn:{ background:'none', border:'none', color:'#884444', cursor:'pointer', fontSize:12, padding:'0 4px' },
+  feedInput:{ background:tBack('#0d0d1e'), border:`1px solid ${tLine('#1a1a38')}`, color:tText('#aaaacc'), borderRadius:2, padding:'2px 4px', fontSize:10, width:'100%', boxSizing:'border-box' },
+  feedSelect:{ background:tBack('#0d0d1e'), border:`1px solid ${tLine('#1a1a38')}`, color:tText('#aaaacc'), borderRadius:2, padding:'2px 3px', fontSize:10, width:'100%' },
+  addFeedBtn:{ marginTop:4, background:'none', border:`1px solid ${tLine('#2a2a50')}`, color:tText('#5555aa'), borderRadius:3, padding:'3px 10px', cursor:'pointer', fontSize:10 },
+  delFeedBtn:{ background:'none', border:'none', color:tText('#884444'), cursor:'pointer', fontSize:12, padding:'0 4px' },
 
   // Import confirmation overlay
-  confirmBg:  { position:'absolute', inset:0, background:'rgba(0,0,0,0.72)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:20, borderRadius:8 },
-  confirmBox: { background:'#1a1a3a', border:'1px solid #3a3a70', borderRadius:10, padding:'22px 28px', maxWidth:460, width:'90%', boxShadow:'0 8px 32px rgba(0,0,0,0.7)' },
-  confirmTitle: { fontSize:14, fontWeight:700, color:'#aaaaff', marginBottom:6 },
-  confirmSub:   { fontSize:11, color:'#8888aa', marginBottom:18, lineHeight:1.5 },
+  confirmBg:  { position:'absolute', inset:0, background:tShade('rgba(0,0,0,0.72)'), display:'flex', alignItems:'center', justifyContent:'center', zIndex:20, borderRadius:8 },
+  confirmBox: { background:tBack('#1a1a3a'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:10, padding:'22px 28px', maxWidth:460, width:'90%', boxShadow:'0 8px 32px rgba(0,0,0,0.7)' },
+  confirmTitle: { fontSize:14, fontWeight:700, color:tText('#aaaaff'), marginBottom:6 },
+  confirmSub:   { fontSize:11, color:tText('#8888aa'), marginBottom:18, lineHeight:1.5 },
   confirmModes: { display:'flex', flexDirection:'column', gap:10, marginBottom:16 },
   modeBtn: (col) => ({ display:'flex', flexDirection:'column', alignItems:'flex-start', padding:'10px 14px', borderRadius:6, cursor:'pointer', border:`1px solid ${col}40`, background:`${col}12`, textAlign:'left' }),
-  modeBtnLabel: (col) => ({ fontSize:12, fontWeight:600, color:col, marginBottom:2 }),
-  modeBtnDesc:  { fontSize:10, color:'#666688', lineHeight:1.4 },
-  confirmCancel: { background:'none', border:'1px solid #333355', color:'#666688', borderRadius:4, padding:'6px 16px', cursor:'pointer', fontSize:11, width:'100%' },
+  modeBtnLabel: (col) => ({ fontSize:12, fontWeight:600, color:tText(col), marginBottom:2 }),
+  modeBtnDesc:  { fontSize:10, color:tText('#666688'), lineHeight:1.4 },
+  confirmCancel: { background:'none', border:`1px solid ${tLine('#333355')}`, color:tText('#666688'), borderRadius:4, padding:'6px 16px', cursor:'pointer', fontSize:11, width:'100%' },
 
   // Footer
-  footer:   { display:'flex', alignItems:'center', gap:8, padding:'10px 16px', borderTop:'1px solid #2a2a50', flexShrink:0, background:'#1a1a38' },
-  saveMsg:  { fontSize:10, color:'#44cc88', flex:1 },
-  errMsg:   { fontSize:10, color:'#ff8888', flex:1 },
+  footer:   { display:'flex', alignItems:'center', gap:8, padding:'10px 16px', borderTop:`1px solid ${tLine('#2a2a50')}`, flexShrink:0, background:tBack('#1a1a38') },
+  saveMsg:  { fontSize:10, color:tText('#44cc88'), flex:1 },
+  errMsg:   { fontSize:10, color:tText('#ff8888'), flex:1 },
   btn:      { padding:'5px 14px', borderRadius:4, cursor:'pointer', fontSize:11, border:'none' },
-  btnPrim:  { background:'#3a3aaa', color:'#fff' },
-  btnSec:   { background:'#2a2a4a', color:'#aaa', border:'1px solid #3a3a60' },
-  btnDang:  { background:'#4a1a1a', color:'#ff8888', border:'1px solid #6a2a2a' },
+  btnPrim:  { background:tBack('#3a3aaa'), color:tText('#fff') },
+  btnSec:   { background:tBack('#2a2a4a'), color:tText('#aaa'), border:`1px solid ${tLine('#3a3a60')}` },
+  btnDang:  { background:tBack('#4a1a1a'), color:tText('#ff8888'), border:`1px solid ${tLine('#6a2a2a')}` },
 };
 
 function fmtDia(t, isInch) {
@@ -576,7 +577,7 @@ export default function ToolLibraryModal({ onClose }) {
             <div style={S.confirmBox}>
               <div style={S.confirmTitle}>Import {pendingImport.count} tool{pendingImport.count !== 1 ? 's' : ''}</div>
               <div style={S.confirmSub}>
-                Source: <strong style={{ color:'#aaaaee' }}>{pendingImport.label}</strong><br/>
+                Source: <strong style={{ color:tText('#aaaaee') }}>{pendingImport.label}</strong><br/>
                 Choose how to add these tools to your library:
               </div>
               <div style={S.confirmModes}>
@@ -644,7 +645,7 @@ export default function ToolLibraryModal({ onClose }) {
                 );
               })}
               {filtered.length === 0 && (
-                <div style={{ padding:20, textAlign:'center', color:'#333355', fontSize:11 }}>No tools found</div>
+                <div style={{ padding:20, textAlign:'center', color:tText('#333355'), fontSize:11 }}>No tools found</div>
               )}
             </div>
             <button style={S.addBtn} onClick={handleAddTool}>+ New Tool</button>
@@ -769,7 +770,7 @@ export default function ToolLibraryModal({ onClose }) {
                     </button>
                   </div>
                   {editTool.feeds.length === 0 ? (
-                    <div style={{ padding:'8px 0', fontSize:10, color:'#333355' }}>No feed profiles yet — click + Add Material.</div>
+                    <div style={{ padding:'8px 0', fontSize:10, color:tText('#333355') }}>No feed profiles yet — click + Add Material.</div>
                   ) : (
                     <div style={S.feedsWrap}>
                       <table style={S.feedTable}>
@@ -782,7 +783,7 @@ export default function ToolLibraryModal({ onClose }) {
                         </thead>
                         <tbody>
                           {editTool.feeds.map((f, i) => (
-                            <tr key={i} style={{ background: i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.02)' }}>
+                            <tr key={i} style={{ background: i % 2 === 0 ? 'transparent' : tBack('rgba(255,255,255,0.02)') }}>
                               <td style={S.tdCell}>
                                 <select style={{ ...S.feedSelect, minWidth:90 }}
                                   value={f.material}

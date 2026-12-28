@@ -9,6 +9,7 @@ import { nestSheets, nestConflicts, bumpDistance } from '../../plasma/nesting';
 import { placeEntity, placePoint } from '../../plasma/placement';
 import { loadPlasmaMaterials, findThickness, paramsFromThickness } from '../../plasma/plasmaMaterials';
 import { getDefaultParams } from '../../store/AppContext';
+import { tBack, tLine, tText, tShade } from '../../theme';
 
 // Nest (PLASMA screen → ▦ Nest), a part list like ProNest's Edit Part List.
 // Parts come from DXF/SVG files or from the drawing (one file or drawing can
@@ -28,28 +29,28 @@ const PREFS_KEY = 'dmdcam.partlist';
 const SHEET_GAP = 2 * MM; // between sheets in the drawing
 
 const S = {
-  overlay: { position:'fixed', inset:0, background:'rgba(0,0,0,0.7)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
-  box: { background:'#1a1a38', border:'1px solid #3a3a70', borderRadius:8, padding:'16px 20px', width:'98vw', height:'95vh', display:'flex', flexDirection:'column', color:'#ccc', fontFamily:'system-ui,sans-serif' },
-  title: { fontSize:15, fontWeight:700, color:'#ffbb66', marginBottom:10, display:'flex', alignItems:'center', gap:10 },
+  overlay: { position:'fixed', inset:0, background:tShade('rgba(0,0,0,0.7)'), zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
+  box: { background:tBack('#1a1a38'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:8, padding:'16px 20px', width:'98vw', height:'95vh', display:'flex', flexDirection:'column', color:tText('#ccc'), fontFamily:'system-ui,sans-serif' },
+  title: { fontSize:15, fontWeight:700, color:tText('#ffbb66'), marginBottom:10, display:'flex', alignItems:'center', gap:10 },
   bar: { display:'flex', gap:8, alignItems:'center', marginBottom:8 },
-  tableWrap: { flex:1, minHeight:120, overflowY:'auto', background:'#0d0d20', border:'1px solid #2a2a50', borderRadius:4 },
-  th: { position:'sticky', top:0, background:'#14142c', fontSize:10, color:'#8888aa', textAlign:'left', padding:'5px 6px', fontWeight:600, borderBottom:'1px solid #2a2a50' },
-  td: { padding:'3px 6px', fontSize:12, borderBottom:'1px solid #1c1c3a', verticalAlign:'middle' },
-  input: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 6px', fontSize:12, boxSizing:'border-box' },
+  tableWrap: { flex:1, minHeight:120, overflowY:'auto', background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, borderRadius:4 },
+  th: { position:'sticky', top:0, background:tBack('#14142c'), fontSize:10, color:tText('#8888aa'), textAlign:'left', padding:'5px 6px', fontWeight:600, borderBottom:`1px solid ${tLine('#2a2a50')}` },
+  td: { padding:'3px 6px', fontSize:12, borderBottom:`1px solid ${tLine('#1c1c3a')}`, verticalAlign:'middle' },
+  input: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 6px', fontSize:12, boxSizing:'border-box' },
   lower: { flex:1, minHeight:0, display:'flex', gap:14 },
   side: { width:330, flexShrink:0, overflowY:'auto' },
-  section: { fontSize:10, fontWeight:700, color:'#8888aa', textTransform:'uppercase', letterSpacing:0.5, margin:'8px 0 6px' },
+  section: { fontSize:10, fontWeight:700, color:tText('#8888aa'), textTransform:'uppercase', letterSpacing:0.5, margin:'8px 0 6px' },
   grid: { display:'grid', gridTemplateColumns:'130px 1fr', gap:'6px 10px', alignItems:'center' },
-  label: { fontSize:11, color:'#8888aa', textAlign:'right' },
-  preview: { flex:1, minWidth:0, display:'flex', flexDirection:'column', background:'#0d0d22', border:'1px solid #1a1a40', borderRadius:4, padding:8 },
-  tab: active => ({ padding:'4px 10px', fontSize:11, cursor:'pointer', borderRadius:3, whiteSpace:'nowrap', color: active ? '#fff' : '#aaaacc', background: active ? '#5a4a2a' : '#22224a', border:'1px solid #3a3a60' }),
+  label: { fontSize:11, color:tText('#8888aa'), textAlign:'right' },
+  preview: { flex:1, minWidth:0, display:'flex', flexDirection:'column', background:tBack('#0d0d22'), border:`1px solid ${tLine('#1a1a40')}`, borderRadius:4, padding:8 },
+  tab: active => ({ padding:'4px 10px', fontSize:11, cursor:'pointer', borderRadius:3, whiteSpace:'nowrap', color: active ? tText('#fff') : tText('#aaaacc'), background: active ? tBack('#5a4a2a') : tBack('#22224a'), border:`1px solid ${tLine('#3a3a60')}` }),
   btn: { padding:'6px 14px', borderRadius:4, cursor:'pointer', fontSize:12, border:'none' },
-  primary: { background:'#aa6a2a', color:'#fff' },
-  secondary: { background:'#2a2a4a', color:'#aaa', border:'1px solid #3a3a60' },
-  link: { background:'none', border:'none', color:'#88aaff', cursor:'pointer', fontSize:12, padding:'2px 0' },
-  warn: { fontSize:11, color:'#cc8866' },
-  drop: { outline:'2px dashed #aa6a2a', outlineOffset:-4 },
-  trayRow: { display:'flex', alignItems:'center', gap:8, padding:'3px 6px', marginBottom:3, background:'#14142c', border:'1px solid #2a2a50', borderRadius:4, cursor:'grab', userSelect:'none' },
+  primary: { background:tBack('#aa6a2a'), color:tText('#fff') },
+  secondary: { background:tBack('#2a2a4a'), color:tText('#aaa'), border:`1px solid ${tLine('#3a3a60')}` },
+  link: { background:'none', border:'none', color:tText('#88aaff'), cursor:'pointer', fontSize:12, padding:'2px 0' },
+  warn: { fontSize:11, color:tText('#cc8866') },
+  drop: { outline:`2px dashed ${tLine('#aa6a2a')}`, outlineOffset:-4 },
+  trayRow: { display:'flex', alignItems:'center', gap:8, padding:'3px 6px', marginBottom:3, background:tBack('#14142c'), border:`1px solid ${tLine('#2a2a50')}`, borderRadius:4, cursor:'grab', userSelect:'none' },
 };
 
 function loadPrefs() {
@@ -143,7 +144,7 @@ function Thumb({ part }) {
   }, [part.entities]);
   return (
     <svg viewBox={`${d.minX} ${-d.minY - d.h} ${d.w} ${d.h}`} style={{ width:56, height:32, display:'block' }} preserveAspectRatio="xMidYMid meet">
-      {d.paths.map((pts, i) => <path key={i} d={pts.map((p, k) => `${k ? 'L' : 'M'}${p.x.toFixed(1)},${(-p.y).toFixed(1)}`).join('')} fill="none" stroke="#55dd77" strokeWidth={Math.max(d.w, d.h) / 60} />)}
+      {d.paths.map((pts, i) => <path key={i} d={pts.map((p, k) => `${k ? 'L' : 'M'}${p.x.toFixed(1)},${(-p.y).toFixed(1)}`).join('')} fill="none" stroke={tText('#55dd77')} strokeWidth={Math.max(d.w, d.h) / 60} />)}
     </svg>
   );
 }
@@ -772,7 +773,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
           ▦ Nest
           <span style={S.tab(tab === 'parts')} onClick={() => setTab('parts')}>① Parts ({partList.length})</span>
           <span style={S.tab(tab === 'nest')} onClick={() => setTab('nest')}>② Nest{allSheets.length ? ` (${allSheets.length} sheet${allSheets.length === 1 ? '' : 's'})` : ''}</span>
-          <span style={{ flex:1, fontSize:11, fontWeight:400, color:'#8888aa', textAlign:'right' }}>{message}</span>
+          <span style={{ flex:1, fontSize:11, fontWeight:400, color:tText('#8888aa'), textAlign:'right' }}>{message}</span>
         </div>
 
         {tab === 'parts' && <>
@@ -786,8 +787,8 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
             <option value="">Set material for {ticked.length ? `${ticked.length} ticked` : 'all'}…</option>
             {lib.flatMap(m => m.thicknesses.map(t => <option key={`${m.id}|${t.id}`} value={`${m.id}|${t.id}`}>{m.name} {t.label}</option>))}
           </select>
-          <span style={{ flex:1, fontSize:11, color:'#666688' }}>Drop DXF/SVG files on this window to add them.</span>
-          <span style={{ fontSize:11, color:'#8888aa' }}>{partList.length} part{partList.length === 1 ? '' : 's'}, {partList.reduce((s, p) => s + (p.fill ? 0 : +p.qty || 0), 0)} total{partList.some(p => p.fill) ? ' + fill' : ''}</span>
+          <span style={{ flex:1, fontSize:11, color:tText('#666688') }}>Drop DXF/SVG files on this window to add them.</span>
+          <span style={{ fontSize:11, color:tText('#8888aa') }}>{partList.length} part{partList.length === 1 ? '' : 's'}, {partList.reduce((s, p) => s + (p.fill ? 0 : +p.qty || 0), 0)} total{partList.some(p => p.fill) ? ' + fill' : ''}</span>
         </div>
 
         <div style={S.tableWrap}>
@@ -816,21 +817,21 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                 const sh = shapes.get(p.id);
                 const placed = placedById.get(p.id);
                 return (
-                  <tr key={p.id} style={checked.has(p.id) ? { background:'#2a2a48' } : undefined}>
+                  <tr key={p.id} style={checked.has(p.id) ? { background:tBack('#2a2a48') } : undefined}>
                     <td style={S.td}><input type="checkbox" checked={checked.has(p.id)} onChange={() => toggle(p.id)} /></td>
                     <td style={S.td}><Thumb part={p} /></td>
                     <td style={S.td}><input style={{ ...S.input, width:'100%', minWidth:280 }} value={p.name} title={p.path ? `${p.name}\n${p.path}` : p.name} onChange={e => update(p.id, { name: e.target.value })} /></td>
-                    <td style={{ ...S.td, color:'#8888aa', whiteSpace:'nowrap' }}>{sh ? `${fmt(sh.w)} × ${fmt(sh.h)}` : '⚠ no outline'}</td>
+                    <td style={{ ...S.td, color:tText('#8888aa'), whiteSpace:'nowrap' }}>{sh ? `${fmt(sh.w)} × ${fmt(sh.h)}` : '⚠ no outline'}</td>
                     <td style={{ ...S.td, whiteSpace:'nowrap' }}>
                       {p.fill
-                        ? <input style={{ ...S.input, width:64, color:'#ffbb66' }} value="Fill" readOnly title="As many as the sheet has room for" />
+                        ? <input style={{ ...S.input, width:64, color:tText('#ffbb66') }} value="Fill" readOnly title="As many as the sheet has room for" />
                         : <input style={{ ...S.input, width:64 }} type="number" min={0} value={p.qty} onChange={e => update(p.id, { qty: Math.max(0, Math.round(+e.target.value || 0)) })} />}
-                      <label style={{ fontSize:11, color:'#aaaacc', marginLeft:6 }} title="Fill the room left on each sheet after the counted parts (a sheet of its own if no part has a count)">
+                      <label style={{ fontSize:11, color:tText('#aaaacc'), marginLeft:6 }} title="Fill the room left on each sheet after the counted parts (a sheet of its own if no part has a count)">
                         <input type="checkbox" checked={!!p.fill} onChange={e => update(p.id, { fill: e.target.checked })} style={{ verticalAlign:'middle' }} /> Fill
                       </label>
                     </td>
                     <td style={S.td}>
-                      <select style={{ ...S.input, ...(matName(p.materialKey) ? {} : { borderColor:'#aa6644' }) }} value={p.materialKey || ''}
+                      <select style={{ ...S.input, ...(matName(p.materialKey) ? {} : { borderColor:tLine('#aa6644') }) }} value={p.materialKey || ''}
                         onChange={e => { update(p.id, { materialKey: e.target.value }); savePrefs({ ...loadPrefs(), lastMaterial: e.target.value }); }}>
                         <option value="">⚠ (none)</option>
                         {lib.flatMap(m => m.thicknesses.map(t => <option key={`${m.id}|${t.id}`} value={`${m.id}|${t.id}`}>{m.name} {t.label}</option>))}
@@ -844,12 +845,12 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                         <option value="none">None</option>
                       </select>
                     </td>
-                    <td style={{ ...S.td, color: placed == null ? '#555577' : !p.fill && placed < p.qty ? '#cc8866' : '#55dd77' }}>{placed == null ? '–' : p.fill ? `${placed} (fill)` : `${placed} of ${p.qty}`}</td>
-                    <td style={S.td}><button style={{ ...S.link, color:'#cc6666' }} onClick={() => setList(partList.filter(x => x.id !== p.id))} title="Remove part">✕</button></td>
+                    <td style={{ ...S.td, color: placed == null ? tText('#555577') : !p.fill && placed < p.qty ? tText('#cc8866') : tText('#55dd77') }}>{placed == null ? '–' : p.fill ? `${placed} (fill)` : `${placed} of ${p.qty}`}</td>
+                    <td style={S.td}><button style={{ ...S.link, color:tText('#cc6666') }} onClick={() => setList(partList.filter(x => x.id !== p.id))} title="Remove part">✕</button></td>
                   </tr>
                 );
               })}
-              {!partList.length && <tr><td style={{ ...S.td, color:'#666688', padding:20 }} colSpan={10}>No parts yet — click + From Drawing for the parts you imported, + Add Parts… for DXF/SVG files, or drop files on this window.</td></tr>}
+              {!partList.length && <tr><td style={{ ...S.td, color:tText('#666688'), padding:20 }} colSpan={10}>No parts yet — click + From Drawing for the parts you imported, + Add Parts… for DXF/SVG files, or drop files on this window.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -857,23 +858,23 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
 
         {tab === 'nest' && <div style={S.lower}>
           <div style={S.side}>
-            <div style={S.section}>Sheets <span style={{ fontWeight:400, textTransform:'none', color:'#666688' }}>(used in order; count blank = as many as needed; long side along {longAxis === 'x' ? 'X' : 'Y'} as ⚙ Machine — ↕/↔ turns a sheet)</span></div>
+            <div style={S.section}>Sheets <span style={{ fontWeight:400, textTransform:'none', color:tText('#666688') }}>(used in order; count blank = as many as needed; long side along {longAxis === 'x' ? 'X' : 'Y'} as ⚙ Machine — ↕/↔ turns a sheet)</span></div>
             {sheets.map((s, i) => (
               <div key={i} style={{ display:'flex', gap:6, alignItems:'center', marginBottom:4 }}>
                 <input style={{ ...S.input, width:70 }} type="number" min={0} value={s.w} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, w: e.target.value } : x)))} title={`Width X (${unit})`} />
                 <span style={{ fontSize:11 }}>×</span>
                 <input style={{ ...S.input, width:70 }} type="number" min={0} value={s.l} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, l: e.target.value } : x)))} title={`Length Y (${unit})`} />
-                <span style={{ fontSize:11, color:'#8888aa' }}>{unit}</span>
+                <span style={{ fontSize:11, color:tText('#8888aa') }}>{unit}</span>
                 <input style={{ ...S.input, width:56 }} type="number" min={0} placeholder="∞" value={s.count} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, count: e.target.value } : x)))} title="How many of this size (blank = as many as needed)" />
                 {(() => {
                   const alongX = (longAxis === 'x') !== !!s.turn;
                   return (
-                    <button style={{ ...S.btn, ...S.secondary, padding:'2px 8px', fontSize:13, ...(s.turn ? { color:'#ffbb66', borderColor:'#aa6a2a' } : {}) }}
+                    <button style={{ ...S.btn, ...S.secondary, padding:'2px 8px', fontSize:13, ...(s.turn ? { color:tText('#ffbb66'), borderColor:tLine('#aa6a2a') } : {}) }}
                       onClick={() => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, turn: !x.turn } : x)))}
                       title={`Long side along ${alongX ? 'X' : 'Y'}${s.turn ? ' (turned from ⚙ Machine)' : ' (as ⚙ Machine)'} — click to turn this sheet 90°`}>{alongX ? '↔' : '↕'}</button>
                   );
                 })()}
-                {sheets.length > 1 && <button style={{ ...S.link, color:'#cc6666' }} onClick={() => setSheets(ss => ss.filter((x, j) => j !== i))}>✕</button>}
+                {sheets.length > 1 && <button style={{ ...S.link, color:tText('#cc6666') }} onClick={() => setSheets(ss => ss.filter((x, j) => j !== i))}>✕</button>}
               </div>
             ))}
             <button style={S.link} onClick={() => setSheets(ss => [...ss, { ...ss[ss.length - 1] }])}>+ Add sheet size</button>
@@ -892,7 +893,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                 <option value={15}>15° (faster)</option>
               </select>
               <span />
-              <label style={{ fontSize:11, color:'#aaaacc', display:'flex', gap:6, alignItems:'center' }}>
+              <label style={{ fontSize:11, color:tText('#aaaacc'), display:'flex', gap:6, alignItems:'center' }}>
                 <input type="checkbox" checked={pairs} onChange={e => setPairs(e.target.checked)} /> Interlock 180° pairs
               </label>
             </div>
@@ -904,19 +905,19 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
               const waiting = tray.reduce((m, t) => m.set(t.part, (m.get(t.part) || 0) + 1), new Map());
               const elsewhere = unplacedTotal - tray.length;
               return <>
-                <div style={S.section}>Parts — {current.group.materialName} <span style={{ fontWeight:400, textTransform:'none', color:'#666688' }}>· drag onto the sheet</span></div>
+                <div style={S.section}>Parts — {current.group.materialName} <span style={{ fontWeight:400, textTransform:'none', color:tText('#666688') }}>· drag onto the sheet</span></div>
                 {current.group.parts.map((p, part) => {
                   const placed = placedById.get(p.id) || 0;
                   const wait = waiting.get(part) || 0;
                   const done = p.fill || placed >= p.qty;
                   return (
-                    <div key={part} style={{ ...S.trayRow, borderColor: wait ? '#aa6a2a' : '#2a2a50' }}
+                    <div key={part} style={{ ...S.trayRow, borderColor: wait ? tLine('#aa6a2a') : tLine('#2a2a50') }}
                       title={wait ? `${wait} not on a sheet — drag onto the sheet` : 'All on sheets — drag to place an extra copy'}
                       onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); setSel([]); setTrayDrag({ part, angle: 0, pt: null }); }}>
                       <Thumb part={p} />
                       <div style={{ flex:1, minWidth:0 }}>
                         <div style={{ fontSize:12, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{p.name}</div>
-                        <div style={{ fontSize:11, color: done && !wait ? '#55dd77' : '#ffbb66' }}>
+                        <div style={{ fontSize:11, color: done && !wait ? tText('#55dd77') : tText('#ffbb66') }}>
                           {p.fill ? `${placed} nested (fill)` : `${placed} of ${p.qty} nested`}{wait ? ` · ${wait} not on a sheet` : ''}
                         </div>
                       </div>
@@ -932,7 +933,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
             <div style={{ display:'flex', gap:4, flexWrap:'wrap', marginBottom:6 }}>
               {allSheets.map((s, i) => (
                 <span key={i} style={S.tab(i === sheetIdx)} onClick={() => setSheetIdx(i)}>
-                  {s.group.materialName} — {s.k + 1} <span style={{ color:'#8888aa' }}>({s.sheet.placements.length})</span>
+                  {s.group.materialName} — {s.k + 1} <span style={{ color:tText('#8888aa') }}>({s.sheet.placements.length})</span>
                 </span>
               ))}
             </div>
@@ -940,13 +941,13 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
               {current ? (
                 <svg ref={svgRef} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} style={{ width:'100%', height:'100%', display:'block', cursor: pan ? 'grabbing' : 'crosshair', touchAction:'none' }}
                   onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan} onContextMenu={e => e.preventDefault()} onDoubleClick={e => { if (e.target.tagName !== 'path') setView(null); }}>
-                  <rect x={0} y={0} width={current.sheet.w} height={current.sheet.l} fill="#1c1c30" stroke="#666699" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                  <rect x={0} y={0} width={current.sheet.w} height={current.sheet.l} fill={tBack('#1c1c30')} stroke={tText('#666699')} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
                   {previewPaths.map((p, i) => {
                     const bad = conflicts.has(i), locked = placements[i]?.locked;
-                    return <path key={i} d={p.outline} fill={bad ? 'rgba(230,70,70,0.45)' : locked ? 'rgba(90,140,230,0.35)' : 'rgba(80,200,110,0.35)'} stroke={selSet.has(i) ? '#ffffff' : bad ? '#ff6666' : locked ? '#88aaff' : '#55dd77'}
+                    return <path key={i} d={p.outline} fill={bad ? 'rgba(230,70,70,0.45)' : locked ? 'rgba(90,140,230,0.35)' : 'rgba(80,200,110,0.35)'} stroke={selSet.has(i) ? tText('#ffffff') : bad ? tText('#ff6666') : locked ? tText('#88aaff') : tText('#55dd77')}
                       strokeWidth={selSet.has(i) ? 2 : 1} vectorEffect="non-scaling-stroke" style={{ cursor: drag?.mode === 'move' && selSet.has(i) ? 'grabbing' : 'move' }} onPointerDown={e => startDrag(e, i)} />;
                   })}
-                  {previewPaths.map((p, i) => p.lead && <path key={`l${i}`} d={p.lead} fill="none" stroke="#ffaa44" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />)}
+                  {previewPaths.map((p, i) => p.lead && <path key={`l${i}`} d={p.lead} fill="none" stroke={tText('#ffaa44')} strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />)}
                   {placements.map((pl, i) => {
                     if (!pl.locked) return null;
                     const b = partBox(pl);
@@ -961,7 +962,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                     const bad = nestConflicts(current.group.res.parts, current.sheet, current.group.margin, all, { only: all.length - 1 }).size > 0;
                     const c = Math.cos(ghost.angle), sn = Math.sin(ghost.angle);
                     const d = frame.local.map((q, i) => `${i ? 'L' : 'M'}${(q.x * c - q.y * sn + ghost.x).toFixed(2)},${(current.sheet.l - (q.x * sn + q.y * c + ghost.y)).toFixed(2)}`).join('') + 'Z';
-                    return <path d={d} fill={bad ? 'rgba(230,70,70,0.45)' : 'rgba(80,200,110,0.5)'} stroke="#ffffff" strokeDasharray="4 3" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />;
+                    return <path d={d} fill={bad ? 'rgba(230,70,70,0.45)' : 'rgba(80,200,110,0.5)'} stroke={tText('#ffffff')} strokeDasharray="4 3" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />;
                   })()}
                   {sel.length > 0 && sel.every(i => placements[i]) && (() => {
                     const g = groupBox(sel, placements);
@@ -973,15 +974,15 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                     const handle = (key, x, y, glyph, title, onDown) => (
                       <g key={key} transform={`translate(${x},${y})`} style={{ cursor:'pointer' }} onPointerDown={onDown}>
                         <title>{title}</title>
-                        <circle r={r} fill="#2a2a50" stroke="#ffffff" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-                        <text textAnchor="middle" dominantBaseline="central" fontSize={12 * upp} fill="#ffffff" style={{ userSelect:'none' }}>{glyph}</text>
+                        <circle r={r} fill={tBack('#2a2a50')} stroke={tText('#ffffff')} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                        <text textAnchor="middle" dominantBaseline="central" fontSize={12 * upp} fill={tText('#ffffff')} style={{ userSelect:'none' }}>{glyph}</text>
                       </g>
                     );
                     const click = fn => e => { if (e.button !== 0) return; e.stopPropagation(); fn(); };
                     const it = sel.length === 1 ? 'it' : 'them';
                     return (
                       <g>
-                        <rect x={x0} y={top} width={x1 - x0} height={bot - top} fill="none" stroke="#ffffff" strokeDasharray="4 3" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+                        <rect x={x0} y={top} width={x1 - x0} height={bot - top} fill="none" stroke={tText('#ffffff')} strokeDasharray="4 3" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />
                         {handle('tl', x0 - off, top - off, '⟲', 'Turn 90° left (R)', click(() => turn(sel, 1)))}
                         {handle('tr', x1 + off, top - off, '⟳', 'Turn 90° right (Shift+R)', click(() => turn(sel, -1)))}
                         {handle('bl', x0 - off, bot + off, '↻', 'Hold and drag to rotate (1° steps, Shift = 15°)', e => startRotate(e, sel))}
@@ -991,7 +992,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                         {handle('r', x1 + off, my, '▶', 'Bump right (Ctrl+→)', click(() => bump(sel, 1, 0)))}
                         {handle('x', x1 + off, bot + off, '✕', `Take ${it} off the sheet (Delete) — wait${sel.length === 1 ? 's' : ''} in Not on a sheet`, click(() => takeOff(sel)))}
                         {drag?.mode === 'rotate' && (
-                          <text x={mx} y={my} textAnchor="middle" dominantBaseline="central" fontSize={16 * upp} fill="#ffffff" stroke="#000000" strokeWidth={3 * upp} paintOrder="stroke" pointerEvents="none">
+                          <text x={mx} y={my} textAnchor="middle" dominantBaseline="central" fontSize={16 * upp} fill={tText('#ffffff')} stroke={tBack('#000000')} strokeWidth={3 * upp} paintOrder="stroke" pointerEvents="none">
                             {sel.length === 1 ? `${((placements[sel[0]].angle * 180) / Math.PI).toFixed(0)}°` : `${(((drag.da || 0) * 180) / Math.PI).toFixed(0)}° turn`}
                           </text>
                         )}
@@ -1002,27 +1003,27 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                     const { p0, p1 } = drag;
                     const crossing = p1.x < p0.x;
                     return <rect x={Math.min(p0.x, p1.x)} y={Math.min(p0.y, p1.y)} width={Math.abs(p1.x - p0.x)} height={Math.abs(p1.y - p0.y)}
-                      fill={crossing ? 'rgba(120,200,120,0.12)' : 'rgba(120,160,255,0.12)'} stroke={crossing ? '#88dd88' : '#88aaff'} strokeDasharray={crossing ? '4 3' : undefined}
+                      fill={crossing ? 'rgba(120,200,120,0.12)' : 'rgba(120,160,255,0.12)'} stroke={crossing ? tText('#88dd88') : tText('#88aaff')} strokeDasharray={crossing ? '4 3' : undefined}
                       strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />;
                   })()}
                 </svg>
               ) : (
-                <div style={{ fontSize:12, color:'#666688', padding:20 }}>{running ? `Nesting… ${Math.round(progress * 100)}%` : results ? `Nothing fit on the sheet size${sheets.length === 1 ? '' : 's'} given — check the size and the units (${unit}).` : 'Set quantities and materials, then click Nest.'}</div>
+                <div style={{ fontSize:12, color:tText('#666688'), padding:20 }}>{running ? `Nesting… ${Math.round(progress * 100)}%` : results ? `Nothing fit on the sheet size${sheets.length === 1 ? '' : 's'} given — check the size and the units (${unit}).` : 'Set quantities and materials, then click Nest.'}</div>
               )}
             </div>
             {current && (
-              <div style={{ fontSize:11, color:'#aaaacc', marginTop:6 }}>
+              <div style={{ fontSize:11, color:tText('#aaaacc'), marginTop:6 }}>
                 Sheet {sheetIdx + 1} of {allSheets.length}: {fmt(current.sheet.w)} × {fmt(current.sheet.l)} · {placements.length} parts · {(usedPct * 100).toFixed(1)}% used
-                {conflicts.size > 0 && <span style={{ color:'#ff7777', cursor:'pointer', textDecoration:'underline' }} onClick={showRed} title="Show the next red part"> · ⚠ {conflicts.size} too close (red){extent?.off ? `, ${extent.off} off the sheet` : ''}</span>}
-                {sel.length === 1 && placements[sel[0]] && <span style={{ color:'#ffffff' }}> · {current.group.parts[placements[sel[0]].part].name} at {((placements[sel[0]].angle * 180) / Math.PI).toFixed(1)}° — R turns, arrows nudge, Ctrl+arrow bumps</span>}
-                {sel.length > 1 && <span style={{ color:'#ffffff' }}> · {sel.length} parts selected — they move, turn and bump together</span>}
+                {conflicts.size > 0 && <span style={{ color:tText('#ff7777'), cursor:'pointer', textDecoration:'underline' }} onClick={showRed} title="Show the next red part"> · ⚠ {conflicts.size} too close (red){extent?.off ? `, ${extent.off} off the sheet` : ''}</span>}
+                {sel.length === 1 && placements[sel[0]] && <span style={{ color:tText('#ffffff') }}> · {current.group.parts[placements[sel[0]].part].name} at {((placements[sel[0]].angle * 180) / Math.PI).toFixed(1)}° — R turns, arrows nudge, Ctrl+arrow bumps</span>}
+                {sel.length > 1 && <span style={{ color:tText('#ffffff') }}> · {sel.length} parts selected — they move, turn and bump together</span>}
                 {sel.length > 0 && (
-                  <> · <button style={{ ...S.link, color:'#aaccff' }} onClick={() => toggleLock(sel)} title="Locked parts stay put, and Re-nest Unlocked nests around them (L)">
+                  <> · <button style={{ ...S.link, color:tText('#aaccff') }} onClick={() => toggleLock(sel)} title="Locked parts stay put, and Re-nest Unlocked nests around them (L)">
                     {sel.every(i => placements[i]?.locked) ? '🔓 Unlock' : '🔒 Lock'}</button></>
                 )}
-                {placements.some(pl => pl.locked) && <span style={{ color:'#aaccff' }}> · 🔒 {placements.filter(pl => pl.locked).length} locked</span>}
+                {placements.some(pl => pl.locked) && <span style={{ color:tText('#aaccff') }}> · 🔒 {placements.filter(pl => pl.locked).length} locked</span>}
                 {running && <> · Nesting… {Math.round(progress * 100)}%</>}
-                <span style={{ float:'right', color:'#666688' }}>
+                <span style={{ float:'right', color:tText('#666688') }}>
                   click a part (Shift+click adds), drag to move, L locks · drag on the sheet = select box · right-drag = pan · wheel = zoom · {Math.round(zoom * 100)}%{' '}
                   <button style={S.link} onClick={() => setView(null)} title="Whole sheet (or double-click)">Fit</button>
                 </span>
@@ -1036,7 +1037,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
           <button style={{ ...S.btn, ...S.secondary }} onClick={running ? () => { cancelled.current = true; } : () => nest()} disabled={!partList.length}
             title={anyLocked ? 'Start over: a fresh nest, locks and hand moves dropped' : undefined}>{running ? 'Stop' : results ? 'Nest Again' : 'Nest'}</button>
           {anyLocked && !running && (
-            <button style={{ ...S.btn, ...S.secondary, color:'#aaccff', borderColor:'#5577aa' }} onClick={() => nest(true)}
+            <button style={{ ...S.btn, ...S.secondary, color:tText('#aaccff'), borderColor:tLine('#5577aa') }} onClick={() => nest(true)}
               title="Keep the locked parts where they are and nest everything else around them">🔒 Re-nest Unlocked</button>
           )}
           <button style={{ ...S.btn, ...S.primary, opacity: allSheets.length && !running ? 1 : 0.5 }} onClick={apply} disabled={!allSheets.length || running}

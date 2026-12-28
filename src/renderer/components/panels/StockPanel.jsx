@@ -3,24 +3,25 @@ import { modelSize } from '../../cam/relief';
 import { ModelFields } from './OperationParams';
 import { useApp, appUnits } from '../../store/AppContext';
 import { getBounds } from '../../dxf/parser';
+import { tBack, tLine, tText } from '../../theme';
 
 const MM_PER_INCH = 25.4;
 
 const S = {
-  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: '#13132a', color: '#ccc', overflow: 'hidden' },
-  header: { padding: '8px 10px', borderBottom: '1px solid #2a2a50', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
-  headerTitle: { fontSize: 12, fontWeight: 600, color: '#8888bb', textTransform: 'uppercase', letterSpacing: 1 },
+  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: tBack('#13132a'), color: tText('#ccc'), overflow: 'hidden' },
+  header: { padding: '8px 10px', borderBottom: `1px solid ${tLine('#2a2a50')}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
+  headerTitle: { fontSize: 12, fontWeight: 600, color: tText('#8888bb'), textTransform: 'uppercase', letterSpacing: 1 },
   body: { flex: 1, overflow: 'auto', padding: '6px 8px' },
-  section: { color: '#5555aa', fontSize: 9, textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 3, borderBottom: '1px solid #1a1a38', paddingBottom: 2 },
+  section: { color: tText('#5555aa'), fontSize: 9, textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 3, borderBottom: `1px solid ${tLine('#1a1a38')}`, paddingBottom: 2 },
   row: { display: 'flex', alignItems: 'center', marginBottom: 5, gap: 4 },
-  label: { color: '#8888aa', width: 120, flexShrink: 0, fontSize: 10 },
-  input: { flex: 1, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 },
-  unit: { color: '#555577', fontSize: 10, flexShrink: 0 },
+  label: { color: tText('#8888aa'), width: 120, flexShrink: 0, fontSize: 10 },
+  input: { flex: 1, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 },
+  unit: { color: tText('#555577'), fontSize: 10, flexShrink: 0 },
   datumGrid: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 3, marginTop: 4 },
   datumBtn: (active) => ({
-    background: active ? '#3a3a8a' : '#1a1a38',
-    border: `1px solid ${active ? '#6666cc' : '#2a2a50'}`,
-    color: active ? '#ccccff' : '#555577',
+    background: active ? tBack('#3a3a8a') : tBack('#1a1a38'),
+    border: `1px solid ${active ? tLine('#6666cc') : tLine('#2a2a50')}`,
+    color: active ? tText('#ccccff') : tText('#555577'),
     borderRadius: 3,
     padding: '5px 0',
     cursor: 'pointer',
@@ -28,16 +29,16 @@ const S = {
     textAlign: 'center',
     lineHeight: 1,
   }),
-  infoBox: { background: '#0d0d20', border: '1px solid #1a1a38', borderRadius: 3, padding: '6px 8px', marginTop: 8, fontSize: 10, color: '#555577', lineHeight: 1.7 },
-  infoVal: { color: '#8888aa' },
+  infoBox: { background: tBack('#0d0d20'), border: `1px solid ${tLine('#1a1a38')}`, borderRadius: 3, padding: '6px 8px', marginTop: 8, fontSize: 10, color: tText('#555577'), lineHeight: 1.7 },
+  infoVal: { color: tText('#8888aa') },
   presetBtn: {
-    flex: 1, background: '#1a1a38', border: '1px solid #2a2a50',
-    color: '#8888cc', borderRadius: 3, padding: '4px 0',
+    flex: 1, background: tBack('#1a1a38'), border: `1px solid ${tLine('#2a2a50')}`,
+    color: tText('#8888cc'), borderRadius: 3, padding: '4px 0',
     cursor: 'pointer', fontSize: 10, textAlign: 'center',
   },
   actionBtn: (enabled) => ({
-    flex: 1, background: enabled ? '#1a1a3a' : '#111120', border: `1px solid ${enabled ? '#2a2a60' : '#1a1a38'}`,
-    color: enabled ? '#8888cc' : '#333355', borderRadius: 3, padding: '5px 0',
+    flex: 1, background: enabled ? tBack('#1a1a3a') : tBack('#111120'), border: `1px solid ${enabled ? tLine('#2a2a60') : tLine('#1a1a38')}`,
+    color: enabled ? tText('#8888cc') : tText('#333355'), borderRadius: 3, padding: '5px 0',
     cursor: enabled ? 'pointer' : 'default', fontSize: 10, textAlign: 'center',
   }),
 };
@@ -298,7 +299,7 @@ export default function StockPanel() {
   };
 
   const zeroAtTop = Math.abs(stockConfig.topZ ?? 0) < 1e-6, zeroAtBottom = !zeroAtTop && Math.abs(stockConfig.topZ - stockConfig.thickness) < 0.02;
-  const ON = { background: '#1a1a48', borderColor: '#5555cc', color: '#bbbbff' };
+  const ON = { background: tBack('#1a1a48'), borderColor: tLine('#5555cc'), color: tText('#bbbbff') };
 
   const fmt = v => isInch ? (v / MM_PER_INCH).toFixed(4) : v.toFixed(1);
 
@@ -318,11 +319,11 @@ export default function StockPanel() {
             <div style={S.section}>Nested Sheets</div>
             {sheets.map((sh, i) => (
               <div key={sh.id} style={{ ...S.infoBox, marginTop: 0, marginBottom: 4 }}>
-                <div style={{ color: '#ffbb66' }}>{sh.name}</div>
+                <div style={{ color: tText('#ffbb66') }}>{sh.name}</div>
                 <div>{fmt(sh.w)} × {fmt(sh.l)} {distUnit} · program <span style={S.infoVal}>-sheet{i + 1}</span></div>
               </div>
             ))}
-            <div style={{ fontSize: 10, color: '#555577', marginBottom: 4 }}>
+            <div style={{ fontSize: 10, color: tText('#555577'), marginBottom: 4 }}>
               Sizes come from ▦ Nest. 💾 Plasma G-code writes one program per sheet, each with its sheet's {cornerName} corner as X0 Y0.
             </div>
           </>}
@@ -354,7 +355,7 @@ export default function StockPanel() {
 
           <div style={S.section}>Program Origin</div>
           <div style={{ ...S.infoBox, marginTop: 0 }}>
-            X0 Y0 is the <strong style={{ color: '#ffbb66' }}>{cornerName} corner</strong> of the sheet {cornerArrow} (set in ⚙ Machine).
+            X0 Y0 is the <strong style={{ color: tText('#ffbb66') }}>{cornerName} corner</strong> of the sheet {cornerArrow} (set in ⚙ Machine).
             Jog the torch to the plate's {cornerName} corner and zero X and Y there.
             The torch finds the plate surface itself (touch-off), so there's no Z zero to set.
           </div>
@@ -371,8 +372,8 @@ export default function StockPanel() {
       </div>
       <div style={S.body}>
         {workspaces.length > 1 && (
-          <div style={{ ...S.infoBox, marginTop: 0, color: '#8888aa' }}>
-            Board for <b style={{ color: '#ccccff' }}>{workspace?.name}</b>. Each workspace has its own size and X0 Y0.
+          <div style={{ ...S.infoBox, marginTop: 0, color: tText('#8888aa') }}>
+            Board for <b style={{ color: tText('#ccccff') }}>{workspace?.name}</b>. Each workspace has its own size and X0 Y0.
             {isPlug && ' The design stays in the middle of this board.'}
           </div>
         )}
@@ -446,7 +447,7 @@ export default function StockPanel() {
         </div>
 
         <div style={S.section}>Datum / Origin</div>
-        <div style={{ fontSize: 10, color: '#555577', marginBottom: 6 }}>
+        <div style={{ fontSize: 10, color: tText('#555577'), marginBottom: 6 }}>
           Select which point on the stock is at X0 Y0
         </div>
         <div style={S.datumGrid}>
@@ -463,12 +464,12 @@ export default function StockPanel() {
             ))
           )}
         </div>
-        <div style={{ fontSize: 10, color: '#7777aa', marginTop: 5, textAlign: 'center' }}>
+        <div style={{ fontSize: 10, color: tText('#7777aa'), marginTop: 5, textAlign: 'center' }}>
           {DATUM_LABELS[stockConfig.datum]}
         </div>
 
         <div style={S.infoBox}>
-          <div style={{ color: '#3b3b66', marginBottom: 2, fontSize: 9 }}>machine coords (from datum)</div>
+          <div style={{ color: tText('#3b3b66'), marginBottom: 2, fontSize: 9 }}>machine coords (from datum)</div>
           <div>X: <span style={S.infoVal}>{fmt(stockBounds.minX)}</span> → <span style={S.infoVal}>{fmt(stockBounds.maxX)}</span> {distUnit}</div>
           <div>Y: <span style={S.infoVal}>{fmt(stockBounds.minY)}</span> → <span style={S.infoVal}>{fmt(stockBounds.maxY)}</span> {distUnit}</div>
           <div>Z: <span style={S.infoVal}>{fmt(stockConfig.topZ - stockConfig.thickness)}</span> → <span style={S.infoVal}>{fmt(stockConfig.topZ)}</span> {distUnit}</div>
@@ -489,8 +490,8 @@ export default function StockPanel() {
         </div>
         <div style={{ ...S.infoBox, marginTop: 4 }}>
           On your Masso, zero X and Y at the {DATUM_LABELS[stockConfig.datum].toLowerCase()} of the
-          stock, and Z on {zeroAtTop ? 'top of the wood' : zeroAtBottom ? 'the table, under the wood' : `a surface ${fmt(stockConfig.topZ)} ${distUnit} below the top of the wood`}, in <strong style={{ color: '#8888aa' }}>{stockConfig.wcs}</strong>.
-          The post-processor will output <strong style={{ color: '#8888aa' }}>{stockConfig.wcs}</strong> at
+          stock, and Z on {zeroAtTop ? 'top of the wood' : zeroAtBottom ? 'the table, under the wood' : `a surface ${fmt(stockConfig.topZ)} ${distUnit} below the top of the wood`}, in <strong style={{ color: tText('#8888aa') }}>{stockConfig.wcs}</strong>.
+          The post-processor will output <strong style={{ color: tText('#8888aa') }}>{stockConfig.wcs}</strong> at
           the start of the program to activate that offset.
         </div>
 

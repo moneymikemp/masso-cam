@@ -7,12 +7,12 @@ import { cubicBezierToPolyline } from '../../cam/textEngine';
 import { TEXT_DEFAULTS, textIdOf, newTextId, singleText, withText, copyWithNewIds, boxCorners, inBox, dragCorner, loadFont, cachedFont, buildText, xformBox } from '../../cam/textBox';
 import { visibleShapes, pickInBox } from '../../cam/pick';
 import { lastTextStyle } from '../panels/TextBoxPanel';
+import { tBack, tLine, tText, drawBack, drawGrid, getTheme, themedContext, useTheme } from '../../theme';
 
 const COLORS = {
-  background: '#1a1a2e',
-  grid: '#252540',
-  gridMajor: '#303058',
-  axis: '#404070',
+  get grid() { return drawGrid().fine; },
+  get gridMajor() { return drawGrid().major; },
+  get axis() { return drawGrid().axis; },
   entity: '#4488ff',
   entityHover: '#88bbff',
   entitySelected: '#ffcc44',
@@ -1014,14 +1014,14 @@ function constrainTo45(start, end) {
 
 // ── Context menu item ─────────────────────────────────────────────────────────
 
-const CTX_ITEM_ST = { padding:'6px 14px', cursor:'pointer', color:'#ccccee', background:'transparent', display:'block', width:'100%', textAlign:'left', border:'none', fontSize:12, fontFamily:'inherit' };
-const CTX_ITEM_DIS = { ...CTX_ITEM_ST, cursor:'default', color:'#444466' };
+const CTX_ITEM_ST = { padding:'6px 14px', cursor:'pointer', color:tText('#ccccee'), background:'transparent', display:'block', width:'100%', textAlign:'left', border:'none', fontSize:12, fontFamily:'inherit' };
+const CTX_ITEM_DIS = { ...CTX_ITEM_ST, cursor:'default', color:tText('#444466') };
 
 function CtxItem({ label, onClick }) {
   return (
     <button
       style={CTX_ITEM_ST}
-      onMouseEnter={e => { e.currentTarget.style.background = '#1e1e40'; }}
+      onMouseEnter={e => { e.currentTarget.style.background = tBack('#1e1e40'); }}
       onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
       onClick={onClick}
     >
@@ -1035,6 +1035,7 @@ function CtxItem({ label, onClick }) {
 export default function CAMCanvas({ tracePreview = null }) {
   const canvasRef = useRef(null);
   const { state, dispatch } = useApp();
+  const theme = useTheme();
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
@@ -1340,11 +1341,11 @@ export default function CAMCanvas({ tracePreview = null }) {
   function draw() {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = themedContext(canvas.getContext('2d'));
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     // Background
-    ctx.fillStyle = COLORS.background;
+    ctx.rawFill(drawBack());
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // Reference image (drawn before grid, faded)
@@ -2348,7 +2349,7 @@ export default function CAMCanvas({ tracePreview = null }) {
     drawSnapIndicator(ctx, cur, snapType);
   }
 
-  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, cadMode, state.plasmaTable, textEdit]);
+  useEffect(() => { draw(); }, [entities, layers, operations, viewport, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, mousePos, stockConfig, zSliderPos, zLevels, showOnionSkin, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, liveXf, drawPhase, refImage, previewEntities, plugCanvasEntities, nestSheets, plasmaScreen, cadMode, state.plasmaTable, textEdit, theme]);
 
   // Mouse events
   const onMouseDown = useCallback((e) => {
@@ -3600,7 +3601,7 @@ export default function CAMCanvas({ tracePreview = null }) {
   })());
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', background: COLORS.background }}>
+    <div style={{ position: 'relative', width: '100%', height: '100%', background: drawBack() }}>
       <canvas
         ref={canvasRef}
         style={{ width: '100%', height: '100%', display: 'block',
@@ -3631,11 +3632,11 @@ export default function CAMCanvas({ tracePreview = null }) {
         <CanvasButton title="Zoom Out" onClick={() => dispatch({ type: 'SET_VIEWPORT', payload: { zoom: viewport.zoom / 1.4 } })}>−</CanvasButton>
       </div>
       {showToolpaths && zLevels.length > 0 && (
-        <div style={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', background: 'rgba(10,10,30,0.88)', border: '1px solid #2a2a50', borderRadius: 6, padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 8, pointerEvents: 'all', userSelect: 'none' }}>
+        <div style={{ position: 'absolute', bottom: 32, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(10,10,30,0.88)'), border: `1px solid ${tLine('#2a2a50')}`, borderRadius: 6, padding: '5px 10px', display: 'flex', alignItems: 'center', gap: 8, pointerEvents: 'all', userSelect: 'none' }}>
           <button
             onClick={togglePlay}
             title={isAnimating ? 'Stop' : 'Play through passes'}
-            style={{ width: 22, height: 22, background: '#111128', border: '1px solid #4444aa', color: '#aaaacc', borderRadius: 3, cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, padding: 0 }}
+            style={{ width: 22, height: 22, background: tBack('#111128'), border: `1px solid ${tLine('#4444aa')}`, color: tText('#aaaacc'), borderRadius: 3, cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, padding: 0 }}
           >
             {isAnimating ? '⏹' : '▶'}
           </button>
@@ -3645,44 +3646,44 @@ export default function CAMCanvas({ tracePreview = null }) {
             onChange={e => { setIsAnimating(false); setZSliderPos(Number(e.target.value)); }}
           />
           {zSliderPos === 0
-            ? <span style={{ color: '#666688', fontSize: 11, fontFamily: 'monospace', minWidth: 112 }}>all passes</span>
-            : <div style={{ fontSize: 11, fontFamily: 'monospace', color: '#ccccee', minWidth: 112, display: 'flex', alignItems: 'center', gap: 5 }}>
+            ? <span style={{ color: tText('#666688'), fontSize: 11, fontFamily: 'monospace', minWidth: 112 }}>all passes</span>
+            : <div style={{ fontSize: 11, fontFamily: 'monospace', color: tText('#ccccee'), minWidth: 112, display: 'flex', alignItems: 'center', gap: 5 }}>
                 <div style={{ width: 9, height: 9, borderRadius: 2, background: passColor(filterZIndex, zLevels.length), flexShrink: 0 }} />
                 {`Z${(zLevels[filterZIndex] ?? 0).toFixed(2)}  ${zSliderPos}/${zLevels.length}`}
               </div>}
           <button
             onClick={() => setShowOnionSkin(v => !v)}
             title="Onion Skin — show filled material removed up to current depth"
-            style={{ width: 22, height: 22, background: showOnionSkin ? '#0a2a2a' : '#111128', border: `1px solid ${showOnionSkin ? '#22aaaa' : '#4444aa'}`, color: showOnionSkin ? '#44cccc' : '#aaaacc', borderRadius: 3, cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, padding: 0 }}
+            style={{ width: 22, height: 22, background: showOnionSkin ? tBack('#0a2a2a') : tBack('#111128'), border: `1px solid ${showOnionSkin ? tLine('#22aaaa') : tLine('#4444aa')}`, color: showOnionSkin ? tText('#44cccc') : tText('#aaaacc'), borderRadius: 3, cursor: 'pointer', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, padding: 0 }}
           >
             ◎
           </button>
         </div>
       )}
       {statusMsg && (
-        <div style={{ position: 'absolute', bottom: 40, left: '50%', transform: 'translateX(-50%)', background: 'rgba(0,0,0,0.75)', color: '#ffcc44', padding: '5px 14px', borderRadius: 4, fontSize: 12, pointerEvents: 'none', whiteSpace: 'nowrap', border: '1px solid rgba(255,204,68,0.3)' }}>
+        <div style={{ position: 'absolute', bottom: 40, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(0,0,0,0.75)'), color: tText('#ffcc44'), padding: '5px 14px', borderRadius: 4, fontSize: 12, pointerEvents: 'none', whiteSpace: 'nowrap', border: `1px solid ${tLine('rgba(255,204,68,0.3)')}` }}>
           {statusMsg}
         </div>
       )}
       {entities.length === 0 && !refImage && !textEdit && (!activeTool || activeTool === 'select') && (
-        <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', color: '#555577', textAlign: 'center', pointerEvents: 'none' }}>
+        <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', color: tText('#555577'), textAlign: 'center', pointerEvents: 'none' }}>
           <div style={{ fontSize: 48, marginBottom: 12 }}>📐</div>
           <div style={{ fontSize: 16, fontFamily: 'sans-serif' }}>Draw on the CAD screen, or import a DXF</div>
           <div style={{ fontSize: 12, marginTop: 6, opacity: 0.6 }}>File → Import DXF  or  Ctrl+I</div>
         </div>
       )}
       {tabPlacementActive && (
-        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(80,20,120,0.88)', color: '#cc88ff', padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: '1px solid rgba(153,68,255,0.5)', whiteSpace: 'nowrap' }}>
+        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(80,20,120,0.88)'), color: tText('#cc88ff'), padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: `1px solid ${tLine('rgba(153,68,255,0.5)')}`, whiteSpace: 'nowrap' }}>
           Left-click to place tab · Right-click to remove · Drag to reposition
         </div>
       )}
       {dogboneSelectionActive && (
-        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(10,50,30,0.88)', color: '#44ff88', padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: '1px solid rgba(68,255,136,0.4)', whiteSpace: 'nowrap' }}>
+        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(10,50,30,0.88)'), color: tText('#44ff88'), padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: `1px solid ${tLine('rgba(68,255,136,0.4)')}`, whiteSpace: 'nowrap' }}>
           Click corners to toggle dogbone fillets
         </div>
       )}
       {textPlacementActive && (
-        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(10,30,60,0.88)', color: '#88ccff', padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: '1px solid rgba(80,160,255,0.4)', whiteSpace: 'nowrap' }}>
+        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(10,30,60,0.88)'), color: tText('#88ccff'), padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: `1px solid ${tLine('rgba(80,160,255,0.4)')}`, whiteSpace: 'nowrap' }}>
           Click to place text origin (baseline of first line)
         </div>
       )}
@@ -3718,7 +3719,7 @@ export default function CAMCanvas({ tracePreview = null }) {
         };
         const labels = { line: 'Line', circle: 'Circle', arc: 'Arc', rect: 'Rectangle', ellipse: 'Ellipse', bezier: 'Bezier', polyline: 'Polyline', polygon: 'Polygon', mirror: 'Mirror', measure: 'Measure', trim: 'Trim', extend: 'Extend', fillet: 'Fillet', chamfer: 'Chamfer' };
         return (
-          <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(10,30,10,0.9)', color: '#88ff88', padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: '1px solid rgba(68,255,68,0.4)', whiteSpace: 'nowrap' }}>
+          <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(10,30,10,0.9)'), color: tText('#88ff88'), padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: `1px solid ${tLine('rgba(68,255,68,0.4)')}`, whiteSpace: 'nowrap' }}>
             <strong>{labels[activeTool]}</strong> — {msgs[activeTool]} · Esc to cancel
           </div>
         );
@@ -3730,11 +3731,11 @@ export default function CAMCanvas({ tracePreview = null }) {
         const unitLbl = filletOverlayInch ? 'INCH' : 'MM';
         const toMM    = v => filletOverlayInch ? v * INV : v;
         const toDisp  = mm => filletOverlayInch ? +(mm / INV).toFixed(4) : +mm.toFixed(3);
-        const inputSt = { background:'#0d0d20', border:'1px solid #3344aa', color:'#cce', borderRadius:3, padding:'3px 8px', fontSize:12, width:80, fontFamily:'monospace' };
-        const unitBtnSt = { background:'#1a1a38', border:'1px solid #3344aa', color:'#8899cc', borderRadius:3, padding:'2px 6px', fontSize:10, cursor:'pointer', fontFamily:'monospace', userSelect:'none' };
+        const inputSt = { background:tBack('#0d0d20'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#cce'), borderRadius:3, padding:'3px 8px', fontSize:12, width:80, fontFamily:'monospace' };
+        const unitBtnSt = { background:tBack('#1a1a38'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#8899cc'), borderRadius:3, padding:'2px 6px', fontSize:10, cursor:'pointer', fontFamily:'monospace', userSelect:'none' };
         return (
-          <div style={{ position:'absolute', bottom:40, right:16, background:'rgba(8,8,28,0.92)', border:'1px solid #3344aa', borderRadius:5, padding:'8px 12px', zIndex:15, display:'flex', alignItems:'center', gap:8 }}>
-            <span style={{ fontSize:11, color:'#8888bb' }}>Fillet R</span>
+          <div style={{ position:'absolute', bottom:40, right:16, background:tBack('rgba(8,8,28,0.92)'), border:`1px solid ${tLine('#3344aa')}`, borderRadius:5, padding:'8px 12px', zIndex:15, display:'flex', alignItems:'center', gap:8 }}>
+            <span style={{ fontSize:11, color:tText('#8888bb') }}>Fillet R</span>
             <input
               style={inputSt}
               type="text"
@@ -3766,13 +3767,13 @@ export default function CAMCanvas({ tracePreview = null }) {
         const unitLbl = chamferOverlayInch ? 'INCH' : 'MM';
         const toMM    = v => chamferOverlayInch ? v * INV : v;
         const toDisp  = mm => chamferOverlayInch ? +(mm / INV).toFixed(4) : +mm.toFixed(3);
-        const inputSt = { background:'#0d0d20', border:'1px solid #3344aa', color:'#cce', borderRadius:3, padding:'3px 6px', fontSize:12, width:74, fontFamily:'monospace' };
-        const unitBtnSt = { background:'#1a1a38', border:'1px solid #3344aa', color:'#8899cc', borderRadius:3, padding:'2px 6px', fontSize:10, cursor:'pointer', fontFamily:'monospace', userSelect:'none' };
-        const lblSt = { fontSize:10, color:'#666688' };
+        const inputSt = { background:tBack('#0d0d20'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#cce'), borderRadius:3, padding:'3px 6px', fontSize:12, width:74, fontFamily:'monospace' };
+        const unitBtnSt = { background:tBack('#1a1a38'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#8899cc'), borderRadius:3, padding:'2px 6px', fontSize:10, cursor:'pointer', fontFamily:'monospace', userSelect:'none' };
+        const lblSt = { fontSize:10, color:tText('#666688') };
         return (
-          <div style={{ position:'absolute', bottom:40, right:16, background:'rgba(8,8,28,0.92)', border:'1px solid #3344aa', borderRadius:5, padding:'8px 12px', zIndex:15, display:'flex', flexDirection:'column', gap:6 }}>
+          <div style={{ position:'absolute', bottom:40, right:16, background:tBack('rgba(8,8,28,0.92)'), border:`1px solid ${tLine('#3344aa')}`, borderRadius:5, padding:'8px 12px', zIndex:15, display:'flex', flexDirection:'column', gap:6 }}>
             <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:2 }}>
-              <span style={{ fontSize:11, color:'#8888bb' }}>Chamfer</span>
+              <span style={{ fontSize:11, color:tText('#8888bb') }}>Chamfer</span>
               <button style={unitBtnSt} onClick={() => {
                 const newInch = !chamferOverlayInch;
                 setChamferOverlayInch(newInch);
@@ -3827,15 +3828,15 @@ export default function CAMCanvas({ tracePreview = null }) {
         const unit = isInch ? 'in' : 'mm';
         const left = Math.min(screen.x + 18, canvasDims.w - 180);
         const top  = Math.max(screen.y - 90, 8);
-        const inputSt = { background:'#0d0d20', border:'1px solid #3344aa', color:'#cce', borderRadius:3, padding:'3px 6px', fontSize:11, width:90, fontFamily:'monospace' };
+        const inputSt = { background:tBack('#0d0d20'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#cce'), borderRadius:3, padding:'3px 6px', fontSize:11, width:90, fontFamily:'monospace' };
         const rowSt = { display:'flex', alignItems:'center', gap:6, marginBottom:4 };
-        const lblSt = { fontSize:10, color:'#8888bb', width:65, textAlign:'right', flexShrink:0 };
+        const lblSt = { fontSize:10, color:tText('#8888bb'), width:65, textAlign:'right', flexShrink:0 };
 
         function onEnter(e) { if (e.key === 'Enter') { commitFromDimInput(); } else if (e.key === 'Escape') { dimInputRef.current = null; setDimInput(null); } }
         function updateVal(k, v) { const nd = { ...dimInputRef.current, vals: { ...dimInputRef.current.vals, [k]: v } }; dimInputRef.current = nd; setDimInput(nd); }
 
         return (
-          <div style={{ position:'absolute', left, top, background:'rgba(8,8,28,0.97)', border:'1px solid #3344aa', borderRadius:5, padding:'8px 10px', zIndex:15, fontSize:11, color:'#aab', boxShadow:'0 2px 8px rgba(0,0,0,0.6)' }}>
+          <div style={{ position:'absolute', left, top, background:tBack('rgba(8,8,28,0.97)'), border:`1px solid ${tLine('#3344aa')}`, borderRadius:5, padding:'8px 10px', zIndex:15, fontSize:11, color:tText('#aab'), boxShadow:'0 2px 8px rgba(0,0,0,0.6)' }}>
             {tool === 'line' && <>
               <div style={rowSt}><span style={lblSt}>Length ({unit})</span><input ref={dimFirstInputRef} style={inputSt} type="text" value={vals.length??''} onChange={e=>updateVal('length',e.target.value)} onKeyDown={onEnter} /></div>
               <div style={rowSt}><span style={lblSt}>Angle (°)</span><input style={inputSt} type="text" value={vals.angle??'0'} onChange={e=>updateVal('angle',e.target.value)} onKeyDown={onEnter} /></div>
@@ -3851,7 +3852,7 @@ export default function CAMCanvas({ tracePreview = null }) {
               <div style={rowSt}><span style={lblSt}>Sides</span><input ref={dimFirstInputRef} style={inputSt} type="text" value={vals.sides??'6'} onChange={e=>updateVal('sides',e.target.value)} onKeyDown={onEnter} /></div>
               <div style={rowSt}><span style={lblSt}>Radius ({unit})</span><input style={inputSt} type="text" value={vals.radius??''} onChange={e=>updateVal('radius',e.target.value)} onKeyDown={onEnter} /></div>
             </>}
-            <div style={{ fontSize:9, color:'#445566', marginTop:3 }}>Enter to commit · Esc to freehand</div>
+            <div style={{ fontSize:9, color:tText('#445566'), marginTop:3 }}>Enter to commit · Esc to freehand</div>
           </div>
         );
       })()}
@@ -3859,36 +3860,36 @@ export default function CAMCanvas({ tracePreview = null }) {
       {/* ── Coordinate input dialog (Spacebar) ───────────────────────────────── */}
       {coordInput && (() => {
         const unit = isInch ? 'in' : 'mm';
-        const inputSt = { background:'#0d0d20', border:'1px solid #3344aa', color:'#cce', borderRadius:3, padding:'3px 8px', fontSize:12, width:110, fontFamily:'monospace' };
+        const inputSt = { background:tBack('#0d0d20'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#cce'), borderRadius:3, padding:'3px 8px', fontSize:12, width:110, fontFamily:'monospace' };
         const rowSt = { display:'flex', alignItems:'center', gap:8, marginBottom:6 };
-        const lblSt = { fontSize:11, color:'#8888bb', width:60, textAlign:'right', flexShrink:0 };
+        const lblSt = { fontSize:11, color:tText('#8888bb'), width:60, textAlign:'right', flexShrink:0 };
         function onKey(e) {
           if (e.key === 'Enter') commitCoordInput();
           else if (e.key === 'Escape') setCoordInput(null);
           else if (e.key === 'Tab') { e.preventDefault(); const inputs = document.querySelectorAll('[data-coord-input]'); const cur = [...inputs].indexOf(e.target); inputs[(cur+1)%inputs.length]?.focus(); }
         }
         return (
-          <div style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', background:'rgba(8,8,28,0.97)', border:'1px solid #4455cc', borderRadius:6, padding:'14px 16px', zIndex:20, minWidth:220, boxShadow:'0 4px 16px rgba(0,0,0,0.7)' }}>
-            <div style={{ fontSize:12, fontWeight:600, color:'#8888ff', marginBottom:10 }}>Set Point ({unit})</div>
+          <div style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', background:tBack('rgba(8,8,28,0.97)'), border:`1px solid ${tLine('#4455cc')}`, borderRadius:6, padding:'14px 16px', zIndex:20, minWidth:220, boxShadow:'0 4px 16px rgba(0,0,0,0.7)' }}>
+            <div style={{ fontSize:12, fontWeight:600, color:tText('#8888ff'), marginBottom:10 }}>Set Point ({unit})</div>
             <div style={rowSt}><span style={lblSt}>X</span><input data-coord-input autoFocus style={inputSt} type="text" value={coordInput.x} onChange={e=>setCoordInput(c=>({...c,x:e.target.value}))} onKeyDown={onKey} /></div>
             <div style={rowSt}><span style={lblSt}>Y</span><input data-coord-input style={inputSt} type="text" value={coordInput.y} onChange={e=>setCoordInput(c=>({...c,y:e.target.value}))} onKeyDown={onKey} /></div>
-            <div style={{ fontSize:9, color:'#445566', marginTop:4 }}>Enter to place · Esc to cancel · Tab to switch fields</div>
+            <div style={{ fontSize:9, color:tText('#445566'), marginTop:4 }}>Enter to place · Esc to cancel · Tab to switch fields</div>
           </div>
         );
       })()}
 
       {activeTool === 'text' && (
-        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(10,30,60,0.88)', color: '#88ccff', padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: '1px solid rgba(80,160,255,0.4)', whiteSpace: 'nowrap' }}>
+        <div style={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: tBack('rgba(10,30,60,0.88)'), color: tText('#88ccff'), padding: '4px 14px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', border: `1px solid ${tLine('rgba(80,160,255,0.4)')}`, whiteSpace: 'nowrap' }}>
           <strong>Text</strong> — drag a box for it · Esc to cancel
         </div>
       )}
       {selBox && (() => {
         const crossing = selBox.x1 < selBox.x0;
         return <div data-sel-box="1" style={{ position: 'absolute', left: Math.min(selBox.x0, selBox.x1), top: Math.min(selBox.y0, selBox.y1), width: Math.abs(selBox.x1 - selBox.x0), height: Math.abs(selBox.y1 - selBox.y0), pointerEvents: 'none', boxSizing: 'border-box',
-          border: crossing ? '1.5px dashed #55dd88' : '1.5px solid #66aaff', background: crossing ? 'rgba(80,220,130,0.12)' : 'rgba(90,150,255,0.12)' }} />;
+          border: crossing ? `1.5px dashed ${tLine('#55dd88')}` : `1.5px solid ${tLine('#66aaff')}`, background: crossing ? tBack('rgba(80,220,130,0.12)') : tBack('rgba(90,150,255,0.12)') }} />;
       })()}
       {liveXf?.type === 'move' && (
-        <div style={{ position: 'absolute', bottom: 40, left: 8, background: 'rgba(10,30,60,0.88)', color: '#88ccff', padding: '3px 10px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', fontFamily: 'monospace' }}>
+        <div style={{ position: 'absolute', bottom: 40, left: 8, background: tBack('rgba(10,30,60,0.88)'), color: tText('#88ccff'), padding: '3px 10px', borderRadius: 4, fontSize: 11, pointerEvents: 'none', fontFamily: 'monospace' }}>
           Moved X {(liveXf.dx / (isInch ? 25.4 : 1)).toFixed(3)} Y {(liveXf.dy / (isInch ? 25.4 : 1)).toFixed(3)} · Shift = straight · Esc = put back
         </div>
       )}
@@ -3899,11 +3900,11 @@ export default function CAMCanvas({ tracePreview = null }) {
         return (
           <>
             <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
-              <polygon points={pts.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#88ccff" strokeDasharray="5 4" />
+              <polygon points={pts.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke={tText('#88ccff')} strokeDasharray="5 4" />
             </svg>
             {pts.map(p => (
               <div key={`${p.sx}${p.sy}`} title="Resize the box: the text refits" data-text-corner={`${p.sx},${p.sy}`}
-                style={{ position: 'absolute', left: p.x - 6, top: p.y - 6, width: 12, height: 12, background: '#88ccff', border: '1.5px solid #fff', cursor: p.sx === p.sy ? 'nesw-resize' : 'nwse-resize', boxSizing: 'border-box', zIndex: 5 }}
+                style={{ position: 'absolute', left: p.x - 6, top: p.y - 6, width: 12, height: 12, background: tBack('#88ccff'), border: `1.5px solid ${tLine('#fff')}`, cursor: p.sx === p.sy ? 'nesw-resize' : 'nwse-resize', boxSizing: 'border-box', zIndex: 5 }}
                 onMouseDown={e => startCorner(e, textShown.spec, textShown.layer, p.sx, p.sy)} />
             ))}
           </>
@@ -3925,12 +3926,12 @@ export default function CAMCanvas({ tracePreview = null }) {
         return (
           <>
             {/* Dashed selection bbox */}
-            <div style={{ position: 'absolute', left, top, width, height, border: '1.5px dashed rgba(255,204,68,0.7)', pointerEvents: 'none', boxSizing: 'border-box' }} />
+            <div style={{ position: 'absolute', left, top, width, height, border: `1.5px dashed ${tLine('rgba(255,204,68,0.7)')}`, pointerEvents: 'none', boxSizing: 'border-box' }} />
 
             {/* Rotate handle */}
             <div
               title="Rotate"
-              style={{ position: 'absolute', left: cx - hs, top: rotHandleY - hs, width: handleSize, height: handleSize, borderRadius: '50%', background: '#88ccff', border: '1.5px solid #fff', cursor: 'grab', boxSizing: 'border-box' }}
+              style={{ position: 'absolute', left: cx - hs, top: rotHandleY - hs, width: handleSize, height: handleSize, borderRadius: '50%', background: tBack('#88ccff'), border: `1.5px solid ${tLine('#fff')}`, cursor: 'grab', boxSizing: 'border-box' }}
               onMouseDown={e => { if (selCentre) startDrag(e, 'rotate', { cx: selCentre.x, cy: selCentre.y, startAngle: Math.atan2(c2w(e.clientX - canvasRef.current.getBoundingClientRect().left, e.clientY - canvasRef.current.getBoundingClientRect().top).y - selCentre.y, c2w(e.clientX - canvasRef.current.getBoundingClientRect().left, e.clientY - canvasRef.current.getBoundingClientRect().top).x - selCentre.x) }); }}
             />
 
@@ -3939,7 +3940,7 @@ export default function CAMCanvas({ tracePreview = null }) {
               <div
                 key={key}
                 title="Scale"
-                style={{ position: 'absolute', left: x - hs, top: y - hs, width: handleSize, height: handleSize, background: '#ffcc44', border: '1.5px solid #fff', cursor: 'nwse-resize', boxSizing: 'border-box' }}
+                style={{ position: 'absolute', left: x - hs, top: y - hs, width: handleSize, height: handleSize, background: tBack('#ffcc44'), border: `1.5px solid ${tLine('#fff')}`, cursor: 'nwse-resize', boxSizing: 'border-box' }}
                 onMouseDown={e => { if (selCentre) startDrag(e, 'scale', { cx: selCentre.x, cy: selCentre.y }); }}
               />
             ))}
@@ -3947,7 +3948,7 @@ export default function CAMCanvas({ tracePreview = null }) {
             {/* Delete button */}
             <div
               title="Delete (Del)"
-              style={{ position: 'absolute', left: left + width + 4, top: top - 2, background: '#cc2222', color: '#fff', border: 'none', borderRadius: 3, width: 18, height: 18, fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}
+              style={{ position: 'absolute', left: left + width + 4, top: top - 2, background: tBack('#cc2222'), color: tText('#fff'), border: 'none', borderRadius: 3, width: 18, height: 18, fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}
               onMouseDown={e => { e.stopPropagation(); dispatch({ type: 'DELETE_ENTITIES', payload: selectedEntityIds }); }}
             >
               ✕
@@ -3958,7 +3959,7 @@ export default function CAMCanvas({ tracePreview = null }) {
 
       {/* ── Command mode banner ───────────────────────────────────────────── */}
       {cmdMode && !transformInput && (
-        <div style={{ position:'absolute', top:8, left:'50%', transform:'translateX(-50%)', background:'rgba(30,10,30,0.92)', color:'#ff88ff', padding:'4px 14px', borderRadius:4, fontSize:11, pointerEvents:'none', border:'1px solid rgba(255,68,255,0.4)', whiteSpace:'nowrap' }}>
+        <div style={{ position:'absolute', top:8, left:'50%', transform:'translateX(-50%)', background:tBack('rgba(30,10,30,0.92)'), color:tText('#ff88ff'), padding:'4px 14px', borderRadius:4, fontSize:11, pointerEvents:'none', border:`1px solid ${tLine('rgba(255,68,255,0.4)')}`, whiteSpace:'nowrap' }}>
           {cmdMode.type === 'moveBase'  && <><strong>Move</strong> — click base point · Esc to cancel</>}
           {cmdMode.type === 'moveDest'  && <><strong>Move</strong> — click destination · Esc to cancel</>}
           {cmdMode.type === 'pasteBase' && <><strong>Copy with Base Point</strong> — click to set base · Esc to cancel</>}
@@ -3969,14 +3970,14 @@ export default function CAMCanvas({ tracePreview = null }) {
       {/* ── Transform input overlay (scale / rotate) ─────────────────────── */}
       {transformInput && (() => {
         const { type, vals } = transformInput;
-        const inputSt = { background:'#0d0d20', border:'1px solid #3344aa', color:'#cce', borderRadius:3, padding:'3px 6px', fontSize:11, width:90, fontFamily:'monospace' };
+        const inputSt = { background:tBack('#0d0d20'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#cce'), borderRadius:3, padding:'3px 6px', fontSize:11, width:90, fontFamily:'monospace' };
         const rowSt = { display:'flex', alignItems:'center', gap:6, marginBottom:4 };
-        const lblSt = { fontSize:10, color:'#8888bb', width:60, textAlign:'right', flexShrink:0 };
+        const lblSt = { fontSize:10, color:tText('#8888bb'), width:60, textAlign:'right', flexShrink:0 };
         const updTI = (k, v) => setTransformInput(ti => ({ ...ti, vals: { ...ti.vals, [k]: v } }));
         const onKey = (e) => { if (e.key === 'Enter') commitTransformInput(); else if (e.key === 'Escape') setTransformInput(null); };
         return (
-          <div style={{ position:'absolute', left:'50%', top:'50%', transform:'translate(-50%,-50%)', background:'rgba(8,8,28,0.97)', border:'1px solid #3344aa', borderRadius:5, padding:'10px 14px', zIndex:20, fontSize:11, color:'#aab', boxShadow:'0 2px 12px rgba(0,0,0,0.7)', minWidth:200 }}>
-            <div style={{ fontSize:11, color:'#8888bb', marginBottom:8 }}>{type === 'scale' ? 'Scale Selected' : 'Rotate Selected'}</div>
+          <div style={{ position:'absolute', left:'50%', top:'50%', transform:'translate(-50%,-50%)', background:tBack('rgba(8,8,28,0.97)'), border:`1px solid ${tLine('#3344aa')}`, borderRadius:5, padding:'10px 14px', zIndex:20, fontSize:11, color:tText('#aab'), boxShadow:'0 2px 12px rgba(0,0,0,0.7)', minWidth:200 }}>
+            <div style={{ fontSize:11, color:tText('#8888bb'), marginBottom:8 }}>{type === 'scale' ? 'Scale Selected' : 'Rotate Selected'}</div>
             {type === 'scale' && (
               <div style={rowSt}><span style={lblSt}>Factor</span><input autoFocus style={inputSt} type="text" placeholder="e.g. 2 or 0.5" value={vals.factor} onChange={e=>updTI('factor',e.target.value)} onKeyDown={onKey} /></div>
             )}
@@ -3984,8 +3985,8 @@ export default function CAMCanvas({ tracePreview = null }) {
               <div style={rowSt}><span style={lblSt}>Degrees</span><input autoFocus style={inputSt} type="text" placeholder="e.g. 45 or -90" value={vals.angle} onChange={e=>updTI('angle',e.target.value)} onKeyDown={onKey} /></div>
             )}
             <div style={{ display:'flex', gap:6, marginTop:4 }}>
-              <button onClick={commitTransformInput} style={{ flex:1, background:'#1a3a1a', border:'1px solid #44aa44', color:'#88ff88', borderRadius:3, padding:'3px 0', fontSize:11, cursor:'pointer' }}>Apply</button>
-              <button onClick={() => setTransformInput(null)} style={{ flex:1, background:'#1a1a3a', border:'1px solid #3344aa', color:'#8888cc', borderRadius:3, padding:'3px 0', fontSize:11, cursor:'pointer' }}>Cancel</button>
+              <button onClick={commitTransformInput} style={{ flex:1, background:tBack('#1a3a1a'), border:`1px solid ${tLine('#44aa44')}`, color:tText('#88ff88'), borderRadius:3, padding:'3px 0', fontSize:11, cursor:'pointer' }}>Apply</button>
+              <button onClick={() => setTransformInput(null)} style={{ flex:1, background:tBack('#1a1a3a'), border:`1px solid ${tLine('#3344aa')}`, color:tText('#8888cc'), borderRadius:3, padding:'3px 0', fontSize:11, cursor:'pointer' }}>Cancel</button>
             </div>
           </div>
         );
@@ -3995,8 +3996,8 @@ export default function CAMCanvas({ tracePreview = null }) {
       {contextMenu && (() => {
         const hasSel = selectedEntityIds.length > 0;
         const hasCB  = clipboardRef.current.length > 0;
-        const mnuSt = { position:'absolute', left:contextMenu.x, top:contextMenu.y, background:'#151528', border:'1px solid #3344aa', borderRadius:5, zIndex:25, minWidth:190, boxShadow:'0 4px 16px rgba(0,0,0,0.7)', overflow:'hidden', fontSize:12 };
-        const divSt = { borderTop:'1px solid #2a2a50', margin:'2px 0' };
+        const mnuSt = { position:'absolute', left:contextMenu.x, top:contextMenu.y, background:tBack('#151528'), border:`1px solid ${tLine('#3344aa')}`, borderRadius:5, zIndex:25, minWidth:190, boxShadow:'0 4px 16px rgba(0,0,0,0.7)', overflow:'hidden', fontSize:12 };
+        const divSt = { borderTop:`1px solid ${tLine('#2a2a50')}`, margin:'2px 0' };
         return (
           <div style={mnuSt} data-ctx-menu="1">
             {pickedText && <>
@@ -4024,7 +4025,7 @@ export default function CAMCanvas({ tracePreview = null }) {
               <CtxItem label="Paste" onClick={ctxPaste} />
             </>}
             {!hasSel && !hasCB && (
-              <div style={{ padding:'8px 14px', color:'#555577', fontSize:11 }}>Nothing selected</div>
+              <div style={{ padding:'8px 14px', color:tText('#555577'), fontSize:11 }}>Nothing selected</div>
             )}
           </div>
         );
@@ -4093,7 +4094,7 @@ function tabWorldPosForT(t, contours) {
 // Maps a pass index to a distinct hue: red (shallow) → blue (deep).
 function passColor(index, total) {
   const hue = Math.round((index / Math.max(total - 1, 1)) * 270);
-  return `hsl(${hue}, 85%, 55%)`;
+  return `hsl(${hue}, 85%, ${getTheme() === 'light' ? 38 : 55}%)`;
 }
 
 // Returns the two connectable endpoint positions for line/arc/polyline.
@@ -4164,7 +4165,7 @@ function findConnectedEntities(startEntity, allEntities, allLayers) {
 
 function CanvasButton({ title, onClick, children }) {
   return (
-    <button onClick={onClick} title={title} style={{ width: 28, height: 28, background: 'rgba(30,30,60,0.8)', border: '1px solid #444488', color: '#aaaacc', borderRadius: 4, cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <button onClick={onClick} title={title} style={{ width: 28, height: 28, background: tBack('rgba(30,30,60,0.8)'), border: `1px solid ${tLine('#444488')}`, color: tText('#aaaacc'), borderRadius: 4, cursor: 'pointer', fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {children}
     </button>
   );

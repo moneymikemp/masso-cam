@@ -1,24 +1,25 @@
 import React, { useState } from 'react';
 import { useApp } from '../../store/AppContext';
 import { estimateCycleTime, formatTime } from '../../gcode/postprocessor';
+import { tBack, tLine, tText } from '../../theme';
 
 const S = {
-  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: '#0d0d1a', color: '#ccc' },
-  header: { padding: '8px 10px', borderBottom: '1px solid #2a2a50', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 },
-  title: { fontSize: 12, fontWeight: 600, color: '#8888bb', textTransform: 'uppercase', letterSpacing: 1, flex: 1 },
-  genBtn: { background: '#2a2a5a', border: '1px solid #3a3aaa', color: '#8888ff', cursor: 'pointer', fontSize: 11, padding: '4px 10px', borderRadius: 3 },
-  exportBtn: { background: '#1a3a2a', border: '1px solid #2a5a3a', color: '#44cc88', cursor: 'pointer', fontSize: 11, padding: '4px 10px', borderRadius: 3 },
-  stats: { padding: '6px 10px', borderBottom: '1px solid #1a1a38', display: 'flex', gap: 16, fontSize: 10, flexShrink: 0 },
-  stat: { color: '#555577' },
-  statVal: { color: '#8888cc', marginLeft: 4 },
-  pre: { flex: 1, overflow: 'auto', padding: '8px 10px', fontFamily: 'monospace', fontSize: 10.5, lineHeight: 1.5, color: '#8888aa', whiteSpace: 'pre', background: '#080810' },
-  empty: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#333355', fontSize: 12, flexDirection: 'column', gap: 8 },
-  postSection: { borderTop: '1px solid #2a2a50', padding: '8px 10px', flexShrink: 0 },
-  postTitle: { fontSize: 10, color: '#5555aa', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 },
+  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: tBack('#0d0d1a'), color: tText('#ccc') },
+  header: { padding: '8px 10px', borderBottom: `1px solid ${tLine('#2a2a50')}`, display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 },
+  title: { fontSize: 12, fontWeight: 600, color: tText('#8888bb'), textTransform: 'uppercase', letterSpacing: 1, flex: 1 },
+  genBtn: { background: tBack('#2a2a5a'), border: `1px solid ${tLine('#3a3aaa')}`, color: tText('#8888ff'), cursor: 'pointer', fontSize: 11, padding: '4px 10px', borderRadius: 3 },
+  exportBtn: { background: tBack('#1a3a2a'), border: `1px solid ${tLine('#2a5a3a')}`, color: tText('#44cc88'), cursor: 'pointer', fontSize: 11, padding: '4px 10px', borderRadius: 3 },
+  stats: { padding: '6px 10px', borderBottom: `1px solid ${tLine('#1a1a38')}`, display: 'flex', gap: 16, fontSize: 10, flexShrink: 0 },
+  stat: { color: tText('#555577') },
+  statVal: { color: tText('#8888cc'), marginLeft: 4 },
+  pre: { flex: 1, overflow: 'auto', padding: '8px 10px', fontFamily: 'monospace', fontSize: 10.5, lineHeight: 1.5, color: tText('#8888aa'), whiteSpace: 'pre', background: tBack('#080810') },
+  empty: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: tText('#333355'), fontSize: 12, flexDirection: 'column', gap: 8 },
+  postSection: { borderTop: `1px solid ${tLine('#2a2a50')}`, padding: '8px 10px', flexShrink: 0 },
+  postTitle: { fontSize: 10, color: tText('#5555aa'), textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 },
   postGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 },
   postRow: { display: 'flex', alignItems: 'center', gap: 4 },
-  postLabel: { fontSize: 10, color: '#666688', width: 80, flexShrink: 0 },
-  postInput: { flex: 1, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 4px', fontSize: 10 },
+  postLabel: { fontSize: 10, color: tText('#666688'), width: 80, flexShrink: 0 },
+  postInput: { flex: 1, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 4px', fontSize: 10 },
 };
 
 // onPlasmaExport: on the PLASMA screen, Generate and Export post the Plasma
@@ -72,19 +73,19 @@ export default function GcodePanel({ onPlasmaExport, onGenerate, onExport }) {
         <div style={S.empty}>
           <div style={{ fontSize: 32 }}>📄</div>
           <div>Click Generate to preview G-code</div>
-          {enabledOps.length === 0 && <div style={{ fontSize: 11, color: '#222244' }}>Add and calculate operations first</div>}
+          {enabledOps.length === 0 && <div style={{ fontSize: 11, color: tText('#222244') }}>Add and calculate operations first</div>}
         </div>
       ) : (
         <pre style={S.pre}>
           {gcodeOutput.split('\n').map((line, i) => {
-            let color = '#8888aa';
-            if (line.startsWith('(')) color = '#555577';
-            else if (line.startsWith('G0')) color = '#cc4444';
-            else if (line.startsWith('G1')) color = '#44cc88';
-            else if (line.startsWith('G2') || line.startsWith('G3')) color = '#44aacc';
-            else if (line.startsWith('M')) color = '#ccaa44';
-            else if (line.startsWith('N')) color = '#666688';
-            else if (line === '%') color = '#884488';
+            let color = tText('#8888aa');
+            if (line.startsWith('(')) color = tText('#555577');
+            else if (line.startsWith('G0')) color = tText('#cc4444');
+            else if (line.startsWith('G1')) color = tText('#44cc88');
+            else if (line.startsWith('G2') || line.startsWith('G3')) color = tText('#44aacc');
+            else if (line.startsWith('M')) color = tText('#ccaa44');
+            else if (line.startsWith('N')) color = tText('#666688');
+            else if (line === '%') color = tText('#884488');
             return <span key={i} style={{ color, display: 'block' }}>{line}</span>;
           })}
         </pre>
@@ -93,7 +94,7 @@ export default function GcodePanel({ onPlasmaExport, onGenerate, onExport }) {
       <div style={S.postSection}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setShowPost(!showPost)}>
           <span style={S.postTitle}>Post Processor Settings</span>
-          <span style={{ fontSize: 10, color: '#555577' }}>{showPost ? '▲' : '▼'}</span>
+          <span style={{ fontSize: 10, color: tText('#555577') }}>{showPost ? '▲' : '▼'}</span>
         </div>
         {showPost && (
           <div style={S.postGrid}>

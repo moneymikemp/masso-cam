@@ -3,6 +3,7 @@ import { useApp, getDefaultParams } from '../../store/AppContext';
 import { generateToolpath, computeVCarveMedialAxis, computeCornerLiftPolylines } from '../../cam/toolpath';
 import { calculateOperation } from '../../cam/calculate';
 import OperationParams from './OperationParams';
+import { tBack, tLine, tText } from '../../theme';
 
 // The PLASMA screen's operation list — CAM's router operations don't show there, and Plasma Cut doesn't show on CAM.
 const PLASMA_OP_TYPES = [
@@ -32,32 +33,32 @@ const OP_TYPES = [
 ];
 
 const S = {
-  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: '#13132a', color: '#ccc', overflow: 'hidden' },
-  header: { padding: '8px 10px', borderBottom: '1px solid #2a2a50', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
-  headerTitle: { fontSize: 12, fontWeight: 600, color: '#8888bb', textTransform: 'uppercase', letterSpacing: 1 },
-  addBtn: { fontSize: 18, background: 'none', border: '1px solid #3a3a70', color: '#6666cc', borderRadius: 4, width: 24, height: 24, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 },
+  panel: { height: '100%', display: 'flex', flexDirection: 'column', background: tBack('#13132a'), color: tText('#ccc'), overflow: 'hidden' },
+  header: { padding: '8px 10px', borderBottom: `1px solid ${tLine('#2a2a50')}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 },
+  headerTitle: { fontSize: 12, fontWeight: 600, color: tText('#8888bb'), textTransform: 'uppercase', letterSpacing: 1 },
+  addBtn: { fontSize: 18, background: 'none', border: `1px solid ${tLine('#3a3a70')}`, color: tText('#6666cc'), borderRadius: 4, width: 24, height: 24, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 },
   opList: full => ({ flex: full ? 1 : '0 1 auto', maxHeight: full ? undefined : '40%', overflow: 'auto', padding: '4px 0' }),
   opRow: (selected, enabled) => ({
     display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', cursor: 'pointer',
-    background: selected ? '#22224a' : 'transparent',
-    borderLeft: `3px solid ${selected ? '#5555cc' : 'transparent'}`,
+    background: selected ? tBack('#22224a') : 'transparent',
+    borderLeft: `3px solid ${selected ? tLine('#5555cc') : 'transparent'}`,
     opacity: enabled ? 1 : 0.45,
   }),
-  opIcon: { fontSize: 14, width: 20, textAlign: 'center', color: '#7777cc' },
-  opName: { flex: 1, fontSize: 12, color: '#ccccdd', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  opStatus: (hasPath) => ({ width: 8, height: 8, borderRadius: '50%', background: hasPath ? '#44cc88' : '#665544', flexShrink: 0 }),
+  opIcon: { fontSize: 14, width: 20, textAlign: 'center', color: tText('#7777cc') },
+  opName: { flex: 1, fontSize: 12, color: tText('#ccccdd'), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  opStatus: (hasPath) => ({ width: 8, height: 8, borderRadius: '50%', background: hasPath ? tBack('#44cc88') : tBack('#665544'), flexShrink: 0 }),
   opActions: { display: 'flex', gap: 2, flexShrink: 0 },
-  iconBtn: { background: 'none', border: 'none', color: '#666688', cursor: 'pointer', fontSize: 12, padding: '2px 3px', borderRadius: 2 },
-  calcBtn: { background: '#2a2a5a', border: '1px solid #3a3aaa', color: '#8888ff', cursor: 'pointer', fontSize: 10, padding: '3px 8px', borderRadius: 3, marginLeft: 4 },
-  divider: { borderTop: '1px solid #22224a', margin: '4px 0' },
-  paramsArea: { borderTop: '1px solid #2a2a50', overflow: 'auto', flex: 1, minHeight: 0 },
-  noOps: { padding: 20, textAlign: 'center', color: '#444466', fontSize: 12 },
+  iconBtn: { background: 'none', border: 'none', color: tText('#666688'), cursor: 'pointer', fontSize: 12, padding: '2px 3px', borderRadius: 2 },
+  calcBtn: { background: tBack('#2a2a5a'), border: `1px solid ${tLine('#3a3aaa')}`, color: tText('#8888ff'), cursor: 'pointer', fontSize: 10, padding: '3px 8px', borderRadius: 3, marginLeft: 4 },
+  divider: { borderTop: `1px solid ${tLine('#22224a')}`, margin: '4px 0' },
+  paramsArea: { borderTop: `1px solid ${tLine('#2a2a50')}`, overflow: 'auto', flex: 1, minHeight: 0 },
+  noOps: { padding: 20, textAlign: 'center', color: tText('#444466'), fontSize: 12 },
   typeGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, padding: 8 },
-  typeBtn: { background: '#1a1a3a', border: '1px solid #2a2a50', color: '#9999cc', borderRadius: 4, padding: '6px 8px', cursor: 'pointer', textAlign: 'left', fontSize: 11 },
+  typeBtn: { background: tBack('#1a1a3a'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#9999cc'), borderRadius: 4, padding: '6px 8px', cursor: 'pointer', textAlign: 'left', fontSize: 11 },
   typeBtnLabel: { fontWeight: 600, display: 'block', marginBottom: 1 },
-  typeBtnDesc: { fontSize: 9, color: '#555577', display: 'block' },
-  assignBtn: { background: '#1a3a2a', border: '1px solid #2a5a3a', color: '#44cc88', borderRadius: 3, fontSize: 10, padding: '3px 8px', cursor: 'pointer', width: '100%' },
-  warnings: { background: '#3a1a1a', borderTop: '1px solid #5a2a2a', padding: '4px 8px', fontSize: 10, color: '#cc8888' },
+  typeBtnDesc: { fontSize: 9, color: tText('#555577'), display: 'block' },
+  assignBtn: { background: tBack('#1a3a2a'), border: `1px solid ${tLine('#2a5a3a')}`, color: tText('#44cc88'), borderRadius: 3, fontSize: 10, padding: '3px 8px', cursor: 'pointer', width: '100%' },
+  warnings: { background: tBack('#3a1a1a'), borderTop: `1px solid ${tLine('#5a2a2a')}`, padding: '4px 8px', fontSize: 10, color: tText('#cc8888') },
 };
 
 export default function OperationsPanel() {
@@ -216,9 +217,9 @@ export default function OperationsPanel() {
                 {(() => {
                   const lid = op.params?.linkedOpId;
                   const partner = lid && operations.find(o => o.id === lid);
-                  return partner ? <span style={{ fontSize: 9, color: '#9966ff', flexShrink: 0 }} title={`Linked to "${partner.name}"`}>⛓</span> : null;
+                  return partner ? <span style={{ fontSize: 9, color: tText('#9966ff'), flexShrink: 0 }} title={`Linked to "${partner.name}"`}>⛓</span> : null;
                 })()}
-                <span style={{ fontSize: 9, color: '#555577', flexShrink: 0 }}>{op.selectedIds?.length > 0 ? `${op.selectedIds.length}sel` : 'all'}</span>
+                <span style={{ fontSize: 9, color: tText('#555577'), flexShrink: 0 }}>{op.selectedIds?.length > 0 ? `${op.selectedIds.length}sel` : 'all'}</span>
                 <div style={S.opStatus(!!op.toolpath?.moves?.length)} title={op.toolpath && !op.toolpath.moves?.length ? 'Nothing to cut with these settings' : op.toolpath ? `${op.toolpath.moves.length} moves` : op.recalc ? 'Will be recalculated' : 'Not calculated'} />
                 <div style={S.opActions}>
                   {isSelected && (
@@ -229,7 +230,7 @@ export default function OperationsPanel() {
                     </>
                   )}
                   <button style={S.iconBtn} onClick={(e) => toggleOp(op.id, e)} title={op.enabled ? 'Disable' : 'Enable'}>{op.enabled ? '●' : '○'}</button>
-                  <button style={{ ...S.iconBtn, color: '#884444' }} onClick={(e) => deleteOp(op.id, e)} title="Delete">✕</button>
+                  <button style={{ ...S.iconBtn, color: tText('#884444') }} onClick={(e) => deleteOp(op.id, e)} title="Delete">✕</button>
                 </div>
               </div>
             </div>
@@ -239,8 +240,8 @@ export default function OperationsPanel() {
 
       {selectedOp && (
         <div style={S.paramsArea}>
-          <div style={{ padding: '6px 8px', borderBottom: '1px solid #2a2a50', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, color: '#8888bb', fontWeight: 600 }}>{selectedOp.name}</span>
+          <div style={{ padding: '6px 8px', borderBottom: `1px solid ${tLine('#2a2a50')}`, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, color: tText('#8888bb'), fontWeight: 600 }}>{selectedOp.name}</span>
             {selectedEntityIds.length > 0 && (
               <button style={S.assignBtn} onClick={() => dispatch({ type: 'ASSIGN_SELECTED_TO_OPERATION', payload: selectedOp.id })}>
                 ← Assign {selectedEntityIds.length} selected
@@ -248,7 +249,7 @@ export default function OperationsPanel() {
             )}
             {(selectedOp.type === 'vcarve5' || selectedOp.type === 'cornerlift') && (
               <button
-                style={{ ...S.calcBtn, background: showSkeleton ? '#2a1a5a' : '#2a2a5a', color: showSkeleton ? '#cc44ff' : '#8888ff', borderColor: showSkeleton ? '#9933ff' : '#3a3aaa' }}
+                style={{ ...S.calcBtn, background: showSkeleton ? tBack('#2a1a5a') : tBack('#2a2a5a'), color: showSkeleton ? tText('#cc44ff') : tText('#8888ff'), borderColor: showSkeleton ? tLine('#9933ff') : tLine('#3a3aaa') }}
                 onClick={() => toggleSkeleton(selectedOp)}
                 title="Show medial axis (skeleton) overlay on canvas"
               >

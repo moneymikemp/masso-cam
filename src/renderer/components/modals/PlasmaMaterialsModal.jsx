@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DEFAULT_PLASMA_MATERIALS, loadPlasmaMaterials, savePlasmaMaterials } from '../../plasma/plasmaMaterials';
+import { tBack, tLine, tText, tShade } from '../../theme';
 
 // Plasma material library editor (PLASMA screen → ⚡ Materials). Kerf, cut
 // feed and lead-in per material/thickness — what a Plasma Cut needs for its
@@ -10,21 +11,21 @@ import { DEFAULT_PLASMA_MATERIALS, loadPlasmaMaterials, savePlasmaMaterials } fr
 const MM = 25.4;
 
 const S = {
-  overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  box: { background: '#1a1a38', border: '1px solid #3a3a70', borderRadius: 8, padding: '18px 20px', width: 1180, maxWidth: '96vw', maxHeight: '88vh', display: 'flex', flexDirection: 'column', color: '#ccc', fontFamily: 'system-ui,sans-serif' },
-  title: { fontSize: 15, fontWeight: 700, color: '#aaaaff', marginBottom: 12 },
+  overlay: { position: 'fixed', inset: 0, background: tShade('rgba(0,0,0,0.7)'), zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  box: { background: tBack('#1a1a38'), border: `1px solid ${tLine('#3a3a70')}`, borderRadius: 8, padding: '18px 20px', width: 1180, maxWidth: '96vw', maxHeight: '88vh', display: 'flex', flexDirection: 'column', color: tText('#ccc'), fontFamily: 'system-ui,sans-serif' },
+  title: { fontSize: 15, fontWeight: 700, color: tText('#aaaaff'), marginBottom: 12 },
   body: { display: 'grid', gridTemplateColumns: '180px 1fr', gap: 12, minHeight: 0, flex: 1 },
-  list: { background: '#0d0d20', border: '1px solid #2a2a50', borderRadius: 4, overflowY: 'auto' },
-  item: sel => ({ padding: '6px 10px', fontSize: 12, cursor: 'pointer', background: sel ? '#2a2a60' : 'transparent', color: sel ? '#fff' : '#aaaacc' }),
-  input: { background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '3px 6px', fontSize: 12, width: '100%', boxSizing: 'border-box' },
-  th: { fontSize: 10, color: '#8888aa', textAlign: 'left', padding: '2px 4px', fontWeight: 600 },
+  list: { background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, borderRadius: 4, overflowY: 'auto' },
+  item: sel => ({ padding: '6px 10px', fontSize: 12, cursor: 'pointer', background: sel ? tBack('#2a2a60') : 'transparent', color: sel ? tText('#fff') : tText('#aaaacc') }),
+  input: { background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '3px 6px', fontSize: 12, width: '100%', boxSizing: 'border-box' },
+  th: { fontSize: 10, color: tText('#8888aa'), textAlign: 'left', padding: '2px 4px', fontWeight: 600 },
   td: { padding: '2px 4px' },
-  link: { background: 'none', border: 'none', color: '#88aaff', cursor: 'pointer', fontSize: 12, padding: '6px 0' },
-  del: armed => ({ background: armed ? '#aa3333' : '#2a2a4a', border: '1px solid #3a3a60', color: armed ? '#fff' : '#aaa', borderRadius: 3, fontSize: 11, cursor: 'pointer', padding: '2px 8px', whiteSpace: 'nowrap' }),
+  link: { background: 'none', border: 'none', color: tText('#88aaff'), cursor: 'pointer', fontSize: 12, padding: '6px 0' },
+  del: armed => ({ background: armed ? tBack('#aa3333') : tBack('#2a2a4a'), border: `1px solid ${tLine('#3a3a60')}`, color: armed ? tText('#fff') : tText('#aaa'), borderRadius: 3, fontSize: 11, cursor: 'pointer', padding: '2px 8px', whiteSpace: 'nowrap' }),
   btnRow: { display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 14 },
   btn: { padding: '6px 16px', borderRadius: 4, cursor: 'pointer', fontSize: 12, border: 'none' },
-  primary: { background: '#3a3aaa', color: '#fff' },
-  secondary: { background: '#2a2a4a', color: '#aaa', border: '1px solid #3a3a60' },
+  primary: { background: tBack('#3a3aaa'), color: tText('#fff') },
+  secondary: { background: tBack('#2a2a4a'), color: tText('#aaa'), border: `1px solid ${tLine('#3a3a60')}` },
 };
 
 function slug(s) {
@@ -103,7 +104,7 @@ export default function PlasmaMaterialsModal({ isInch, onClose, onSaved }) {
           <div style={{ overflowY: 'auto', minHeight: 0 }}>
             {selected && <>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontSize: 11, color: '#8888aa' }}>Name</span>
+                <span style={{ fontSize: 11, color: tText('#8888aa') }}>Name</span>
                 <input style={{ ...S.input, width: 260 }} value={selected.name} onChange={e => update(m => ({ ...m, name: e.target.value }))} />
                 <div style={{ flex: 1 }} />
                 <DeleteBtn label="Delete Material" onDelete={() => { setMaterials(ms => ms.filter(m => m.id !== selectedId)); setSelectedId(materials.find(m => m.id !== selectedId)?.id ?? null); }} />

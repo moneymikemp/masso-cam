@@ -7,16 +7,17 @@ import { carvedShare, modelSize, reliefBits, ridgeHeight, turnModel } from '../.
 import { pickStl } from '../../cam/stlFile';
 import { vBit } from '../../cam/vcarveEngine';
 import { loadPlasmaMaterials, findThickness, paramsFromThickness } from '../../plasma/plasmaMaterials';
+import { tBack, tLine, tText } from '../../theme';
 
 const S = {
   form: { padding: '6px 8px', fontSize: 11 },
   row: { display: 'flex', alignItems: 'center', marginBottom: 5, gap: 4 },
-  label: { color: '#8888aa', width: 120, flexShrink: 0, fontSize: 10, display: 'flex', alignItems: 'center', gap: 2 },
-  input: { flex: 1, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 },
-  select: { flex: 1, minWidth: 0, background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '2px 4px', fontSize: 11 },
+  label: { color: tText('#8888aa'), width: 120, flexShrink: 0, fontSize: 10, display: 'flex', alignItems: 'center', gap: 2 },
+  input: { flex: 1, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 },
+  select: { flex: 1, minWidth: 0, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '2px 4px', fontSize: 11 },
   check: { marginRight: 4 },
-  section: { color: '#5555aa', fontSize: 9, textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 3, borderBottom: '1px solid #1a1a38', paddingBottom: 2 },
-  unit: { color: '#555577', fontSize: 10, flexShrink: 0 },
+  section: { color: tText('#5555aa'), fontSize: 9, textTransform: 'uppercase', letterSpacing: 1, marginTop: 8, marginBottom: 3, borderBottom: `1px solid ${tLine('#1a1a38')}`, paddingBottom: 2 },
+  unit: { color: tText('#555577'), fontSize: 10, flexShrink: 0 },
 };
 
 function Tip({ text }) {
@@ -25,7 +26,7 @@ function Tip({ text }) {
   return (
     <span
       ref={ref}
-      style={{ marginLeft: 2, color: '#444466', cursor: 'default', fontSize: 10, flexShrink: 0, lineHeight: 1 }}
+      style={{ marginLeft: 2, color: tText('#444466'), cursor: 'default', fontSize: 10, flexShrink: 0, lineHeight: 1 }}
       onMouseEnter={() => {
         const r = ref.current.getBoundingClientRect();
         setPos({ x: r.right + 6, y: r.top - 2 });
@@ -39,9 +40,9 @@ function Tip({ text }) {
           left: pos.x,
           top: pos.y,
           maxWidth: 260,
-          background: '#1a1a38',
-          border: '1px solid #3a3a60',
-          color: '#ccccee',
+          background: tBack('#1a1a38'),
+          border: `1px solid ${tLine('#3a3a60')}`,
+          color: tText('#ccccee'),
           fontSize: 10,
           borderRadius: 4,
           padding: '6px 9px',
@@ -228,7 +229,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
     <>
       <div style={S.section}>Boundary</div>
       <Field label="Clip to">
-        <span style={{ ...S.input, color: hasBoundary ? '#88ff88' : '#888888', fontSize: 10, display: 'flex', alignItems: 'center' }}>
+        <span style={{ ...S.input, color: hasBoundary ? tText('#88ff88') : tText('#888888'), fontSize: 10, display: 'flex', alignItems: 'center' }}>
           {hasBoundary ? `${p.boundaryIds.length} entit${p.boundaryIds.length === 1 ? 'y' : 'ies'}` : 'Stock rectangle'}
         </span>
       </Field>
@@ -238,7 +239,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
                     onClick={() => set('boundaryIds', [...state.selectedEntityIds])}>
               Use {nSel} selected
             </button>
-          : <button style={{ ...S.input, cursor: 'pointer', textAlign: 'center', color: hasBoundary ? '#ff8888' : '#555577' }}
+          : <button style={{ ...S.input, cursor: 'pointer', textAlign: 'center', color: hasBoundary ? tText('#ff8888') : tText('#555577') }}
                     onClick={() => set('boundaryIds', null)}
                     disabled={!hasBoundary}>
               {hasBoundary ? 'Clear (use stock)' : 'Select entities first'}
@@ -376,10 +377,10 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             return <>
               <div style={S.row}>
                 <span style={S.label}>Tabs placed</span>
-                <span style={{ color: placed > 0 ? '#88ffaa' : '#666688', fontSize: 11 }}>{placed}</span>
+                <span style={{ color: placed > 0 ? tText('#88ffaa') : tText('#666688'), fontSize: 11 }}>{placed}</span>
               </div>
               {noContour && (
-                <div style={{ ...S.row, color: '#aa8844', fontSize: 10, paddingLeft: 4 }}>
+                <div style={{ ...S.row, color: tText('#aa8844'), fontSize: 10, paddingLeft: 4 }}>
                   Calculate toolpath first to enable placement
                 </div>
               )}
@@ -387,16 +388,16 @@ export default function OperationParams({ op, tools, operations = [], onChange }
                 <button
                   disabled={noContour}
                   style={{ ...S.input, cursor: noContour ? 'default' : 'pointer', textAlign: 'center', opacity: noContour ? 0.4 : 1,
-                    background: isActive ? '#2a1040' : '#0d0d20',
-                    borderColor: isActive ? '#9944ff' : '#2a2a50',
-                    color: isActive ? '#cc88ff' : '#ccccee' }}
+                    background: isActive ? tBack('#2a1040') : tBack('#0d0d20'),
+                    borderColor: isActive ? tLine('#9944ff') : tLine('#2a2a50'),
+                    color: isActive ? tText('#cc88ff') : tText('#ccccee') }}
                   onClick={() => dispatch({ type: 'SET_TAB_PLACEMENT', payload: { active: !isActive, opId: isActive ? null : op.id } })}>
                   {isActive ? 'Done Placing' : 'Place on Canvas'}
                 </button>
               </Field>
               {placed > 0 && (
                 <Field label="">
-                  <button style={{ ...S.input, cursor: 'pointer', textAlign: 'center', color: '#ff8888' }}
+                  <button style={{ ...S.input, cursor: 'pointer', textAlign: 'center', color: tText('#ff8888') }}
                     onClick={() => dispatch({ type: 'UPDATE_TAB_POSITIONS', payload: { opId: op.id, positions: [] } })}>
                     Clear All Tabs
                   </button>
@@ -771,7 +772,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
             </select>
           </Field>
           {linkedOp && (
-            <div style={{ padding: '1px 0 4px', fontSize: 9, color: '#9966ff', lineHeight: 1.5 }}>
+            <div style={{ padding: '1px 0 4px', fontSize: 9, color: tText('#9966ff'), lineHeight: 1.5 }}>
               ⛓ Syncing: Bit (tip ⌀, angle, ball tip) · Top of stock
             </div>
           )}
@@ -779,7 +780,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           {/* Reactive entity-assignment guard — reads op.selectedIds directly so it
               clears immediately after the Assign button is clicked, not after recalculate. */}
           {!op.selectedIds?.length && (
-            <div style={{ margin: '4px 0 6px', padding: '5px 8px', background: '#2a1a00', border: '1px solid #664400', borderRadius: 3, fontSize: 10, color: '#ffaa44' }}>
+            <div style={{ margin: '4px 0 6px', padding: '5px 8px', background: tBack('#2a1a00'), border: `1px solid ${tLine('#664400')}`, borderRadius: 3, fontSize: 10, color: tText('#ffaa44') }}>
               ⚠ Select entities on the canvas then click ← Assign before calculating.
             </div>
           )}
@@ -820,7 +821,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           {/* ─ Pass 2: Taper Cleanup ─ */}
           <PassHdr label="Taper Cleanup" passKey="taperCleanup" passObj={tk} />
           {tk.enabled !== false && <>
-            <div style={{ fontSize: 9, color: '#7777aa', margin: '0 0 5px', lineHeight: 1.5 }}>Clears only the floor the end mills can't reach.</div>
+            <div style={{ fontSize: 9, color: tText('#7777aa'), margin: '0 0 5px', lineHeight: 1.5 }}>Clears only the floor the end mills can't reach.</div>
             <Field label="Tool" tip="Select a tapered or engraving bit for the cleanup pass.">
               <select style={S.select} value={tk.toolId || ''} onChange={e => selectTaperPass('taperCleanup', e)}>
                 <option value="">Manual settings...</option>
@@ -965,11 +966,11 @@ export default function OperationParams({ op, tools, operations = [], onChange }
               <NumInput value={toDisp(p.plugHeightOffset ?? PLUG_HEIGHT_OFFSET_MM)} onChange={v => set('plugHeightOffset', toMM(v))} min={0} step={dStep} />
             </Field>
             <Field label="Plug Total Depth" unit={distUnit}>
-              <span style={{ flex: 1, background: '#0a0a18', border: '1px solid #1a1a38', color: '#88aacc', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 }}>
+              <span style={{ flex: 1, background: tBack('#0a0a18'), border: `1px solid ${tLine('#1a1a38')}`, color: tText('#88aacc'), borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 }}>
                 {toDisp(p.pocketDepth ?? 5).toFixed(isInch ? 4 : 3)}
               </span>
             </Field>
-            <div style={{ fontSize: 9, color: '#776699', paddingBottom: 3, lineHeight: 1.4 }}>
+            <div style={{ fontSize: 9, color: tText('#776699'), paddingBottom: 3, lineHeight: 1.4 }}>
               = pocket depth ({toDisp(linkedOp.params.pocketDepth ?? 5).toFixed(isInch ? 4 : 3)} {distUnit}) + offset
             </div>
           </> : (
@@ -987,8 +988,8 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           {isPlug && (() => {
             const fit = plugFit(p);
             const squeezeIn = fit.interference / MM_PER_INCH;
-            const quality = squeezeIn < 0.00295 ? ['#ffaa33', '● Loose'] : squeezeIn > 0.007 ? ['#ff4444', '● Tight'] : ['#44cc66', '● Ideal'];
-            const readout = { flex: 1, background: '#0a0a18', border: '1px solid #1a1a38', color: '#88aacc', borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 };
+            const quality = squeezeIn < 0.00295 ? [tText('#ffaa33'), '● Loose'] : squeezeIn > 0.007 ? [tText('#ff4444'), '● Tight'] : [tText('#44cc66'), '● Ideal'];
+            const readout = { flex: 1, background: tBack('#0a0a18'), border: `1px solid ${tLine('#1a1a38')}`, color: tText('#88aacc'), borderRadius: 3, padding: '2px 5px', fontSize: 11, minWidth: 0 };
             const show = v => <span style={readout}>{toDisp(v).toFixed(isInch ? 4 : 3)}</span>;
             return <>
               <div style={S.section}>Fit</div>
@@ -1029,7 +1030,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         <Field label="Tip Diameter" unit={distUnit} tip="Diameter of the V-bit tip. Enter 0 for a sharp-point bit. A non-zero tip produces a flat-bottom groove at narrow features.">
           <NumInput value={toDisp(p.tipDiameter ?? 0)} onChange={v => set('tipDiameter', toMM(v))} min={0} step={isInch ? 0.001 : 0.01} />
         </Field>
-        <div style={{ fontSize: 9, color: '#555577', paddingBottom: 3, lineHeight: 1.4 }}>
+        <div style={{ fontSize: 9, color: tText('#555577'), paddingBottom: 3, lineHeight: 1.4 }}>
           Set tip ⌀ to 0 for a pointed V-bit. Non-zero = flat-bottom V-bit.
         </div>
         <div style={S.section}>Depth</div>
@@ -1122,7 +1123,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         <div style={S.section}>Font</div>
         <Field label="Font" tip="System font used to generate letter outlines. TrueType (TTF) and OpenType (OTF) fonts are supported. Click 'Generate Geometry' after changing font or text.">
           {loadingFonts
-            ? <span style={{ color: '#555577', fontSize: 10 }}>Loading fonts…</span>
+            ? <span style={{ color: tText('#555577'), fontSize: 10 }}>Loading fonts…</span>
             : <select
                 style={S.select}
                 value={p.fontPath || ''}
@@ -1149,7 +1150,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           </Field>
         )}
         <div style={S.section}>Geometry</div>
-        <div style={{ fontSize: 10, padding: '2px 0 4px 0', color: p.textContoursRel ? '#44cc88' : '#aa8844' }}>
+        <div style={{ fontSize: 10, padding: '2px 0 4px 0', color: p.textContoursRel ? tText('#44cc88') : tText('#aa8844') }}>
           {p.textContoursRel ? `Ready — ${p.textContoursRel.length} glyph(s)` : 'Generate geometry after setting text and font'}
         </div>
         <Field label="">
@@ -1162,7 +1163,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
         </Field>
         <div style={S.section}>Placement</div>
         {p.textBoundsRel && (
-          <div style={{ fontSize: 10, color: '#666688', padding: '0 0 4px 124px' }}>
+          <div style={{ fontSize: 10, color: tText('#666688'), padding: '0 0 4px 124px' }}>
             {isInch
               ? `${((p.textBoundsRel.width || 0) / MM_PER_INCH).toFixed(3)}" × ${((p.textBoundsRel.height || 0) / MM_PER_INCH).toFixed(3)}"`
               : `${(p.textBoundsRel.width || 0).toFixed(1)} × ${(p.textBoundsRel.height || 0).toFixed(1)} mm`}
@@ -1178,9 +1179,9 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           <button
             disabled={!p.textContoursRel}
             style={{ ...S.input, cursor: !p.textContoursRel ? 'default' : 'pointer', textAlign: 'center', opacity: !p.textContoursRel ? 0.4 : 1,
-              background: (state.textPlacementActive && state.textPlacementOpId === op.id) ? '#1a3a2a' : '#0d0d20',
-              borderColor: (state.textPlacementActive && state.textPlacementOpId === op.id) ? '#44aa88' : '#2a2a50',
-              color: (state.textPlacementActive && state.textPlacementOpId === op.id) ? '#88cc99' : '#ccccee' }}
+              background: (state.textPlacementActive && state.textPlacementOpId === op.id) ? tBack('#1a3a2a') : tBack('#0d0d20'),
+              borderColor: (state.textPlacementActive && state.textPlacementOpId === op.id) ? tLine('#44aa88') : tLine('#2a2a50'),
+              color: (state.textPlacementActive && state.textPlacementOpId === op.id) ? tText('#88cc99') : tText('#ccccee') }}
             onClick={() => {
               const isActive = state.textPlacementActive && state.textPlacementOpId === op.id;
               dispatch({ type: 'SET_TEXT_PLACEMENT', payload: { active: !isActive, opId: isActive ? null : op.id } });
@@ -1208,10 +1209,10 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           return <>
             <div style={S.row}>
               <span style={S.label}>Corners selected</span>
-              <span style={{ color: placed > 0 ? '#88ffaa' : '#666688', fontSize: 11 }}>{placed}</span>
+              <span style={{ color: placed > 0 ? tText('#88ffaa') : tText('#666688'), fontSize: 11 }}>{placed}</span>
             </div>
             {noContour && (
-              <div style={{ ...S.row, color: '#aa8844', fontSize: 10, paddingLeft: 4 }}>
+              <div style={{ ...S.row, color: tText('#aa8844'), fontSize: 10, paddingLeft: 4 }}>
                 Calculate toolpath first to enable selection
               </div>
             )}
@@ -1219,16 +1220,16 @@ export default function OperationParams({ op, tools, operations = [], onChange }
               <button
                 disabled={noContour}
                 style={{ ...S.input, cursor: noContour ? 'default' : 'pointer', textAlign: 'center', opacity: noContour ? 0.4 : 1,
-                  background: isActive ? '#1a3a2a' : '#0d0d20',
-                  borderColor: isActive ? '#44aa88' : '#2a2a50',
-                  color: isActive ? '#88cc99' : '#ccccee' }}
+                  background: isActive ? tBack('#1a3a2a') : tBack('#0d0d20'),
+                  borderColor: isActive ? tLine('#44aa88') : tLine('#2a2a50'),
+                  color: isActive ? tText('#88cc99') : tText('#ccccee') }}
                 onClick={() => dispatch({ type: 'SET_DOGBONE_SELECTION', payload: { active: !isActive, opId: isActive ? null : op.id } })}>
                 {isActive ? 'Done Selecting' : 'Select on Canvas'}
               </button>
             </Field>
             {placed > 0 && (
               <Field label="">
-                <button style={{ ...S.input, cursor: 'pointer', textAlign: 'center', color: '#ff8888' }}
+                <button style={{ ...S.input, cursor: 'pointer', textAlign: 'center', color: tText('#ff8888') }}
                   onClick={() => dispatch({ type: 'UPDATE_DOGBONE_CORNERS', payload: { opId: op.id, corners: [] } })}>
                   Clear All
                 </button>
@@ -1247,7 +1248,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
 
 // ── 3D Raster (STL) ──────────────────────────────────────────────────────────
 
-const SMALL_BTN = { flex: 1, padding: '4px 6px', fontSize: 10, background: '#1a1a38', color: '#aaaadd', border: '1px solid #333366', borderRadius: 3, cursor: 'pointer' };
+const SMALL_BTN = { flex: 1, padding: '4px 6px', fontSize: 10, background: tBack('#1a1a38'), color: tText('#aaaadd'), border: `1px solid ${tLine('#333366')}`, borderRadius: 3, cursor: 'pointer' };
 
 /** Load, size and turn the 3D model. Shown on the Stock tab and in a 3D Raster cut. */
 export function ModelFields() {
@@ -1269,7 +1270,7 @@ export function ModelFields() {
     <>
       <div style={S.section}>3D Model</div>
       <Field label="Model" tip="The STL is centred on the board, with its highest point at the top of the wood. It is saved with the project.">
-        <span style={{ ...S.input, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: model ? '#88ff88' : '#ff8844' }} title={model?.name}>{model ? model.name : 'None loaded'}</span>
+        <span style={{ ...S.input, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: model ? tText('#88ff88') : tText('#ff8844') }} title={model?.name}>{model ? model.name : 'None loaded'}</span>
       </Field>
       <div style={{ display: 'flex', gap: 4, margin: '4px 0' }}>
         <button style={SMALL_BTN} onClick={load}>⬆ {model ? 'Replace STL' : 'Load STL'}</button>
@@ -1285,7 +1286,7 @@ export function ModelFields() {
         <Field label="Height (Z)" unit={distUnit} tip="Highest to lowest point. Changing it makes the carving flatter or deeper without changing its width or length."><NumInput value={toDisp(size.h)} onChange={v => v > 0 && put({ ...model, zScale: toMM(v) / (model.h * model.scale) })} min={0.001} step={isInch ? 0.05 : 1} /></Field>
         <Field label="Start Below Top" unit={distUnit} tip="How far below the top of the board the model's highest point sits. 0 = level with the top."><NumInput value={toDisp(model.drop || 0)} onChange={v => put({ ...model, drop: Math.max(0, toMM(v)) })} min={0} step={isInch ? 0.01 : 0.25} /></Field>
       </>}
-      {model && <div style={{ fontSize: 10, color: deep > thick + 0.05 ? '#ff8866' : '#8888aa', margin: '2px 0 4px' }}>
+      {model && <div style={{ fontSize: 10, color: deep > thick + 0.05 ? tText('#ff8866') : tText('#8888aa'), margin: '2px 0 4px' }}>
         {deep > thick + 0.05
           ? `⚠ Carves ${say(deep)} deep, and the board is only ${say(thick)}. Lower Height (Z), or use a thicker board.`
           : `Carves ${say(deep)} deep, leaving ${say(thick - deep)} of wood under it.`}
@@ -1357,7 +1358,7 @@ function ReliefParams({ op, p, tools, set, onChange, toDisp, toMM, isInch, distU
         {bitFields(p.finishToolId, id => set('finishToolId', id), 'Type it in...', 'finishToolDiameter', 'finishShape', 'finishTipDia', 'finishTaper')}
         {num('Depth per Pass', 'finishDepthPerPass', 0, `${dppTip} Only matters where roughing left more than this, or with the rough pass off.`, 0, isInch ? 0.03125 : 0.5)}
         {num('Stepover', 'stepover', 0.381, 'Distance between lines. Smaller is smoother and slower.', isInch ? 0.002 : 0.05, isInch ? 0.005 : 0.1)}
-        <div style={{ fontSize: 10, color: '#8888aa', margin: '2px 0 4px' }}>Ridges left between lines: about {ridge(bits.finish.cutter, p.stepover ?? 0.381)} on level areas, more on slopes.</div>
+        <div style={{ fontSize: 10, color: tText('#8888aa'), margin: '2px 0 4px' }}>Ridges left between lines: about {ridge(bits.finish.cutter, p.stepover ?? 0.381)} on level areas, more on slopes.</div>
         <Field label="Spindle RPM" unit="rpm"><NumInput value={p.finishRpm || p.spindleRpm || 18000} onChange={v => set('finishRpm', v)} step={100} min={100} /></Field>
         {speed('Feed Rate', 'feedRate', 2540, 'Cutting speed.')}
         {speed('Plunge Rate', 'finishPlungeRate', p.plungeRate ?? 762, 'Speed straight down into the wood.')}

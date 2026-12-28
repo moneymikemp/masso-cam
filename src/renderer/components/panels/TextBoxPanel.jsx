@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { useApp, appUnits } from '../../store/AppContext';
 import { buildText, loadFont } from '../../cam/textBox';
+import { tBack, tLine, tText } from '../../theme';
 
 const S = {
-  box: { position: 'fixed', left: 8, top: 74, width: 236, zIndex: 40, background: '#17172f', border: '1px solid #4a4a90', borderRadius: 6, padding: 12, color: '#ccc', boxShadow: '0 6px 24px rgba(0,0,0,.6)', maxHeight: 'calc(100vh - 100px)', overflow: 'auto', boxSizing: 'border-box' },
-  title: { fontSize: 13, fontWeight: 700, color: '#aaaaff', marginBottom: 8 },
-  label: { fontSize: 10, color: '#8888bb', margin: '8px 0 3px' },
-  input: { width: '100%', boxSizing: 'border-box', background: '#0d0d20', border: '1px solid #2a2a50', color: '#dde', borderRadius: 3, padding: '5px 7px', fontSize: 12 },
+  box: { position: 'fixed', left: 8, top: 74, width: 236, zIndex: 40, background: tBack('#17172f'), border: `1px solid ${tLine('#4a4a90')}`, borderRadius: 6, padding: 12, color: tText('#ccc'), boxShadow: '0 6px 24px rgba(0,0,0,.6)', maxHeight: 'calc(100vh - 100px)', overflow: 'auto', boxSizing: 'border-box' },
+  title: { fontSize: 13, fontWeight: 700, color: tText('#aaaaff'), marginBottom: 8 },
+  label: { fontSize: 10, color: tText('#8888bb'), margin: '8px 0 3px' },
+  input: { width: '100%', boxSizing: 'border-box', background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#dde'), borderRadius: 3, padding: '5px 7px', fontSize: 12 },
   row: { display: 'flex', gap: 4 },
-  btn: on => ({ flex: 1, padding: '5px 2px', fontSize: 11, borderRadius: 3, cursor: 'pointer', border: `1px solid ${on ? '#6a6aff' : '#2a2a50'}`, background: on ? '#33338a' : '#0d0d20', color: on ? '#fff' : '#99b' }),
-  info: { fontSize: 11, color: '#88aacc', marginTop: 10, lineHeight: 1.4 },
+  btn: on => ({ flex: 1, padding: '5px 2px', fontSize: 11, borderRadius: 3, cursor: 'pointer', border: `1px solid ${on ? tLine('#6a6aff') : tLine('#2a2a50')}`, background: on ? tBack('#33338a') : tBack('#0d0d20'), color: on ? tText('#fff') : tText('#99b') }),
+  info: { fontSize: 11, color: tText('#88aacc'), marginTop: 10, lineHeight: 1.4 },
 };
 const LAST = 'dmdcam.textBox'; // font and layout of the last text
 export const lastTextStyle = () => { try { return JSON.parse(localStorage.getItem(LAST)) || {}; } catch { return {}; } };
@@ -114,7 +115,7 @@ export default function TextBoxPanel() {
       </div>
       <div style={S.label}>Extra letter spacing (%)</div>
       <Num value={spec.spacing} onChange={v => set({ spacing: v })} />
-      <div style={{ ...S.info, ...(info.error || info.shrunk ? { color: '#ffaa77' } : {}) }}>
+      <div style={{ ...S.info, ...(info.error || info.shrunk ? { color: tText('#ffaa77') } : {}) }}>
         {info.error || (info.letterHeight > 0
           ? `Capital letters: ${show(info.letterHeight)} ${unit} tall${info.shrunk ? ', the most that fits' : ''}${info.radius ? `. Curve radius ${show(info.radius)} ${unit}` : ''}`
           : 'Drag the box or its corners on the drawing.')}

@@ -1,19 +1,20 @@
 import React, { useState } from 'react';
 import { useApp, appUnits } from '../../store/AppContext';
 import { singleText } from '../../cam/textBox';
+import { tBack, tLine, tText } from '../../theme';
 
 const MM_PER_INCH = 25.4;
 
 const S = {
   wrap: { flex: 1, overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 6 },
-  empty: { padding: 16, color: '#555577', fontSize: 11, lineHeight: 1.6 },
-  entityType: { fontSize: 10, fontWeight: 700, color: '#7777ff', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 },
+  empty: { padding: 16, color: tText('#555577'), fontSize: 11, lineHeight: 1.6 },
+  entityType: { fontSize: 10, fontWeight: 700, color: tText('#7777ff'), textTransform: 'uppercase', letterSpacing: 1, marginBottom: 4 },
   grid: { display: 'grid', gridTemplateColumns: '90px 1fr', gap: '4px 8px', alignItems: 'center' },
-  label: { fontSize: 10, color: '#7788aa', textAlign: 'right', paddingRight: 4 },
-  input: { background: '#0d0d20', border: '1px solid #2a2a50', color: '#ccccee', borderRadius: 3, padding: '3px 6px', fontSize: 11, width: '100%', fontFamily: 'monospace', boxSizing: 'border-box' },
-  readOnly: { background: 'transparent', border: '1px solid #1a1a30', color: '#6677aa', borderRadius: 3, padding: '3px 6px', fontSize: 11, width: '100%', fontFamily: 'monospace', boxSizing: 'border-box' },
-  section: { fontSize: 9, color: '#4455aa', textTransform: 'uppercase', letterSpacing: 1, gridColumn: '1/-1', marginTop: 6, paddingTop: 4, borderTop: '1px solid #1a1a38' },
-  multiInfo: { fontSize: 11, color: '#888899', lineHeight: 1.8, padding: 4 },
+  label: { fontSize: 10, color: tText('#7788aa'), textAlign: 'right', paddingRight: 4 },
+  input: { background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`, color: tText('#ccccee'), borderRadius: 3, padding: '3px 6px', fontSize: 11, width: '100%', fontFamily: 'monospace', boxSizing: 'border-box' },
+  readOnly: { background: 'transparent', border: `1px solid ${tLine('#1a1a30')}`, color: tText('#6677aa'), borderRadius: 3, padding: '3px 6px', fontSize: 11, width: '100%', fontFamily: 'monospace', boxSizing: 'border-box' },
+  section: { fontSize: 9, color: tText('#4455aa'), textTransform: 'uppercase', letterSpacing: 1, gridColumn: '1/-1', marginTop: 6, paddingTop: 4, borderTop: `1px solid ${tLine('#1a1a38')}` },
+  multiInfo: { fontSize: 11, color: tText('#888899'), lineHeight: 1.8, padding: 4 },
 };
 
 function NumField({ label, value, readOnly, onChange, unit }) {
@@ -77,7 +78,7 @@ export default function CADPropertiesPanel() {
       <div style={S.wrap}>
         <div style={S.entityType}>Text</div>
         <div style={S.multiInfo}>{textBox.text.split('\n').map((l, i) => <div key={i}>{l}</div>)}{textBox.fontName}</div>
-        <button style={{ padding: '6px 10px', background: '#33338a', color: '#fff', border: '1px solid #6a6aff', borderRadius: 4, cursor: 'pointer', fontSize: 12 }}
+        <button style={{ padding: '6px 10px', background: tBack('#33338a'), color: tText('#fff'), border: `1px solid ${tLine('#6a6aff')}`, borderRadius: 4, cursor: 'pointer', fontSize: 12 }}
           onClick={() => dispatch({ type: 'SET_TEXT_EDIT', payload: { id: textId, spec: textBox, layer, entities: sel, open: true } })}>Edit Text</button>
       </div>
     );
@@ -186,7 +187,7 @@ export default function CADPropertiesPanel() {
               }} />
             </div>
           ))}
-          {verts.length > 8 && <div style={{ fontSize: 10, color: '#555577', textAlign: 'center' }}>…{verts.length - 8} more vertices</div>}
+          {verts.length > 8 && <div style={{ fontSize: 10, color: tText('#555577'), textAlign: 'center' }}>…{verts.length - 8} more vertices</div>}
         </div>
       );
     }

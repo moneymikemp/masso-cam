@@ -3,6 +3,7 @@ import { v4 as uuid } from 'uuid';
 import { useApp, appUnits } from '../../store/AppContext';
 import { circleToPoints, arcToPoints, polylineToPoints } from '../../dxf/parser';
 import { unionPolygons, differencePolygons, intersectPolygons, stripClose, offsetPolyline, roundedOffsetPolyline, isClockwise, pointInPolygon, polygonArea } from '../../cam/offset';
+import { tBack, tLine, tText } from '../../theme';
 
 const TOOL_GROUPS = [
   {
@@ -43,9 +44,9 @@ const TOOL_GROUPS = [
 ];
 
 const btn = (active) => ({
-  background: active ? '#1a3a1a' : '#111128',
-  border: `1px solid ${active ? '#44aa44' : '#2a2a50'}`,
-  color: active ? '#88ff88' : '#aaaacc',
+  background: active ? tBack('#1a3a1a') : tBack('#111128'),
+  border: `1px solid ${active ? tLine('#44aa44') : tLine('#2a2a50')}`,
+  color: active ? tText('#88ff88') : tText('#aaaacc'),
   borderRadius: 3,
   cursor: 'pointer',
   fontSize: 14,
@@ -68,9 +69,9 @@ const actionBtn = (disabled) => ({
 
 const snapBtn = (active) => ({
   ...btn(false),
-  background: active ? '#1a2a3a' : '#111128',
-  border: `1px solid ${active ? '#4488aa' : '#2a2a50'}`,
-  color: active ? '#88ccff' : '#aaaacc',
+  background: active ? tBack('#1a2a3a') : tBack('#111128'),
+  border: `1px solid ${active ? tLine('#4488aa') : tLine('#2a2a50')}`,
+  color: active ? tText('#88ccff') : tText('#aaaacc'),
   fontSize: 12,
   width: 'auto',
   padding: '0 8px',
@@ -98,8 +99,8 @@ function entityToPts(e) {
 const MM = 25.4;
 
 const numInp = {
-  width: 56, background: '#0d0d20', border: '1px solid #2a2a50',
-  color: '#ccccee', borderRadius: 3, padding: '2px 5px',
+  width: 56, background: tBack('#0d0d20'), border: `1px solid ${tLine('#2a2a50')}`,
+  color: tText('#ccccee'), borderRadius: 3, padding: '2px 5px',
   fontSize: 11, fontFamily: 'monospace',
 };
 
@@ -212,18 +213,18 @@ export default function CADToolsPanel() {
   const dirBtnStyle = {
     ...btn(false),
     fontSize: 11, width: 'auto', padding: '0 7px',
-    background: '#111128', color: offsetInward ? '#88aaff' : '#88ffcc',
-    border: `1px solid ${offsetInward ? '#3344aa' : '#226644'}`,
+    background: tBack('#111128'), color: offsetInward ? tText('#88aaff') : tText('#88ffcc'),
+    border: `1px solid ${offsetInward ? tLine('#3344aa') : tLine('#226644')}`,
   };
 
   return (
-    <div style={{ borderTop: '1px solid #2a2a50', background: '#13132a', flexShrink: 0, padding: '6px 8px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ fontSize: 10, color: '#444466', textTransform: 'uppercase', letterSpacing: 1 }}>CAD Tools</div>
+    <div style={{ borderTop: `1px solid ${tLine('#2a2a50')}`, background: tBack('#13132a'), flexShrink: 0, padding: '6px 8px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ fontSize: 10, color: tText('#444466'), textTransform: 'uppercase', letterSpacing: 1 }}>CAD Tools</div>
 
       {TOOL_GROUPS.map((group, gi) => (
         <div key={gi}>
           {group.label && (
-            <div style={{ fontSize: 9, color: '#333355', marginBottom: 3 }}>{group.label}</div>
+            <div style={{ fontSize: 9, color: tText('#333355'), marginBottom: 3 }}>{group.label}</div>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
             {group.tools.map(({ key, label, title }) => (
@@ -236,7 +237,7 @@ export default function CADToolsPanel() {
       ))}
 
       <div>
-        <div style={{ fontSize: 9, color: '#333355', marginBottom: 3 }}>Boolean</div>
+        <div style={{ fontSize: 9, color: tText('#333355'), marginBottom: 3 }}>Boolean</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
           <button title="Weld — union of selected shapes (need ≥2 selected)" style={actionBtn(!canBoolean)} disabled={!canBoolean} onClick={() => doBoolean('union')}>∪</button>
           <button title="Subtract — first selected minus the rest (need ≥2 selected)" style={actionBtn(!canBoolean)} disabled={!canBoolean} onClick={() => doBoolean('subtract')}>∖</button>
@@ -245,7 +246,7 @@ export default function CADToolsPanel() {
       </div>
 
       <div>
-        <div style={{ fontSize: 9, color: '#333355', marginBottom: 4 }}>Offset</div>
+        <div style={{ fontSize: 9, color: tText('#333355'), marginBottom: 4 }}>Offset</div>
         {/* Distance + direction row */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
           <input
@@ -257,7 +258,7 @@ export default function CADToolsPanel() {
             }}
             style={numInp}
           />
-          <span style={{ fontSize: 10, color: '#555577' }}>{unit}</span>
+          <span style={{ fontSize: 10, color: tText('#555577') }}>{unit}</span>
           <button
             title={offsetInward ? 'Offset direction: Inward — click to switch to Outward' : 'Offset direction: Outward — click to switch to Inward'}
             style={dirBtnStyle}

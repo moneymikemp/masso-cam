@@ -2,25 +2,26 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { previewPasses, createSim, runSim, inlayFit, checkRapids } from '../../cam/cutSim';
 import { previewOutlines, plugFit } from '../../cam/toolpath';
 import { stockLowerLeft } from '../../store/AppContext';
+import { tBack, tLine, tText } from '../../theme';
 
 const MM = 25.4;
 const PLAY_SECONDS = 20;
 
 const S = {
-  overlay: { position: 'fixed', inset: 0, background: '#0b0b18', zIndex: 1000, display: 'flex', flexDirection: 'column', color: '#ccc', fontFamily: 'system-ui,sans-serif' },
-  bar: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid #2a2a50', background: '#14142c', flexShrink: 0, flexWrap: 'wrap' },
-  title: { fontSize: 14, fontWeight: 700, color: '#aaaaff', marginRight: 8 },
-  btn: { padding: '5px 12px', borderRadius: 4, cursor: 'pointer', fontSize: 11, border: '1px solid #3a3a60', background: '#22224a', color: '#aaaacc' },
-  on: { background: '#3a3aaa', color: '#fff', borderColor: '#6666cc' },
+  overlay: { position: 'fixed', inset: 0, background: tBack('#0b0b18'), zIndex: 1000, display: 'flex', flexDirection: 'column', color: tText('#ccc'), fontFamily: 'system-ui,sans-serif' },
+  bar: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: `1px solid ${tLine('#2a2a50')}`, background: tBack('#14142c'), flexShrink: 0, flexWrap: 'wrap' },
+  title: { fontSize: 14, fontWeight: 700, color: tText('#aaaaff'), marginRight: 8 },
+  btn: { padding: '5px 12px', borderRadius: 4, cursor: 'pointer', fontSize: 11, border: `1px solid ${tLine('#3a3a60')}`, background: tBack('#22224a'), color: tText('#aaaacc') },
+  on: { background: tBack('#3a3aaa'), color: tText('#fff'), borderColor: tLine('#6666cc') },
   main: { flex: 1, display: 'flex', minHeight: 0 },
-  side: { width: 250, borderLeft: '1px solid #2a2a50', background: '#11112a', padding: 12, overflowY: 'auto', fontSize: 11, flexShrink: 0 },
-  sec: { fontSize: 10, color: '#7777bb', textTransform: 'uppercase', letterSpacing: 1, margin: '12px 0 6px' },
+  side: { width: 250, borderLeft: `1px solid ${tLine('#2a2a50')}`, background: tBack('#11112a'), padding: 12, overflowY: 'auto', fontSize: 11, flexShrink: 0 },
+  sec: { fontSize: 10, color: tText('#7777bb'), textTransform: 'uppercase', letterSpacing: 1, margin: '12px 0 6px' },
   note: { fontSize: 11, lineHeight: 1.5, borderRadius: 4, padding: '7px 9px', marginBottom: 8 },
-  pass: { display: 'block', width: '100%', textAlign: 'left', padding: '5px 8px', marginBottom: 3, borderRadius: 4, cursor: 'pointer', fontSize: 11, border: '1px solid transparent', background: 'transparent', color: '#9999bb' },
+  pass: { display: 'block', width: '100%', textAlign: 'left', padding: '5px 8px', marginBottom: 3, borderRadius: 4, cursor: 'pointer', fontSize: 11, border: '1px solid transparent', background: 'transparent', color: tText('#9999bb') },
 };
-const good = { background: '#0c2414', color: '#66dd99', border: '1px solid #1f5a34' };
-const bad = { background: '#2c0f0f', color: '#ff8877', border: '1px solid #6a2a2a' };
-const info = { background: '#10182c', color: '#88aacc', border: '1px solid #2a3a5a' };
+const good = { background: tBack('#0c2414'), color: tText('#66dd99'), border: `1px solid ${tLine('#1f5a34')}` };
+const bad = { background: tBack('#2c0f0f'), color: tText('#ff8877'), border: `1px solid ${tLine('#6a2a2a')}` };
+const info = { background: tBack('#10182c'), color: tText('#88aacc'), border: `1px solid ${tLine('#2a3a5a')}` };
 
 // Wood shaded from the upper left; rapids that hit wood in red.
 function paint(ctx, sim, mode, maxDepth, thickness) {
@@ -336,7 +337,7 @@ export default function CutPreview({ state, isInch, onClose }) {
         </>}
         <label style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}><input type="checkbox" checked={showLines} onChange={e => setShowLines(e.target.checked)} /> Drawing lines</label>
         <button style={S.btn} onClick={fitView}>Fit view</button>
-        <span style={{ fontSize: 11, color: '#777799' }}>{busy ? 'Cutting…' : 'Scroll to zoom, drag to move'}</span>
+        <span style={{ fontSize: 11, color: tText('#777799') }}>{busy ? 'Cutting…' : 'Scroll to zoom, drag to move'}</span>
         <span style={{ flex: 1 }} />
         <button style={S.btn} onClick={onClose}>✕ Close</button>
       </div>
@@ -345,8 +346,8 @@ export default function CutPreview({ state, isInch, onClose }) {
           <canvas ref={canvasRef} width={size?.w || 50} height={size?.h || 50} style={{ position: 'absolute', inset: 0, cursor: 'grab' }}
             onMouseDown={e => { runRef.current += tab === 'cut' ? 1 : 0; dragRef.current = { x: e.clientX, y: e.clientY, cx: viewRef.current.cx, cy: viewRef.current.cy }; }}
             onMouseMove={onMove} onMouseUp={endDrag} onMouseLeave={() => { endDrag(); setHover(null); }} />
-          {hover && <div style={{ position: 'absolute', left: 8, bottom: 8, background: '#0b0b18cc', padding: '4px 8px', borderRadius: 4, fontSize: 11, pointerEvents: 'none' }}>
-            X {len(hover.x)}  Y {len(hover.y)}{hover.d != null && <b style={{ color: '#fff' }}>  Depth {len(hover.d)}</b>}
+          {hover && <div style={{ position: 'absolute', left: 8, bottom: 8, background: tBack('#0b0b18cc'), padding: '4px 8px', borderRadius: 4, fontSize: 11, pointerEvents: 'none' }}>
+            X {len(hover.x)}  Y {len(hover.y)}{hover.d != null && <b style={{ color: tText('#fff') }}>  Depth {len(hover.d)}</b>}
           </div>}
         </div>
         <div style={S.side}>
@@ -361,7 +362,7 @@ export default function CutPreview({ state, isInch, onClose }) {
               : <div style={{ ...S.note, ...good }}>✓ No rapids run through wood</div>)}
             <div style={S.sec}>Passes</div>
             {passes.map((p, i) => (
-              <button key={i} style={{ ...S.pass, ...(i === passNow ? { background: '#22224a', borderColor: '#4a4a88', color: '#fff' } : i < passNow ? { color: '#ccccee' } : {}) }}
+              <button key={i} style={{ ...S.pass, ...(i === passNow ? { background: tBack('#22224a'), borderColor: tLine('#4a4a88'), color: tText('#fff') } : i < passNow ? { color: tText('#ccccee') } : {}) }}
                 title="Show the wood right after this pass" onClick={() => { setPlaying(false); setTarget(ends[i] >= total ? null : ends[i]); }}>{i + 1}. {p.name}</button>
             ))}
             <div style={S.sec}>Deepest cut</div>
@@ -383,16 +384,16 @@ export default function CutPreview({ state, isInch, onClose }) {
               <div key={t} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}><span style={{ width: 12, height: 12, background: c, borderRadius: 2 }} />{t}</div>
             ))}
           </>)}
-          <div style={{ marginTop: 14, fontSize: 10, color: '#666688', lineHeight: 1.5 }}>
+          <div style={{ marginTop: 14, fontSize: 10, color: tText('#666688'), lineHeight: 1.5 }}>
             Shows what the toolpath cuts with the bit sizes you entered. It can't see a worn bit, Z zero that is off, or a warped board.
           </div>
         </div>
       </div>
-      {tab === 'cut' && passes.length > 0 && <div style={{ ...S.bar, borderBottom: 'none', borderTop: '1px solid #2a2a50', flexWrap: 'nowrap' }}>
+      {tab === 'cut' && passes.length > 0 && <div style={{ ...S.bar, borderBottom: 'none', borderTop: `1px solid ${tLine('#2a2a50')}`, flexWrap: 'nowrap' }}>
         <button style={{ ...S.btn, width: 80 }} onClick={() => { if (!playing && target == null) setTarget(0); setPlaying(v => !v); }}>{playing ? '❚❚ Pause' : '▶ Play'}</button>
         <input type="range" min={0} max={total} value={shown} style={{ flex: 1, accentColor: '#5566ff' }}
           onChange={e => { setPlaying(false); const n = +e.target.value; setTarget(n >= total ? null : n); }} />
-        <span style={{ fontSize: 11, color: '#9999bb', width: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{passNow >= 0 ? passes[passNow].name : ''}</span>
+        <span style={{ fontSize: 11, color: tText('#9999bb'), width: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{passNow >= 0 ? passes[passNow].name : ''}</span>
       </div>}
     </div>
   );

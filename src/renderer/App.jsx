@@ -33,24 +33,25 @@ import ToolLibraryModal from './components/panels/ToolLibraryModal';
 import MachineProfilesModal from './components/panels/MachineProfilesModal';
 import CADToolsPanel from './components/panels/CADToolsPanel';
 import _pkg from '../../package.json';
+import { tBack, tLine, tText, setTheme, useTheme, tShade } from './theme';
 const appVersion = _pkg.version;
 
 // ── Modal styles ──────────────────────────────────────────────────────────────
 const MS = {
-  overlay: { position:'fixed', inset:0, background:'rgba(0,0,0,0.7)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
-  box: { background:'#1a1a38', border:'1px solid #3a3a70', borderRadius:8, padding:'20px 24px', minWidth:420, maxWidth:560, color:'#ccc', fontFamily:'system-ui,sans-serif' },
-  title: { fontSize:15, fontWeight:700, color:'#aaaaff', marginBottom:16 },
+  overlay: { position:'fixed', inset:0, background:tShade('rgba(0,0,0,0.7)'), zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center' },
+  box: { background:tBack('#1a1a38'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:8, padding:'20px 24px', minWidth:420, maxWidth:560, color:tText('#ccc'), fontFamily:'system-ui,sans-serif' },
+  title: { fontSize:15, fontWeight:700, color:tText('#aaaaff'), marginBottom:16 },
   grid: { display:'grid', gridTemplateColumns:'140px 1fr', gap:'8px 12px', alignItems:'center', marginBottom:8 },
-  label: { fontSize:11, color:'#8888aa', textAlign:'right' },
-  input: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:4, padding:'4px 8px', fontSize:12, width:'100%' },
-  select: { background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:4, padding:'4px 6px', fontSize:12, width:'100%' },
+  label: { fontSize:11, color:tText('#8888aa'), textAlign:'right' },
+  input: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:4, padding:'4px 8px', fontSize:12, width:'100%' },
+  select: { background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:4, padding:'4px 6px', fontSize:12, width:'100%' },
   check: { width:16, height:16 },
-  section: { fontSize:10, color:'#5555aa', textTransform:'uppercase', letterSpacing:1, marginTop:12, marginBottom:6, borderBottom:'1px solid #2a2a40', paddingBottom:3, gridColumn:'1/-1' },
+  section: { fontSize:10, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1, marginTop:12, marginBottom:6, borderBottom:`1px solid ${tLine('#2a2a40')}`, paddingBottom:3, gridColumn:'1/-1' },
   btnRow: { display:'flex', justifyContent:'flex-end', gap:8, marginTop:16 },
   btn: { padding:'6px 16px', borderRadius:4, cursor:'pointer', fontSize:12, border:'none' },
-  btnPrimary: { background:'#3a3aaa', color:'#fff' },
-  btnSecondary: { background:'#2a2a4a', color:'#aaa', border:'1px solid #3a3a60' },
-  note: { fontSize:10, color:'#555577', fontStyle:'italic', gridColumn:'1/-1', marginTop:2 },
+  btnPrimary: { background:tBack('#3a3aaa'), color:tText('#fff') },
+  btnSecondary: { background:tBack('#2a2a4a'), color:tText('#aaa'), border:`1px solid ${tLine('#3a3a60')}` },
+  note: { fontSize:10, color:tText('#555577'), fontStyle:'italic', gridColumn:'1/-1', marginTop:2 },
 };
 
 function Field({ label, children, note }) {
@@ -106,7 +107,7 @@ function PostSettingsModal({ config, onSave, onClose }) {
             <input type="checkbox" style={MS.check} checked={cfg.homeAtEnd} onChange={e => set('homeAtEnd', e.target.checked)} />
           </Field>
           <span style={{ ...MS.section, gridColumn:'1/-1' }}>Masso G3 Notes</span>
-          <div style={{ gridColumn:'1/-1', fontSize:10, color:'#555577', lineHeight:1.6 }}>
+          <div style={{ gridColumn:'1/-1', fontSize:10, color:tText('#555577'), lineHeight:1.6 }}>
             • No G43/G49 — Masso handles tool offsets internally<br/>
             • No G40 — cutter comp via CAM only<br/>
             • Tool change format: T1 M6<br/>
@@ -128,10 +129,10 @@ function AboutModal({ onClose }) {
     <div style={MS.overlay} onClick={onClose}>
       <div style={{ ...MS.box, minWidth:340, textAlign:'center' }} onClick={e => e.stopPropagation()}>
         <img src={`${process.env.PUBLIC_URL}/dmdcam-logo.png`} alt="DMDCAM" style={{ height:80, marginBottom:12, objectFit:'contain' }} />
-        <div style={{ fontSize:22, fontWeight:700, color:'#aaaaff', marginBottom:2 }}>DMDCAM</div>
-        <div style={{ fontSize:11, color:'#5555aa', marginBottom:4, fontFamily:'monospace' }}>v{appVersion}</div>
-        <div style={{ fontSize:12, color:'#666688', marginBottom:16 }}>2.5D CAM for Masso G3 CNC Router · Plasma Cutting &amp; Nesting</div>
-        <div style={{ fontSize:11, color:'#8888aa', lineHeight:1.8, marginBottom:16 }}>
+        <div style={{ fontSize:22, fontWeight:700, color:tText('#aaaaff'), marginBottom:2 }}>DMDCAM</div>
+        <div style={{ fontSize:11, color:tText('#5555aa'), marginBottom:4, fontFamily:'monospace' }}>v{appVersion}</div>
+        <div style={{ fontSize:12, color:tText('#666688'), marginBottom:16 }}>2.5D CAM for Masso G3 CNC Router · Plasma Cutting &amp; Nesting</div>
+        <div style={{ fontSize:11, color:tText('#8888aa'), lineHeight:1.8, marginBottom:16 }}>
           Operations: Contour · Pocket · Adaptive · Face<br/>
           Drill · Bore · Circular · Engrave · Trace<br/>
           Slot · Chamfer · Thread<br/><br/>
@@ -141,7 +142,7 @@ function AboutModal({ onClose }) {
           Plasma Post: CommandCNC (CandCNC) · Hypertherm Powermax<br/>
           Import: DXF R12 — 2024 · SVG
         </div>
-        <div style={{ fontSize:10, color:'#444466', marginBottom:16 }}>
+        <div style={{ fontSize:10, color:tText('#444466'), marginBottom:16 }}>
           Built with Electron + React<br/>
           Developed by Mike Parnell<br/>
           A DMD Product
@@ -154,20 +155,20 @@ function AboutModal({ onClose }) {
 
 // ── Layout styles ─────────────────────────────────────────────────────────────
 const S = {
-  app: { display:'flex', flexDirection:'column', height:'100vh', background:'#0d0d1a', color:'#ccc', fontFamily:'system-ui,sans-serif', overflow:'hidden' },
-  topbar: { height:36, display:'flex', alignItems:'center', background:'#111128', borderBottom:'1px solid #2a2a50', padding:'0 10px', gap:8, flexShrink:0 },
-  logo: { fontSize:13, fontWeight:700, color:'#7777ff', letterSpacing:1, marginRight:8, flexShrink:0 },
-  tbBtn: { background:'none', border:'1px solid #2a2a50', color:'#aaaacc', borderRadius:3, padding:'3px 8px', cursor:'pointer', fontSize:11, whiteSpace:'nowrap' },
-  tbBtnActive: { background:'#2a2a5a', border:'1px solid #4a4aaa', color:'#ccccff' },
-  statusBar: { height:22, background:'#0a0a18', borderTop:'1px solid #1a1a38', display:'flex', alignItems:'center', padding:'0 10px', fontSize:10, color:'#555577', flexShrink:0 },
+  app: { display:'flex', flexDirection:'column', height:'100vh', background:tBack('#0d0d1a'), color:tText('#ccc'), fontFamily:'system-ui,sans-serif', overflow:'hidden' },
+  topbar: { height:36, display:'flex', alignItems:'center', background:tBack('#111128'), borderBottom:`1px solid ${tLine('#2a2a50')}`, padding:'0 10px', gap:8, flexShrink:0 },
+  logo: { fontSize:13, fontWeight:700, color:tText('#7777ff'), letterSpacing:1, marginRight:8, flexShrink:0 },
+  tbBtn: { background:'none', border:`1px solid ${tLine('#2a2a50')}`, color:tText('#aaaacc'), borderRadius:3, padding:'3px 8px', cursor:'pointer', fontSize:11, whiteSpace:'nowrap' },
+  tbBtnActive: { background:tBack('#2a2a5a'), border:`1px solid ${tLine('#4a4aaa')}`, color:tText('#ccccff') },
+  statusBar: { height:22, background:tBack('#0a0a18'), borderTop:`1px solid ${tLine('#1a1a38')}`, display:'flex', alignItems:'center', padding:'0 10px', fontSize:10, color:tText('#555577'), flexShrink:0 },
   main: { flex:1, display:'flex', overflow:'hidden' },
-  leftPanel: { width:200, flexShrink:0, borderRight:'1px solid #2a2a50', display:'flex', flexDirection:'column', overflow:'hidden' },
+  leftPanel: { width:200, flexShrink:0, borderRight:`1px solid ${tLine('#2a2a50')}`, display:'flex', flexDirection:'column', overflow:'hidden' },
   canvas: { flex:1, overflow:'hidden', position: 'relative' },
   rightPanel: { flexShrink:0, display:'flex', flexDirection:'column', overflow:'hidden' },
-  tabBar: { display:'flex', borderBottom:'1px solid #2a2a50', flexShrink:0 },
-  tab: (active) => ({ flex:1, padding:'5px 4px', textAlign:'center', cursor:'pointer', fontSize:10, color: active ? '#aaaaff' : '#555577', background: active ? '#1a1a38' : 'transparent', borderBottom: active ? '2px solid #5555cc' : '2px solid transparent', fontWeight: active ? 600 : 400 }),
-  selInfo: { padding:'4px 8px', fontSize:10, color:'#555577', borderBottom:'1px solid #1a1a38' },
-  unitBadge: { fontSize:10, color:'#5555aa', border:'1px solid #2a2a50', borderRadius:3, padding:'1px 5px', marginLeft:4 },
+  tabBar: { display:'flex', borderBottom:`1px solid ${tLine('#2a2a50')}`, flexShrink:0 },
+  tab: (active) => ({ flex:1, padding:'5px 4px', textAlign:'center', cursor:'pointer', fontSize:10, color: active ? tText('#aaaaff') : tText('#555577'), background: active ? tBack('#1a1a38') : 'transparent', borderBottom: active ? `2px solid ${tLine('#5555cc')}` : '2px solid transparent', fontWeight: active ? 600 : 400 }),
+  selInfo: { padding:'4px 8px', fontSize:10, color:tText('#555577'), borderBottom:`1px solid ${tLine('#1a1a38')}` },
+  unitBadge: { fontSize:10, color:tText('#5555aa'), border:`1px solid ${tLine('#2a2a50')}`, borderRadius:3, padding:'1px 5px', marginLeft:4 },
 };
 
 const PANEL_WIDTH = 310; // the panel on the right
@@ -178,7 +179,7 @@ function RefWidth({ mm, isInch, onChange }) {
   const done = () => { const v = parseFloat(typed); if (v > 0) onChange(v * k); setTyped(null); };
   return <>
     <input type="text" inputMode="decimal" title="How wide the whole picture is on the drawing" value={typed ?? +(mm / k).toFixed(isInch ? 3 : 1)}
-      style={{ width:56, background:'#0d0d20', border:'1px solid #3a3a70', color:'#dde', borderRadius:3, padding:'2px 5px', fontSize:11 }}
+      style={{ width:56, background:tBack('#0d0d20'), border:`1px solid ${tLine('#3a3a70')}`, color:tText('#dde'), borderRadius:3, padding:'2px 5px', fontSize:11 }}
       onChange={e => setTyped(e.target.value)} onBlur={() => typed != null && done()} onKeyDown={e => { if (e.key === 'Enter') { done(); e.target.blur(); } }} />
     <span>{isInch ? 'in' : 'mm'}</span>
   </>;
@@ -203,6 +204,7 @@ export default function App() {
   const [traceSmooth, setTraceSmooth] = useState(25);         // 0-100
   const [traceSpeck, setTraceSpeck] = useState(12);           // pixels: smaller shapes are ignored
   const [tracePreview, setTracePreview] = useState(null);    // live preview: { outlines (mm), threshold } or { error }
+  const theme = useTheme();
   const [panelWidth, setPanelWidth] = useState(() => { try { return Math.max(PANEL_WIDTH - 40, +localStorage.getItem('dmdcam.panelWidth') || PANEL_WIDTH); } catch { return PANEL_WIDTH; } });
   useEffect(() => { try { localStorage.setItem('dmdcam.panelWidth', panelWidth); } catch { /* only a convenience */ } }, [panelWidth]);
   const startPanelDrag = e => {
@@ -882,9 +884,9 @@ export default function App() {
         <div style={MS.overlay} onClick={() => setExportProblems(null)}>
           <div style={{ ...MS.box, minWidth:380, maxWidth:520 }} onClick={e => e.stopPropagation()}>
             <div style={MS.title}>Toolchanger file not written</div>
-            <div style={{ fontSize:12, color:'#aaaacc', lineHeight:1.6, marginBottom:8 }}>One file with tool changes needs every bit to come from the Tool Library with its own tool number. Otherwise the machine could load the wrong bit.</div>
-            <ul style={{ margin:'0 0 12px 18px', fontSize:12, color:'#ffaa77', lineHeight:1.7 }}>{exportProblems.map(p => <li key={p}>{p}</li>)}</ul>
-            <div style={{ fontSize:11, color:'#7777aa', marginBottom:12 }}>Tool numbers are set in Machine, under Tool Number Assignments.</div>
+            <div style={{ fontSize:12, color:tText('#aaaacc'), lineHeight:1.6, marginBottom:8 }}>One file with tool changes needs every bit to come from the Tool Library with its own tool number. Otherwise the machine could load the wrong bit.</div>
+            <ul style={{ margin:'0 0 12px 18px', fontSize:12, color:tText('#ffaa77'), lineHeight:1.7 }}>{exportProblems.map(p => <li key={p}>{p}</li>)}</ul>
+            <div style={{ fontSize:11, color:tText('#7777aa'), marginBottom:12 }}>Tool numbers are set in Machine, under Tool Number Assignments.</div>
             <div style={{ display:'flex', gap:8, justifyContent:'flex-end' }}>
               <button style={S.tbBtn} onClick={() => exportGcode(true)}>Export one file per bit instead</button>
               <button style={{ ...S.tbBtn, ...S.tbBtnActive }} onClick={() => setExportProblems(null)}>Close</button>
@@ -896,9 +898,9 @@ export default function App() {
         <div style={MS.overlay} onClick={() => setExported(null)}>
           <div style={{ ...MS.box, minWidth:380, maxWidth:620 }} onClick={e => e.stopPropagation()}>
             <div style={MS.title}>{exported.length} files saved</div>
-            <div style={{ fontSize:12, color:'#8888aa', marginBottom:8 }}>For each board, run its files in number order.</div>
-            <table style={{ fontSize:12, color:'#ccccee', borderCollapse:'collapse', marginBottom:12 }}><tbody>
-              {exported.map(f => <tr key={f.name}><td style={{ padding:'3px 18px 3px 0' }}>{f.name}</td><td style={{ padding:'3px 0', color:'#99cc88' }}>{f.bit}</td></tr>)}
+            <div style={{ fontSize:12, color:tText('#8888aa'), marginBottom:8 }}>For each board, run its files in number order.</div>
+            <table style={{ fontSize:12, color:tText('#ccccee'), borderCollapse:'collapse', marginBottom:12 }}><tbody>
+              {exported.map(f => <tr key={f.name}><td style={{ padding:'3px 18px 3px 0' }}>{f.name}</td><td style={{ padding:'3px 0', color:tText('#99cc88') }}>{f.bit}</td></tr>)}
             </tbody></table>
             <div style={{ textAlign:'right' }}><button style={{ ...S.tbBtn, ...S.tbBtnActive }} onClick={() => setExported(null)}>Close</button></div>
           </div>
@@ -932,7 +934,7 @@ export default function App() {
                 </select>
               </Field>
             </div>
-            <div style={{ fontSize:10, color:'#555577', marginBottom:10 }}>
+            <div style={{ fontSize:10, color:tText('#555577'), marginBottom:10 }}>
               {selectedEntityIds.length} entit{selectedEntityIds.length>1?'ies':'y'} selected.
               Lines offset perpendicular; circles/arcs offset radially.
             </div>
@@ -965,7 +967,7 @@ export default function App() {
           const active = key === 'cad' ? cadMode : key === 'plasma' ? (!cadMode && plasmaMode) : (!cadMode && !plasmaMode);
           return (
             <button key={key} title={key === 'plasma' ? 'Plasma cuts and the DMD-C3 Plasma post' : key === 'cam' ? 'Router / mill operations' : 'Drawing tools'}
-              style={{ ...S.tbBtn, ...(active ? { background:'#1a2233', border:`1px solid ${border}`, color, fontWeight:700 } : { color:'#777799' }) }}
+              style={{ ...S.tbBtn, ...(active ? { background:tBack('#1a2233'), border:`1px solid ${tLine(border)}`, color:tText(color), fontWeight:700 } : { color:tText('#777799') }) }}
               onClick={() => dispatch({ type: 'SET_SCREEN', payload: key })}
             >{label}</button>
           );
@@ -974,33 +976,33 @@ export default function App() {
         <div style={{ display:'flex', marginLeft:4 }} title="Units for the whole app — drawing, sheet, cut settings. Each post still has its own G20/G21 output setting.">
           {[['inch', 'IN'], ['mm', 'MM']].map(([u, label], i) => (
             <button key={u}
-              style={{ ...S.tbBtn, ...(isInch === (u === 'inch') ? S.tbBtnActive : { color:'#777799' }), borderRadius: i ? '0 4px 4px 0' : '4px 0 0 4px', marginLeft: i ? -1 : 0, padding:'4px 8px' }}
+              style={{ ...S.tbBtn, ...(isInch === (u === 'inch') ? S.tbBtnActive : { color:tText('#777799') }), borderRadius: i ? '0 4px 4px 0' : '4px 0 0 4px', marginLeft: i ? -1 : 0, padding:'4px 8px' }}
               onClick={() => { dispatch({ type: 'SET_UNITS', payload: u }); window.electron?.storeSet('appUnits', u); }}
             >{label}</button>
           ))}
         </div>
-        <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
+        <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
         <div style={{ display:'flex', gap:4, flex:1, overflow:'hidden' }}>
           {/* CAD-mode-only tools */}
           {cadMode && <>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 2px' }} />
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />
             <button title="Offset selected entities (O)" style={{ ...S.tbBtn, ...(selectedEntityIds.length === 0 ? { opacity:0.4 } : {}) }}
               onClick={() => selectedEntityIds.length > 0 && setOffsetModal({ distance: isInch ? '0.1' : '2', direction: 'expand' })}>± Offset</button>
             <button title="Array (rectangular or circular)" style={{ ...S.tbBtn, ...(selectedEntityIds.length === 0 ? { opacity:0.4 } : {}) }}
               onClick={() => selectedEntityIds.length > 0 && setShowArrayModal(true)}>⊞ Array</button>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 2px' }} />
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />
             <button style={S.tbBtn} onClick={importDxf}>📐 Import DXF</button>
             <button style={S.tbBtn} onClick={importSvg} title="Import SVG (Ctrl+Shift+V)">🖋 Import SVG</button>
             <button style={S.tbBtn} onClick={exportDxfFile} title="Export all entities as DXF (Ctrl+Shift+D)">⬡ Export DXF</button>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 2px' }} />
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />
             <button title="Import reference image (JPG/PNG)" style={S.tbBtn} onClick={importRefImage}>🖼 Ref Img</button>
             {refImage && <>
               <button title={traceOn ? 'Hide the auto-trace preview (draw over the image by hand)' : 'Auto-trace the image — shows the outlines in cyan to tune, then ✓ Apply Trace'}
-                style={{ ...S.tbBtn, ...(traceOn ? { background:'#10303a', borderColor:'#00aacc', color:'#00ccff' } : {}) }}
+                style={{ ...S.tbBtn, ...(traceOn ? { background:tBack('#10303a'), borderColor:tLine('#00aacc'), color:tText('#00ccff') } : {}) }}
                 onClick={() => setTraceOn(t => !t)}
               >✎ Trace{traceOn ? ' ✓' : ''}</button>
-              <button title="Clear reference image" style={{ ...S.tbBtn, borderColor:'#5a3a3a', color:'#cc8888' }} onClick={() => { dispatch({ type:'SET_REF_IMAGE', payload:null }); refImageElRef.current = null; setTracePreview(null); setTraceOn(false); }}>✕ Img</button>
-              <span style={{ fontSize:10, color:'#556688', display:'flex', alignItems:'center', gap:4 }}>
+              <button title="Clear reference image" style={{ ...S.tbBtn, borderColor:tLine('#5a3a3a'), color:tText('#cc8888') }} onClick={() => { dispatch({ type:'SET_REF_IMAGE', payload:null }); refImageElRef.current = null; setTracePreview(null); setTraceOn(false); }}>✕ Img</button>
+              <span style={{ fontSize:10, color:tText('#556688'), display:'flex', alignItems:'center', gap:4 }}>
                 <span>Opacity</span>
                 <input type="range" min={5} max={80} value={Math.round((refImage.opacity??0.35)*100)} style={{ width:80, accentColor:'#5566aa' }}
                   onChange={e => dispatch({ type:'UPDATE_REF_IMAGE', payload:{ opacity: +e.target.value/100 } })} />
@@ -1013,32 +1015,32 @@ export default function App() {
 
           {/* PLASMA-screen tools */}
           {!cadMode && plasmaMode && <>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
             <button style={S.tbBtn} onClick={importDxf}>📐 Import DXF</button>
             <button style={S.tbBtn} onClick={importSvg} title="Import SVG (Ctrl+Shift+V)">🖋 Import SVG</button>
-            <button style={{ ...S.tbBtn, borderColor:'#5a4a2a', color:'#ffbb66' }} onClick={() => setModal('nest')} title="Part list from the drawing or DXF/SVG files, with quantities (or Fill) and materials, nested onto as many sheets as it takes">▦ Nest</button>
-            <button style={{ ...S.tbBtn, borderColor:'#5a4a2a', color:'#ffbb66' }} onClick={() => setModal('plasma-materials')} title="Kerf, cut feed and lead-in per material and thickness">⚡ Materials</button>
-            <button style={{ ...S.tbBtn, borderColor:'#5a4a2a', color:'#ffbb66' }} onClick={() => setModal('plasma-machine')} title="Plasma post processor (DMD-C3 or CandCNC CommandCNC) and its settings">⚙ Machine</button>
-            <button style={{ ...S.tbBtn, borderColor:'#5a4a2a', color:'#ffbb66' }} onClick={exportPlasmaGcode} title="Post all calculated plasma cuts with the post set in ⚙ Machine">💾 Plasma G-code <span style={S.unitBadge}>{unitsLabel}</span></button>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
+            <button style={{ ...S.tbBtn, borderColor:tLine('#5a4a2a'), color:tText('#ffbb66') }} onClick={() => setModal('nest')} title="Part list from the drawing or DXF/SVG files, with quantities (or Fill) and materials, nested onto as many sheets as it takes">▦ Nest</button>
+            <button style={{ ...S.tbBtn, borderColor:tLine('#5a4a2a'), color:tText('#ffbb66') }} onClick={() => setModal('plasma-materials')} title="Kerf, cut feed and lead-in per material and thickness">⚡ Materials</button>
+            <button style={{ ...S.tbBtn, borderColor:tLine('#5a4a2a'), color:tText('#ffbb66') }} onClick={() => setModal('plasma-machine')} title="Plasma post processor (DMD-C3 or CandCNC CommandCNC) and its settings">⚙ Machine</button>
+            <button style={{ ...S.tbBtn, borderColor:tLine('#5a4a2a'), color:tText('#ffbb66') }} onClick={exportPlasmaGcode} title="Post all calculated plasma cuts with the post set in ⚙ Machine">💾 Plasma G-code <span style={S.unitBadge}>{unitsLabel}</span></button>
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
             <button style={{ ...S.tbBtn, ...(state.showToolpaths ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_TOOLPATHS' })}>⬡ Paths</button>
             <button style={{ ...S.tbBtn, ...(state.showRapids ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_RAPIDS' })}>↗ Rapids</button>
           </>}
 
           {/* CAM-mode-only tools */}
           {!cadMode && !plasmaMode && <>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
             <button style={S.tbBtn} onClick={importDxf}>📐 Import DXF</button>
             <button style={S.tbBtn} onClick={importSvg} title="Import SVG (Ctrl+Shift+V)">🖋 Import SVG</button>
             <button style={S.tbBtn} onClick={exportDxfFile} title="Export all entities as DXF (Ctrl+Shift+D)">⬡ Export DXF</button>
             <button style={S.tbBtn} onClick={exportSvgFile} title="Export all entities as SVG (Ctrl+Shift+E)">⬡ Export SVG</button>
             <button style={S.tbBtn} onClick={() => exportGcode()}>💾 G-code</button>
-            <button style={{ ...S.tbBtn, borderColor:'#3a4a2a', color:'#99cc88' }} onClick={() => setModal('inlay-wizard')}>⬡ Inlay</button>
-            <button style={{ ...S.tbBtn, borderColor:'#6a5530', color:'#e0b878' }} onClick={() => setModal('cut-preview')} title="See the wood after each pass, check for rapids through material, and test how an inlay fits">◉ Cut Preview</button>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
+            <button style={{ ...S.tbBtn, borderColor:tLine('#3a4a2a'), color:tText('#99cc88') }} onClick={() => setModal('inlay-wizard')}>⬡ Inlay</button>
+            <button style={{ ...S.tbBtn, borderColor:tLine('#6a5530'), color:tText('#e0b878') }} onClick={() => setModal('cut-preview')} title="See the wood after each pass, check for rapids through material, and test how an inlay fits">◉ Cut Preview</button>
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
             <button style={{ ...S.tbBtn, ...(state.showToolpaths ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_TOOLPATHS' })}>⬡ Paths</button>
             <button style={{ ...S.tbBtn, ...(state.showRapids ? S.tbBtnActive : {}) }} onClick={() => dispatch({ type: 'TOGGLE_RAPIDS' })}>↗ Rapids</button>
-            <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
+            <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
             <button style={S.tbBtn} onClick={() => setModal('profiles')} title="Machine profiles &amp; post processor settings">
               Post <span style={S.unitBadge}>{postConfig?.units === 'inch' ? 'INCH' : 'MM'}</span>
             </button>
@@ -1046,21 +1048,23 @@ export default function App() {
           </>}
 
           <div style={{ flex:1 }} />
-          <span style={{ fontSize:10, color:'#444466', flexShrink:0 }}>
+          <span style={{ fontSize:10, color:tText('#444466'), flexShrink:0 }}>
             {!cadMode && enabledOpsCount > 0 ? `${calculatedCount}/${enabledOpsCount} ops` : ''}
           </span>
-          <div style={{ width:1, background:'#2a2a50', margin:'0 4px' }} />
+          <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
           {!cadMode && <button
             title="Turn the board around in 3D and watch it being cut"
             style={{ ...S.tbBtn, ...(view3d ? S.tbBtnActive : {}) }}
             onClick={() => setView3d(v => !v)}
           >◈ 3D</button>}
+          <button title={theme === 'light' ? 'Switch to the dark look' : 'Switch to the light look'} style={S.tbBtn}
+            onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '🌙 Dark' : '☀ Light'}</button>
         </div>
       </div>
 
       {/* Workspace Tabs */}
       <div style={{ position:'relative', flexShrink:0 }}>
-        <div style={{ display:'flex', alignItems:'flex-end', background:'#0a0a18', borderBottom:'1px solid #2a2a50', paddingLeft:8, minHeight:28 }}>
+        <div style={{ display:'flex', alignItems:'flex-end', background:tBack('#0a0a18'), borderBottom:`1px solid ${tLine('#2a2a50')}`, paddingLeft:8, minHeight:28 }}>
           {(workspaces || []).map(ws => {
             const isActive = ws.id === activeWorkspaceId;
             const wsOpCount = operations.filter(op => (op.workspaceId ?? 'default') === ws.id).length;
@@ -1073,24 +1077,24 @@ export default function App() {
                   display:'flex', alignItems:'center', gap:5,
                   padding:'4px 10px 3px', cursor:'pointer', userSelect:'none',
                   fontSize:11, fontWeight: isActive ? 600 : 400,
-                  color: isActive ? '#ccccff' : '#555577',
-                  background: isActive ? '#1a1a38' : '#0d0d20',
-                  borderLeft:  `1px solid ${isActive ? '#2a2a50' : '#1a1a30'}`,
-                  borderRight: `1px solid ${isActive ? '#2a2a50' : '#1a1a30'}`,
-                  borderTop:   `2px solid ${isActive ? (ws.color || '#5555cc') : 'transparent'}`,
-                  borderBottom: isActive ? '1px solid #1a1a38' : '1px solid transparent',
+                  color: isActive ? tText('#ccccff') : tText('#555577'),
+                  background: isActive ? tBack('#1a1a38') : tBack('#0d0d20'),
+                  borderLeft:  `1px solid ${isActive ? tLine('#2a2a50') : tLine('#1a1a30')}`,
+                  borderRight: `1px solid ${isActive ? tLine('#2a2a50') : tLine('#1a1a30')}`,
+                  borderTop:   `2px solid ${isActive ? (ws.color || tLine('#5555cc')) : 'transparent'}`,
+                  borderBottom: isActive ? `1px solid ${tLine('#1a1a38')}` : '1px solid transparent',
                   marginBottom: isActive ? -1 : 0,
                 }}>
-                <span style={{ width:6, height:6, borderRadius:'50%', background: ws.color || '#5555cc', flexShrink:0 }} />
+                <span style={{ width:6, height:6, borderRadius:'50%', background: ws.color || tBack('#5555cc'), flexShrink:0 }} />
                 {ws.name}
-                {wsOpCount > 0 && <span style={{ fontSize:9, color: isActive ? '#5555aa' : '#333355' }}>({wsOpCount})</span>}
-                {hasWCS && <span title="WCS offset active" style={{ fontSize:9, color:'#6688ff' }}>⊕</span>}
+                {wsOpCount > 0 && <span style={{ fontSize:9, color: isActive ? tText('#5555aa') : tText('#333355') }}>({wsOpCount})</span>}
+                {hasWCS && <span title="WCS offset active" style={{ fontSize:9, color:tText('#6688ff') }}>⊕</span>}
                 <span
                   title="Workspace settings (WCS offset, name)"
-                  style={{ color: wcsPopover === ws.id ? '#8888ff' : '#333355', fontSize:10, lineHeight:1, paddingLeft:1, cursor:'pointer' }}
+                  style={{ color: wcsPopover === ws.id ? tText('#8888ff') : tText('#333355'), fontSize:10, lineHeight:1, paddingLeft:1, cursor:'pointer' }}
                   onClick={e => { e.stopPropagation(); setWcsPopover(v => v === ws.id ? null : ws.id); }}>⚙</span>
                 {(workspaces || []).length > 1 && (
-                  <span style={{ color:'#333355', fontSize:13, lineHeight:1, marginLeft:1, paddingLeft:2 }}
+                  <span style={{ color:tText('#333355'), fontSize:13, lineHeight:1, marginLeft:1, paddingLeft:2 }}
                     onClick={e => { e.stopPropagation(); dispatch({ type:'DELETE_WORKSPACE', payload:ws.id }); }}>×</span>
                 )}
               </div>
@@ -1098,16 +1102,16 @@ export default function App() {
           })}
           <button
             title="Add workspace"
-            style={{ marginLeft:4, padding:'3px 7px', fontSize:12, background:'none', border:'none', color:'#333355', cursor:'pointer', lineHeight:1 }}
+            style={{ marginLeft:4, padding:'3px 7px', fontSize:12, background:'none', border:'none', color:tText('#333355'), cursor:'pointer', lineHeight:1 }}
             onClick={() => dispatch({ type:'ADD_WORKSPACE', payload:{ name:`Workspace ${(workspaces||[]).length + 1}`, color:'#5555cc' } })}>
             +
           </button>
           <div style={{ flex:1 }} />
-          <label style={{ display:'flex', alignItems:'center', gap:6, fontSize:10, color:'#7777aa', padding:'0 10px 4px', whiteSpace:'nowrap' }} title="Used for the names of the project file and the .nc files">
+          <label style={{ display:'flex', alignItems:'center', gap:6, fontSize:10, color:tText('#7777aa'), padding:'0 10px 4px', whiteSpace:'nowrap' }} title="Used for the names of the project file and the .nc files">
             Project name
             <input type="text" maxLength={60} value={state.projectName} placeholder={jobName || 'e.g. Star Board'}
               onChange={e => dispatch({ type:'SET_PROJECT_NAME', payload:e.target.value })}
-              style={{ width:190, background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'2px 6px', fontSize:11 }} />
+              style={{ width:190, background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'2px 6px', fontSize:11 }} />
           </label>
         </div>
 
@@ -1118,9 +1122,9 @@ export default function App() {
           const d = v => isInch ? +(v / 25.4).toFixed(5) : +v.toFixed(4);
           const m = v => isInch ? v * 25.4 : v;
           const unit = isInch ? 'in' : 'mm';
-          const inpS = { width:80, background:'#0d0d20', border:'1px solid #2a2a50', color:'#ccccee', borderRadius:3, padding:'3px 6px', fontSize:11 };
+          const inpS = { width:80, background:tBack('#0d0d20'), border:`1px solid ${tLine('#2a2a50')}`, color:tText('#ccccee'), borderRadius:3, padding:'3px 6px', fontSize:11 };
           const rowS = { display:'flex', alignItems:'center', gap:8, marginBottom:5 };
-          const lblS = { fontSize:10, color:'#8888aa', width:50, flexShrink:0 };
+          const lblS = { fontSize:10, color:tText('#8888aa'), width:50, flexShrink:0 };
 
           function autoCenterWCS() {
             const wsOps = operations.filter(op => (op.workspaceId ?? 'default') === ws.id);
@@ -1146,21 +1150,21 @@ export default function App() {
           }
 
           return (
-            <div style={{ position:'absolute', top:'100%', left:0, zIndex:500, background:'#1a1a38', border:'1px solid #3a3a70', borderRadius:6, padding:'12px 14px', minWidth:300, boxShadow:'0 4px 20px rgba(0,0,0,0.6)' }}
+            <div style={{ position:'absolute', top:'100%', left:0, zIndex:500, background:tBack('#1a1a38'), border:`1px solid ${tLine('#3a3a70')}`, borderRadius:6, padding:'12px 14px', minWidth:300, boxShadow:'0 4px 20px rgba(0,0,0,0.6)' }}
               onClick={e => e.stopPropagation()}>
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:10 }}>
-                <span style={{ fontSize:11, fontWeight:700, color:'#8888cc' }}>Workspace Settings</span>
-                <button style={{ background:'none', border:'none', color:'#555577', cursor:'pointer', fontSize:13 }} onClick={() => setWcsPopover(null)}>✕</button>
+                <span style={{ fontSize:11, fontWeight:700, color:tText('#8888cc') }}>Workspace Settings</span>
+                <button style={{ background:'none', border:'none', color:tText('#555577'), cursor:'pointer', fontSize:13 }} onClick={() => setWcsPopover(null)}>✕</button>
               </div>
               <div style={rowS}>
                 <span style={lblS}>Name</span>
                 <input style={{ ...inpS, flex:1, width:'auto' }} value={ws.name}
                   onChange={e => dispatch({ type:'UPDATE_WORKSPACE', payload:{ id:ws.id, name:e.target.value } })} />
               </div>
-              <div style={{ fontSize:10, color:'#5555aa', textTransform:'uppercase', letterSpacing:1, margin:'10px 0 6px', borderBottom:'1px solid #1a1a38', paddingBottom:3 }}>
+              <div style={{ fontSize:10, color:tText('#5555aa'), textTransform:'uppercase', letterSpacing:1, margin:'10px 0 6px', borderBottom:`1px solid ${tLine('#1a1a38')}`, paddingBottom:3 }}>
                 WCS Offset — G-code origin
               </div>
-              <div style={{ fontSize:10, color:'#555577', marginBottom:8, lineHeight:1.5 }}>
+              <div style={{ fontSize:10, color:tText('#555577'), marginBottom:8, lineHeight:1.5 }}>
                 Subtracts this point from all coordinates on export. Set to where your machine zero will be on this piece.
               </div>
               <div style={rowS}>
@@ -1170,18 +1174,18 @@ export default function App() {
                 <span style={lblS}>Y</span>
                 <input type="number" style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsY || 0)}
                   onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) dispatch({ type:'UPDATE_WORKSPACE', payload:{ id:ws.id, wcsY: m(v) } }); }} />
-                <span style={{ fontSize:10, color:'#555577' }}>{unit}</span>
+                <span style={{ fontSize:10, color:tText('#555577') }}>{unit}</span>
               </div>
               <div style={rowS}>
                 <span style={lblS}>Z</span>
                 <input type="number" style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsZ || 0)}
                   onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) dispatch({ type:'UPDATE_WORKSPACE', payload:{ id:ws.id, wcsZ: m(v) } }); }} />
-                <span style={{ fontSize:10, color:'#555577' }}>{unit}</span>
+                <span style={{ fontSize:10, color:tText('#555577') }}>{unit}</span>
               </div>
               <div style={{ display:'flex', gap:6, marginTop:10 }}>
-                <button style={{ flex:1, padding:'5px 0', background:'#22224a', border:'1px solid #3a3a60', color:'#9999cc', borderRadius:3, fontSize:11, cursor:'pointer' }}
+                <button style={{ flex:1, padding:'5px 0', background:tBack('#22224a'), border:`1px solid ${tLine('#3a3a60')}`, color:tText('#9999cc'), borderRadius:3, fontSize:11, cursor:'pointer' }}
                   onClick={autoCenterWCS}>Auto-center on geometry</button>
-                <button style={{ padding:'5px 10px', background:'#2a1a1a', border:'1px solid #5a2a2a', color:'#cc6666', borderRadius:3, fontSize:11, cursor:'pointer' }}
+                <button style={{ padding:'5px 10px', background:tBack('#2a1a1a'), border:`1px solid ${tLine('#5a2a2a')}`, color:tText('#cc6666'), borderRadius:3, fontSize:11, cursor:'pointer' }}
                   onClick={() => dispatch({ type:'UPDATE_WORKSPACE', payload:{ id:ws.id, wcsX:0, wcsY:0, wcsZ:0 } })}>Clear</button>
               </div>
             </div>
@@ -1197,25 +1201,25 @@ export default function App() {
           {cadMode && <CADToolsPanel />}
         </div>
         <div style={S.canvas}>{view3d && !cadMode ? <ThreeCanvas /> : <CAMCanvas tracePreview={tracePreview} />}
-          {cadMode && traceOn && refImage && <div data-trace-bar="1" style={{ position:'absolute', left:8, top:8, zIndex:6, display:'flex', flexWrap:'wrap', gap:8, alignItems:'center', maxWidth:'calc(100% - 160px)', padding:'6px 10px', background:'rgba(14,20,40,0.94)', border:'1px solid #00809a', borderRadius:5, fontSize:11 }}>
-                <span style={{ color:'#00ccff' }}>Threshold</span>
+          {cadMode && traceOn && refImage && <div data-trace-bar="1" style={{ position:'absolute', left:8, top:8, zIndex:6, display:'flex', flexWrap:'wrap', gap:8, alignItems:'center', maxWidth:'calc(100% - 160px)', padding:'6px 10px', background:tBack('rgba(14,20,40,0.94)'), border:`1px solid ${tLine('#00809a')}`, borderRadius:5, fontSize:11 }}>
+                <span style={{ color:tText('#00ccff') }}>Threshold</span>
                 <input type="range" min={5} max={95} value={Math.round((tracePreview?.threshold ?? 0.5) * 100)} style={{ width:90, accentColor:'#00aacc' }}
                   onChange={e => setTraceThreshold(+e.target.value)}
                   title="How dark counts as part of the shape. Lower = thinner shapes, higher = fatter" />
-                <button style={{ ...S.tbBtn, padding:'2px 6px', ...(traceThreshold == null ? { borderColor:'#00aacc', color:'#00ccff' } : {}) }} title="Let the app find the best split between dark and light" onClick={() => setTraceThreshold(null)}>Auto</button>
-                <span style={{ color:'#00ccff' }}>Smooth</span>
+                <button style={{ ...S.tbBtn, padding:'2px 6px', ...(traceThreshold == null ? { borderColor:tLine('#00aacc'), color:tText('#00ccff') } : {}) }} title="Let the app find the best split between dark and light" onClick={() => setTraceThreshold(null)}>Auto</button>
+                <span style={{ color:tText('#00ccff') }}>Smooth</span>
                 <input type="range" min={0} max={100} value={traceSmooth} style={{ width:80, accentColor:'#00aacc' }}
                   onChange={e => setTraceSmooth(+e.target.value)}
                   title="Left follows every wiggle. Right irons out rough edges and uses fewer, longer arcs" />
-                <span style={{ color:'#00ccff' }}>Ignore specks</span>
+                <span style={{ color:tText('#00ccff') }}>Ignore specks</span>
                 <input type="range" min={2} max={300} value={traceSpeck} style={{ width:70, accentColor:'#00aacc' }}
                   onChange={e => setTraceSpeck(+e.target.value)}
                   title={`Leaves out anything smaller than ${traceSpeck} pixels`} />
-                <span style={{ color: tracePreview?.error ? '#ff8866' : '#00ccff' }}>{tracePreview?.error ? `Could not trace: ${tracePreview.error}` : tracePreview ? `${tracePreview.outlines.length} outlines` : ''}</span>
-                <button style={{ ...S.tbBtn, background:'#1c4a2c', borderColor:'#4a9a5a', color:'#aaffbb' }} title="Add these outlines to the drawing" onClick={runAutoTrace}>✓ Apply Trace</button>
+                <span style={{ color: tracePreview?.error ? tText('#ff8866') : tText('#00ccff') }}>{tracePreview?.error ? `Could not trace: ${tracePreview.error}` : tracePreview ? `${tracePreview.outlines.length} outlines` : ''}</span>
+                <button style={{ ...S.tbBtn, background:tBack('#1c4a2c'), borderColor:tLine('#4a9a5a'), color:tText('#aaffbb') }} title="Add these outlines to the drawing" onClick={runAutoTrace}>✓ Apply Trace</button>
           </div>}
         </div>
-        <div title="Drag to make the panel wider. Double-click to put it back" data-panel-edge="1" style={{ width:5, flexShrink:0, cursor:'ew-resize', background:'#2a2a50' }}
+        <div title="Drag to make the panel wider. Double-click to put it back" data-panel-edge="1" style={{ width:5, flexShrink:0, cursor:'ew-resize', background:tBack('#2a2a50') }}
           onMouseDown={startPanelDrag} onDoubleClick={() => setPanelWidth(PANEL_WIDTH)} />
         <div style={{ ...S.rightPanel, width: panelWidth }}>
           <div style={S.tabBar}>
@@ -1227,7 +1231,7 @@ export default function App() {
           </div>
           {selectedEntityIds.length > 0 && activePanelTab === 'operations' && (
             <div style={S.selInfo}>{selectedEntityIds.length} selected · click or drag a box to add{cadMode ? '' : ' · Shift+click = one piece'}
-              <button title="Clear the selection (Esc)" style={{ marginLeft:8, background:'none', border:'1px solid #3a3a60', borderRadius:3, color:'#9999cc', fontSize:10, padding:'1px 7px', cursor:'pointer' }}
+              <button title="Clear the selection (Esc)" style={{ marginLeft:8, background:'none', border:`1px solid ${tLine('#3a3a60')}`, borderRadius:3, color:tText('#9999cc'), fontSize:10, padding:'1px 7px', cursor:'pointer' }}
                 onClick={() => dispatch({ type: 'SELECT_ENTITIES', payload: [] })}>Clear</button></div>
           )}
           <div style={{ flex:1, overflow:'hidden', display:'flex', flexDirection:'column' }}>

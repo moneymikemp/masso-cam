@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.16.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.17.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
@@ -526,6 +526,8 @@ Accessed from the **top toolbar** in CAD mode (require an active selection).
 
 | Feature | Where | Description |
 |---|---|---|
+| ☀ Light / 🌙 Dark | Right end of the toolbar | Switches the whole app between a light and a dark look, and is remembered. Pale drawing lines (white, yellow) are shown darker on the light background; the drawing and exported files keep their own colors |
+| Sharper 3D wood | ◈ 3D, **▦ Wood** view | Zoomed in, the part on screen is cut again on a finer grid when the view holds still, so fine detail shows |
 | Zoom In | Ctrl+Plus / scroll wheel | Zoom into the canvas |
 | Zoom Out | Ctrl+Minus / scroll wheel | Zoom out of the canvas |
 | Zoom to Fit | ⊡ button / Ctrl+Shift+H | Frame the drawing and its board |
