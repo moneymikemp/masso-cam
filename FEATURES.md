@@ -91,7 +91,7 @@ When in polyline arc mode (`A`):
 | Trim | T | ✂ | Click the part to take away: it goes, back to whatever crosses it on each side. Works on lines, arcs, circles, ellipses and joined outlines, and arcs stay arcs |
 | Extend | E | →\| | Click near an open end to carry it on to the next thing it meets. Works on lines, arcs and open polylines |
 | Fillet | F | ╭ | Click the two sides of a corner to round it: sides of one joined outline (AutoCAD polylines, rectangles), loose lines and arcs, or a mix. Do it again on a rounded corner to change the radius. Radius set in the bottom-right box |
-| Chamfer | H | ⌐ | Click two lines to cut their shared corner at 45°; distance set in the bottom-right overlay |
+| Chamfer | H | ⌐ | Click the two sides of a corner to cut it off; works on the same shapes as Fillet, straight sides only. Distances set in the bottom-right box |
 | Measure | *(panel)* | ⊢→ | Click two points to read distance with a label; click a third point to show the included angle with an arc indicator; resets after third click |
 
 ---
