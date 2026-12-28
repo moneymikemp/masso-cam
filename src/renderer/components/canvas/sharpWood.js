@@ -41,6 +41,20 @@ function wanted(wd, camera, height) {
   return res < wd.res / 1.3 ? { ...a, res } : null;
 }
 
+const touches = (s, r, v) => (s.fx < s.tx ? s.tx : s.fx) + r > v.x0 && (s.fx < s.tx ? s.fx : s.tx) - r < v.x1 && (s.fy < s.ty ? s.ty : s.fy) + r > v.y0 && (s.fy < s.ty ? s.fy : s.ty) - r < v.y1;
+
+/** Running total of the work in each step (area swept, plus a little for every step), for an even percentage. */
+export function workSoFar(waypoints, count, passes, topZ, res, view = null) {
+  const sum = new Float64Array(count + 1);
+  for (let i = 0; i < count; i++) {
+    const s = waypoints[i], c = passes[s.pass].cutter, deep = topZ - Math.min(s.fz, s.tz);
+    let w = 0.02;
+    if (deep > 0 && (!view || touches(s, Math.min(c.R, 60), view))) { const r = Math.min(c.reach(deep), 60) + res; w += (s.segDist + 2 * r) * 2 * r / (res * res) * 0.01 + 1; }
+    sum[i + 1] = sum[i] + w;
+  }
+  return sum;
+}
+
 const drop = wd => {
   if (!wd.piece) return false;
   wd.group.remove(wd.piece.mesh); wd.piece.dispose(); wd.piece = null;
@@ -66,16 +80,16 @@ export function sharpen(wd, { waypoints, camera, height, busy, now }) {
     if (!v) return drop(wd);
     const had = wd.pieceView;
     if (wd.piece && had.res <= v.res * 1.15 && had.x0 <= v.x0 + 0.01 && had.y0 <= v.y0 + 0.01 && had.x1 >= v.x1 - 0.01 && had.y1 >= v.y1 - 0.01) return false;
-    wd.next = { piece: woodPiece(v, v.res, wd), view: v, i: 0 };
+    wd.next = { piece: woodPiece(v, v.res, wd), view: v, i: 0, work: workSoFar(waypoints, wd.i, wd.passes, wd.topZ, v.res, v) };
     return false;
   }
   const { piece, view } = wd.next, t0 = performance.now();
   while (wd.next.i < wd.i) {
     const s = waypoints[wd.next.i++], c = wd.passes[s.pass].cutter, r = Math.min(c.R, 60);
-    if ((s.fx < s.tx ? s.tx : s.fx) + r > view.x0 && (s.fx < s.tx ? s.fx : s.tx) - r < view.x1 && (s.fy < s.ty ? s.ty : s.fy) + r > view.y0 && (s.fy < s.ty ? s.fy : s.ty) - r < view.y1) {
+    if (touches(s, r, view)) {
       piece.sim.carve({ x: s.fx, y: s.fy, z: s.fz }, { x: s.tx, y: s.ty, z: s.tz }, c, s.rapid);
     }
-    if ((wd.next.i & 63) === 0 && performance.now() - t0 > 25) return false;
+    if ((wd.next.i & 63) === 0 && performance.now() - t0 > 45) return false;
   }
   drop(wd);
   piece.refresh();

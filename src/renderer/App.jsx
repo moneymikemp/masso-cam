@@ -26,6 +26,7 @@ import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { imageGray, autoThreshold, traceGray, placeTrace } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
 import { calculateOperation, shortBits } from './cam/calculate';
+import WorkBox from './components/WorkBox';
 import { visibleShapes } from './cam/pick';
 import TextBoxPanel from './components/panels/TextBoxPanel';
 import CutPreview from './components/modals/CutPreview';
@@ -205,6 +206,7 @@ export default function App() {
   const [traceSpeck, setTraceSpeck] = useState(12);           // pixels: smaller shapes are ignored
   const [tracePreview, setTracePreview] = useState(null);    // live preview: { outlines (mm), threshold } or { error }
   const theme = useTheme();
+  const [recalcText, setRecalcText] = useState('');
   const [panelWidth, setPanelWidth] = useState(() => { try { return Math.max(PANEL_WIDTH - 40, +localStorage.getItem('dmdcam.panelWidth') || PANEL_WIDTH); } catch { return PANEL_WIDTH; } });
   useEffect(() => { try { localStorage.setItem('dmdcam.panelWidth', panelWidth); } catch { /* only a convenience */ } }, [panelWidth]);
   const startPanelDrag = e => {
@@ -225,14 +227,16 @@ export default function App() {
     if (!waiting.length) return undefined;
     const op = waiting[0];
     dispatch({ type: 'SET_STATUS', payload: `Recalculating ${op.name}…${waiting.length > 1 ? ` (${waiting.length} to go)` : ''}` });
+    if (op.type === 'stlraster') setRecalcText(`Recalculating ${op.name}…`);
     const timer = setTimeout(() => {
       let toolpath = null, status = 'Recalculated, because the stock or drawing had changed. Ready to export.';
       try { toolpath = calculateOperation(op, state); }
       catch (e) { console.error(e); status = `${op.name} could not be recalculated: ${e.message}`; }
       dispatch({ type: 'SET_OPERATION_TOOLPATH', payload: { id: op.id, toolpath } });
       dispatch({ type: 'SET_STATUS', payload: status });
+      setRecalcText('');
     }, 60);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); setRecalcText(''); };
   }, [operations, entities, cadMode, activePanelTab, state.stockConfig, state.workspaces, state.tools]); // eslint-disable-line
 
   const grayRef = useRef(null); // the image's grey levels: { img, gray, w, h, scale }
@@ -958,6 +962,8 @@ export default function App() {
           isInch={isInch}
         />
       )}
+
+      <WorkBox text={recalcText} />
 
       {/* Top Toolbar */}
       <div style={S.topbar}>

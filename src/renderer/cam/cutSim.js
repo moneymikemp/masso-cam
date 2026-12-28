@@ -71,6 +71,19 @@ export function previewPasses(operations, tools) {
 export function createSim({ x0, y0, res, W, H }, topZ, stock) {
   const depth = new Float32Array(W * H), hit = new Uint8Array(W * H);
   const hits = []; // { x, y, z, deep } one per offending rapid
+  // The least a cutter's surface is above its tip, by distance squared in cells:
+  // tells at a glance when a cell is already cut deeper than this move can reach.
+  const lows = new Map(), per = 1 / (res * res);
+  const lowOf = c => {
+    let t = lows.get(c);
+    if (!t) {
+      const n = Math.min(250000, Math.ceil(Math.min(c.R, 1000) ** 2 * per) + 2);
+      t = new Float32Array(n);
+      for (let k = 0; k < n; k++) t[k] = c.height(Math.min(c.R, Math.sqrt(k / per))) - 1e-4;
+      lows.set(c, t);
+    }
+    return t;
+  };
 
   function carve(a, b, c, rapid) {
     const da = topZ - a.z, db = topZ - b.z, deepest = Math.max(da, db);
@@ -93,6 +106,7 @@ export function createSim({ x0, y0, res, W, H }, topZ, stock) {
     const k = Math.max(-0.9999, Math.min(0.9999, m * c.tan)), lean = c.tan > 0 ? k / Math.sqrt(1 - k * k) : 0;
     const wide = c.tan > 0 ? c.flatR : c.R, r2 = r * r + 1e-9, edge = Math.max(0, r - res * 1.5) ** 2;
     let worst = 0, wx = 0, wy = 0;
+    const low = lowOf(c), most = low.length - 1;
     const flag = rapid && !(L < 1e-6 && b.z >= a.z); // lifting straight out of a cut can't hit anything new
     for (let j = j0; j <= j1; j++) {
       const py = y0 + j * res - a.y;
@@ -100,6 +114,8 @@ export function createSim({ x0, y0, res, W, H }, topZ, stock) {
         const px = x0 + i * res - a.x;
         const s0 = px * ux + py * uy, p = Math.abs(px * uy - py * ux);
         if (p > r) continue;
+        const q = j * W + i, past = s0 < 0 ? s0 : s0 > L ? s0 - L : 0, off = past * past + p * p;
+        if (off > r2 || depth[q] >= deepest - low[Math.min(most, (off * per) | 0)]) continue;
         let best = -1;
         const at = s => {
           const t = s < 0 ? 0 : s > L ? L : s, e2 = (s0 - t) * (s0 - t) + p * p;
@@ -115,11 +131,9 @@ export function createSim({ x0, y0, res, W, H }, topZ, stock) {
           if (c.ball && c.roundTo > p) at(s0 + Math.sign(m) * Math.min(c.roundTo - p, c.br * Math.abs(m) / Math.sqrt(1 + m * m)));
         }
         if (best <= 0) continue;
-        const q = j * W + i;
         if (best > depth[q]) {
           // Skip the outermost ring of cells: grid rounding, not a real hit.
-          const over = s0 < 0 ? s0 : s0 > L ? s0 - L : 0;
-          if (flag && over * over + p * p < edge && best - depth[q] > FLAG_DEPTH) {
+          if (flag && off < edge && best - depth[q] > FLAG_DEPTH) {
             const X = px + a.x, Y = py + a.y;
             if (!stock || (X > stock.x0 && X < stock.x1 && Y > stock.y0 && Y < stock.y1)) {
               hit[q] = 1;

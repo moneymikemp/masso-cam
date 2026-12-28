@@ -5,7 +5,7 @@ import { useApp, getDefaultParams, stockLowerLeft } from '../../store/AppContext
 import { pickStl } from '../../cam/stlFile';
 import { previewPasses } from '../../cam/cutSim';
 import { buildWood, cutSteps, bitGeometry } from './woodMesh';
-import { sharpen } from './sharpWood';
+import { sharpen, workSoFar } from './sharpWood';
 import { tBack, tLine, tText, drawColor, getTheme, useTheme } from '../../theme';
 
 const lineColor = c => drawColor(`#${c.toString(16).padStart(6, '0')}`);
@@ -318,6 +318,7 @@ export default function ThreeCanvas() {
   const progressBarRef   = useRef(null); // container for pointer events
   const progressFillRef  = useRef(null); // fill div — updated directly from RAF
   const progressLabelRef = useRef(null); // text label — updated directly from RAF
+  const workRef          = useRef(null); // the "how far along" box, filled in from the RAF
   const isDraggingRef    = useRef(false);
   const woodRef          = useRef(null); // { ...buildWood(), i, at, snaps } — carved up to step i, distance at
   const stlMeshRef       = useRef(null);
@@ -452,6 +453,19 @@ export default function ThreeCanvas() {
       }
       // Zoomed in on finished wood: carve what is on screen again, finer.
       if (wd && sharpen(wd, { waypoints, camera, scene, height: mount.clientHeight, busy: sim.playing || wd.at !== sim.dist, now })) needRef.current = true;
+      // How far along the drawing is, once it takes long enough to wonder.
+      if (workRef.current) {
+        const cutNow = wd && !sim.playing && wd.at < sim.dist, job = cutNow ? 'cut' : wd?.next ? 'fine' : null, w = workRef.current;
+        if (job !== w.job) { w.job = job; w.since = now; }
+        const show = !!job && now - w.since > 400;
+        if (show !== !!w.on) { w.on = show; w.style.display = show ? 'block' : 'none'; }
+        if (show) {
+          if (cutNow && !wd.work) wd.work = workSoFar(waypoints, waypoints.length, wd.passes, wd.topZ, wd.res);
+          const work = cutNow ? wd.work : wd.next.work, pct = Math.min(99, Math.floor(100 * work[cutNow ? wd.i : wd.next.i] / work[work.length - 1]));
+          w.firstChild.textContent = `${cutNow ? 'Cutting the wood' : 'Sharpening the view'}… ${pct}%`;
+          w.lastChild.firstChild.style.width = `${pct}%`;
+        }
+      }
       // Which pass the bit is in, and that pass's bit.
       if (waypoints.length) {
         const ends = waypointsRef.current.ends;
@@ -679,6 +693,13 @@ export default function ThreeCanvas() {
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
+
+      {/* Progress of the wood view */}
+      <div ref={workRef} style={{ display: 'none', position: 'absolute', bottom: 40, left: '50%', transform: 'translateX(-50%)', width: 230, padding: '9px 14px 11px', textAlign: 'center',
+        background: tBack('rgba(8,8,28,0.94)'), border: `1px solid ${tLine('#5555cc')}`, borderRadius: 6, color: tText('#ccccee'), fontSize: 13, pointerEvents: 'none' }}>
+        <div />
+        <div style={{ marginTop: 7, height: 6, borderRadius: 3, overflow: 'hidden', background: tLine('#2a2a50') }}><div style={{ width: 0, height: '100%', background: tLine('#5566ff') }} /></div>
+      </div>
 
       {/* HUD — top right */}
       <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>

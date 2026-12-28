@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp, getDefaultParams } from '../../store/AppContext';
 import { generateToolpath, computeVCarveMedialAxis, computeCornerLiftPolylines } from '../../cam/toolpath';
 import { calculateOperation } from '../../cam/calculate';
+import WorkBox from '../WorkBox';
 import OperationParams from './OperationParams';
 import { tBack, tLine, tText } from '../../theme';
 
@@ -69,6 +70,7 @@ export default function OperationsPanel() {
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [busy, setBusy] = useState('');
+  const [slow, setSlow] = useState(false); // worth a box in the middle of the screen
 
   // Clear the skeleton overlay whenever the selected operation changes.
   useEffect(() => {
@@ -122,11 +124,12 @@ export default function OperationsPanel() {
     try {
       for (const [i, op] of ops.entries()) {
         setBusy(ops.length > 1 ? `Calculating ${i + 1} of ${ops.length}…` : 'Calculating…');
-        await new Promise(r => setTimeout(r, 30));
+        setSlow(op.type === 'stlraster');
+        await new Promise(r => setTimeout(r, 60));
         try { calculateToolpath(op); }
         catch (e) { console.error(e); dispatch({ type: 'SET_STATUS', payload: `${op.name} could not be calculated: ${e.message}` }); }
       }
-    } finally { setBusy(''); }
+    } finally { setBusy(''); setSlow(false); }
   }
 
   function calculateToolpath(op) {
@@ -189,6 +192,7 @@ export default function OperationsPanel() {
 
   return (
     <div style={S.panel}>
+      {slow && <WorkBox text={busy} />}
       <div style={S.header}>
         <span style={S.headerTitle}>{plasmaMode ? 'Plasma Cuts' : 'Operations'}</span>
         <div style={{ display: 'flex', gap: 4 }}>
