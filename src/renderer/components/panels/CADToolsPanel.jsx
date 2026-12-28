@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { v4 as uuid } from 'uuid';
 import { useApp, appUnits } from '../../store/AppContext';
-import { circleToPoints, arcToPoints, polylineToPoints } from '../../dxf/parser';
-import { unionPolygons, differencePolygons, intersectPolygons, stripClose, offsetPolyline, roundedOffsetPolyline, isClockwise, pointInPolygon, polygonArea } from '../../cam/offset';
+import { outlinesOf, isInside, ccw, shapeOf, growOutline } from '../../cad/outlines';
+import { unionPolygons, differencePolygons, intersectPolygons } from '../../cam/offset';
 import { tBack, tLine, tText } from '../../theme';
 
 const TOOL_GROUPS = [
@@ -29,10 +28,10 @@ const TOOL_GROUPS = [
   {
     label: 'Edit',
     tools: [
-      { key: 'trim',    label: '✂',  title: 'Trim — click a segment to trim at intersecting edges  [T]' },
-      { key: 'extend',  label: '→|', title: 'Extend — click near an end to extend to nearest boundary  [E]' },
-      { key: 'fillet',  label: '╭',  title: 'Fillet — click two lines to round the corner  [F]' },
-      { key: 'chamfer', label: '⌐',  title: 'Chamfer — click two lines to cut the corner at an angle  [H]' },
+      { key: 'trim',    label: '✂',  title: 'Trim — click the part to take away, between whatever crosses it  [T]' },
+      { key: 'extend',  label: '→|', title: 'Extend — click near an open end to carry it on to the next thing it meets  [E]' },
+      { key: 'fillet',  label: '╭',  title: 'Fillet — click the two sides of a corner to round it. Works on lines, arcs and joined shapes  [F]' },
+      { key: 'chamfer', label: '⌐',  title: 'Chamfer — click the two sides of a corner to cut it off at an angle  [H]' },
     ],
   },
   {
@@ -78,24 +77,6 @@ const snapBtn = (active) => ({
   gap: 4,
 });
 
-function entityToPts(e) {
-  switch (e.type) {
-    case 'circle':   return circleToPoints(e.center, e.radius, 64);
-    case 'arc':      return arcToPoints(e.center, e.radius, e.startAngle, e.endAngle, 48);
-    case 'polyline': return polylineToPoints(e.vertices, e.closed);
-    case 'ellipse': {
-      const { center, rx, ry, rotation = 0 } = e;
-      const cos = Math.cos(rotation), sin = Math.sin(rotation);
-      return Array.from({ length: 64 }, (_, i) => {
-        const t = (i / 64) * 2 * Math.PI;
-        const lx = rx * Math.cos(t), ly = ry * Math.sin(t);
-        return { x: center.x + lx * cos - ly * sin, y: center.y + lx * sin + ly * cos };
-      });
-    }
-    default: return null;
-  }
-}
-
 const MM = 25.4;
 
 const numInp = {
@@ -118,94 +99,33 @@ export default function CADToolsPanel() {
 
   const setTool = (key) => dispatch({ type: 'SET_ACTIVE_TOOL', payload: key });
 
-  const selEnts = entities.filter(e => selectedEntityIds.includes(e.id));
+  const selEnts = selectedEntityIds.map(id => entities.find(e => e.id === id)).filter(Boolean); // in the order picked
   const canBoolean = selEnts.length >= 2;
   const canOffset  = selEnts.length >= 1;
 
   // ── helpers ────────────────────────────────────────────────────────────────
 
-  function toCCW(pts) {
-    const s = stripClose([...pts]);
-    return isClockwise(s) ? [...s].reverse() : s;
-  }
-
-  // sign: negative = expand outward, positive = shrink inward (matches offsetPolyline convention)
-  function offsetSign() { return offsetInward ? offsetDistMM : -offsetDistMM; }
+  const say = text => dispatch({ type: 'SET_STATUS', payload: text });
+  const openNote = n => (n ? ` ${n} line${n > 1 ? 's that don\'t' : ' that doesn\'t'} make a closed shape ${n > 1 ? 'were' : 'was'} left alone.` : '');
 
   function doBoolean(op) {
-    const polys = selEnts.map(entityToPts).filter(p => p && p.length >= 3).map(p => stripClose([...p]));
-    if (polys.length < 2) return;
-    let results;
-    if (op === 'union')     results = unionPolygons(polys);
-    if (op === 'subtract')  results = differencePolygons(polys[0], polys.slice(1));
-    if (op === 'intersect') results = intersectPolygons(polys);
-    if (!results?.length) return;
-    dispatch({ type: 'DELETE_ENTITIES', payload: selEnts.map(e => e.id) });
-    dispatch({ type: 'ADD_ENTITIES', payload: results.map(pts => ({
-      id: uuid(), type: 'polyline', layer: '0',
-      vertices: pts.map(p => ({ x: p.x, y: p.y })),
-      closed: true,
-    })) });
+    const { list, open } = outlinesOf(selEnts);
+    if (list.length < 2) { say(`This needs two closed shapes, and there ${list.length ? 'is one' : 'are none'} in what you picked.${openNote(open)}`); return; }
+    const polys = list.map(o => o.pts);
+    const results = op === 'union' ? unionPolygons(polys) : op === 'subtract' ? differencePolygons(polys[0], polys.slice(1)) : intersectPolygons(polys);
+    if (!results?.length) { say(op === 'intersect' ? 'Those shapes don\'t overlap.' : 'Nothing would be left.'); return; }
+    dispatch({ type: 'EDIT_ENTITIES', payload: { remove: selEnts.map(e => e.id), add: results.map(pts => shapeOf(pts, list[0].layer)) } });
   }
 
-  // Offset each selected entity individually — adds new polylines, keeps originals.
-  // Inner contours (holes) are skipped using the same containment check as Union.
-  function doOffsetEach() {
-    const sign = offsetSign();
-    const allPtsSets = selEnts
-      .map(e => ({ e, pts: entityToPts(e) }))
-      .filter(({ pts }) => pts && pts.length >= 3)
-      .map(({ e, pts }) => ({ e, pts: stripClose([...pts]) }));
-
-    const newEnts = allPtsSets.flatMap(({ e, pts }) => {
-      const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-      const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
-      const isHole = allPtsSets.some(({ pts: other }) => other !== pts && pointInPolygon({ x: cx, y: cy }, other));
-      if (isHole) return [];
-      return roundedOffsetPolyline(toCCW(pts), sign, true)
-        .filter(r => r?.length >= 3)
-        .map(r => ({
-          id: uuid(), type: 'polyline', layer: e.layer || '0',
-          vertices: r.map(p => ({ x: p.x, y: p.y })), closed: true,
-        }));
-    });
-    if (newEnts.length > 0) dispatch({ type: 'ADD_ENTITIES', payload: newEnts });
-  }
-
-  // Offset each entity, then union all results into a single perimeter — adds new polyline(s).
-  // Inner contours (holes, like the counter inside a D) are detected by containment and skipped
-  // so they don't produce artifacts in the outer boundary.
-  function doOffsetUnion() {
-    const sign = offsetSign();
-
-    // Build all point sets first so we can test containment between them.
-    const allPtsSets = selEnts
-      .map(e => entityToPts(e))
-      .filter(p => p && p.length >= 3)
-      .map(p => stripClose([...p]));
-
-    // An inner contour's centroid is inside one of the other selected contours.
-    // Keep only the outer (non-contained) contours for the perimeter expansion.
-    const outerPtsSets = allPtsSets.filter(pts => {
-      const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-      const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
-      return !allPtsSets.some(other => other !== pts && pointInPolygon({ x: cx, y: cy }, other));
-    });
-
-    if (!outerPtsSets.length) return;
-
-    const expanded = outerPtsSets.flatMap(pts => {
-      return roundedOffsetPolyline(toCCW(pts), sign, true)
-        .filter(r => r?.length >= 3)
-        .map(r => toCCW(r));
-    });
-    if (!expanded.length) return;
-    const unioned = unionPolygons(expanded.map(r => stripClose([...r])));
-    if (!unioned?.length) return;
-    dispatch({ type: 'ADD_ENTITIES', payload: unioned.map(pts => ({
-      id: uuid(), type: 'polyline', layer: '0',
-      vertices: pts.map(p => ({ x: p.x, y: p.y })), closed: true,
-    })) });
+  // Offset each outline on its own, originals kept. Holes are skipped.
+  function doOffset(merge) {
+    const { list, open } = outlinesOf(selEnts), outer = list.filter(o => !isInside(o, list));
+    if (!outer.length) { say(`Offset needs a closed shape.${openNote(open)}`); return; }
+    const d = offsetInward ? -offsetDistMM : offsetDistMM, grown = outer.flatMap(o => growOutline(o, d, true));
+    if (!grown.length) { say('That distance is too big: nothing is left of the shape.'); return; }
+    const made = merge && grown.length > 1 ? unionPolygons(outlinesOf(grown).list.map(o => ccw(o.pts))).map(pts => shapeOf(pts, grown[0].layer)) : grown;
+    dispatch({ type: 'ADD_ENTITIES', payload: made });
+    if (open) say(`Offset done.${openNote(open)}`);
   }
 
   // ── render ─────────────────────────────────────────────────────────────────
@@ -272,14 +192,14 @@ export default function CADToolsPanel() {
             title="Offset Each — offset every selected entity individually, keep originals (need ≥1 selected)"
             style={{ ...actionBtn(!canOffset), fontSize: 11, width: 'auto', padding: '0 7px' }}
             disabled={!canOffset}
-            onClick={doOffsetEach}>
+            onClick={() => doOffset(false)}>
             Each
           </button>
           <button
             title="Offset & Union — offset all selected entities, then merge overlapping results into one perimeter (need ≥1 selected)"
             style={{ ...actionBtn(!canOffset), fontSize: 11, width: 'auto', padding: '0 7px', flexShrink: 0 }}
             disabled={!canOffset}
-            onClick={doOffsetUnion}>
+            onClick={() => doOffset(true)}>
             Union
           </button>
         </div>

@@ -1,5 +1,7 @@
 // Geometry engine: offset, translate, rotate entities.
 
+import { getBounds } from '../dxf/parser';
+
 // A Plasma Cut lead-in point set by Nest (entity.leadAt) moves with its entity.
 function withLeadAt(moved, entity, pt) {
   return entity.leadAt && moved !== entity ? { ...moved, leadAt: pt(entity.leadAt) } : moved;
@@ -42,16 +44,9 @@ function rotated(entity, pt, angle) {
 }
 
 export function entityBoundingBox(entity) {
-  switch (entity.type) {
-    case 'line':     return { minX: Math.min(entity.start.x, entity.end.x), maxX: Math.max(entity.start.x, entity.end.x), minY: Math.min(entity.start.y, entity.end.y), maxY: Math.max(entity.start.y, entity.end.y) };
-    case 'circle':   return { minX: entity.center.x - entity.radius, maxX: entity.center.x + entity.radius, minY: entity.center.y - entity.radius, maxY: entity.center.y + entity.radius };
-    case 'arc':      return { minX: entity.center.x - entity.radius, maxX: entity.center.x + entity.radius, minY: entity.center.y - entity.radius, maxY: entity.center.y + entity.radius };
-    case 'polyline': {
-      const xs = (entity.vertices||[]).map(v => v.x), ys = (entity.vertices||[]).map(v => v.y);
-      return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
-    }
-    default: return null;
-  }
+  if (!['line', 'circle', 'arc', 'polyline', 'ellipse'].includes(entity.type)) return null;
+  const { minX, maxX, minY, maxY } = getBounds([entity]);
+  return { minX, maxX, minY, maxY };
 }
 
 export function selectionBoundingBox(entities, ids) {

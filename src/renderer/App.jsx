@@ -20,8 +20,9 @@ import { materialTagLine, loadPlasmaMaterials, loadPlasmaMachine, cutSettingsFor
 import PlasmaMaterialsModal from './components/modals/PlasmaMaterialsModal';
 import PlasmaMachineModal from './components/modals/PlasmaMachineModal';
 import PartListModal from './components/modals/PartListModal';
-import { offsetEntity } from './cam/offsetEngine';
 import { roundedOffsetPolyline, isClockwise, stripClose, pointInPolygon, unionPolygons } from './cam/offset';
+import { scaleEntities } from './dxf/parser';
+import { offsetShapes } from './cad/outlines';
 import { mirrorEntitiesX, mirrorEntitiesY } from './cam/toolpath';
 import { imageGray, autoThreshold, traceGray, placeTrace } from './cam/traceEngine';
 import InlayWizard from './components/panels/InlayWizard';
@@ -397,7 +398,9 @@ export default function App() {
         });
       }
       dispatch({ type: 'SET_STATUS', payload: 'Parsing DXF...' });
-      const { entities, layers, dxfUnits } = parseDxf(content);
+      const { entities: drawn, layers, dxfUnits, skipped = {} } = parseDxf(content);
+      // No units in the file: take it to be in what the app is set to.
+      const entities = dxfUnits === 'unitless' && appUnits(state) === 'inch' ? scaleEntities(drawn, 25.4) : drawn;
       const bounds = getBounds(entities);
       dispatch({ type: 'SET_DXF', payload: { entities, layers, bounds } });
 
@@ -408,9 +411,13 @@ export default function App() {
         const appLabel = units === 'inch' ? 'inches' : 'mm';
         statusMsg = `DXF imported as ${dxfLabel} — your current unit setting is ${appLabel}, coordinates have been converted`;
       } else {
-        const unitNote = dxfUnits === 'unitless' ? 'unitless' : dxfUnits === 'inch' ? 'inches' : 'mm';
+        const unitNote = dxfUnits === 'unitless' ? `no units, taken as ${units === 'inch' ? 'inches' : 'mm'}` : dxfUnits === 'inch' ? 'inches' : 'mm';
         statusMsg = `Loaded ${entities.length} entities from ${Object.keys(layers).length} layers (DXF: ${unitNote})`;
       }
+      const words = { TEXT: 'text', MTEXT: 'text', ATTDEF: 'text', DIMENSION: 'dimensions', HATCH: 'hatches', INSERT: 'empty blocks', POINT: 'points' };
+      const left = {};
+      for (const [t, n] of Object.entries(skipped)) { const k = words[t] || t.toLowerCase(); left[k] = (left[k] || 0) + n; }
+      if (Object.keys(left).length) statusMsg += `. Left out: ${Object.entries(left).map(([k, n]) => `${n} ${k}`).join(', ')}`;
       dispatch({ type: 'SET_STATUS', payload: statusMsg });
     } catch (err) {
       dispatch({ type: 'SET_STATUS', payload: 'DXF import failed: ' + err.message });
@@ -769,14 +776,10 @@ export default function App() {
   function runOffset(distance, direction) {
     const sel = entities.filter(e => selectedEntityIds.includes(e.id));
     if (!sel.length) return;
-    const newEnts = [];
+    if (!(distance > 0)) { dispatch({ type: 'SET_STATUS', payload: 'Type a distance first' }); return; }
     const dirs = direction === 'both' ? [distance, -distance] : direction === 'expand' ? [distance] : [-distance];
-    for (const d of dirs) {
-      for (const e of sel) {
-        const o = offsetEntity(e, d);
-        if (o) newEnts.push({ ...o, id: uuid() });
-      }
-    }
+    const newEnts = dirs.flatMap(d => offsetShapes(sel, d));
+    if (!newEnts.length) dispatch({ type: 'SET_STATUS', payload: 'That distance is too big: nothing is left of the shape' });
     if (newEnts.length) {
       dispatch({ type: 'ADD_ENTITIES', payload: newEnts });
       dispatch({ type: 'SET_STATUS', payload: `Offset created ${newEnts.length} entit${newEnts.length > 1 ? 'ies' : 'y'}` });
@@ -952,7 +955,7 @@ export default function App() {
             </div>
             <div style={{ fontSize:10, color:tText('#555577'), marginBottom:10 }}>
               {selectedEntityIds.length} entit{selectedEntityIds.length>1?'ies':'y'} selected.
-              Lines offset perpendicular; circles/arcs offset radially.
+              Closed shapes grow or shrink. Open lines move over to one side.
             </div>
             <div style={MS.btnRow}>
               <button style={{ ...MS.btn, ...MS.btnSecondary }} onClick={() => { dispatch({ type:'SET_PREVIEW_ENTITIES', payload:[] }); setOffsetModal(null); }}>Cancel</button>

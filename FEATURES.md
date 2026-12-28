@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.18.2** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.19.0** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---
@@ -47,7 +47,7 @@
 | Open Project | Ctrl+O | Load a saved `.dmdcam` or `.mcam` project file |
 | Save Project | Ctrl+S | Save current project to disk |
 | Save Project As | Ctrl+Shift+S | Save project to a new filename |
-| Import DXF | Ctrl+I | Import 2D geometry from AutoCAD DXF (R12–2024); auto-detects units and preserves layers |
+| Import DXF | Ctrl+I | Import 2D geometry from AutoCAD DXF (R12–2024); auto-detects units and preserves layers. Blocks are opened up into plain shapes, and an outline that ends where it began counts as closed. A file with no units is read in the units the app is set to. It says what was left out (text, dimensions, hatches) |
 | Export DXF | Ctrl+Shift+D | Export all canvas entities back to DXF format with layer info preserved |
 | Export G-code | Ctrl+E | Save the program(s) for the calculated operations: one file per bit, or one per board with a toolchanger. See [Exported file names](#exported-file-names) |
 | Import SVG | Ctrl+Shift+V | Import shapes from an SVG file |
@@ -88,9 +88,9 @@ When in polyline arc mode (`A`):
 
 | Tool | Key | Icon | Description |
 |---|---|---|---|
-| Trim | T | ✂ | Click any segment to trim it at its nearest intersecting edges (lines, arcs, circles, polylines) |
-| Extend | E | →\| | Click near the end of a line or arc to extend it to the nearest boundary entity |
-| Fillet | F | ╭ | Click two lines to round their shared corner; radius set in the persistent bottom-right overlay |
+| Trim | T | ✂ | Click the part to take away: it goes, back to whatever crosses it on each side. Works on lines, arcs, circles, ellipses and joined outlines, and arcs stay arcs |
+| Extend | E | →\| | Click near an open end to carry it on to the next thing it meets. Works on lines, arcs and open polylines |
+| Fillet | F | ╭ | Click the two sides of a corner to round it: sides of one joined outline (AutoCAD polylines, rectangles), loose lines and arcs, or a mix. Do it again on a rounded corner to change the radius. Radius set in the bottom-right box |
 | Chamfer | H | ⌐ | Click two lines to cut their shared corner at 45°; distance set in the bottom-right overlay |
 | Measure | *(panel)* | ⊢→ | Click two points to read distance with a label; click a third point to show the included angle with an arc indicator; resets after third click |
 

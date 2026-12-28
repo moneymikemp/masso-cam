@@ -7,6 +7,7 @@ import { computeAutoTabPositions, mirrorEntitiesX, mirrorEntitiesY } from '../..
 import { cubicBezierToPolyline } from '../../cam/textEngine';
 import { TEXT_DEFAULTS, textIdOf, newTextId, singleText, withText, copyWithNewIds, boxCorners, inBox, dragCorner, loadFont, cachedFont, buildText, xformBox } from '../../cam/textBox';
 import { visibleShapes, pickInBox } from '../../cam/pick';
+import { trim, extend, corner, mirrorShape, pieceAt, pieceShape, snapPoints, crossingNear } from '../../cad/edit';
 import { lastTextStyle } from '../panels/TextBoxPanel';
 import { tBack, tLine, tText, drawBack, drawGrid, getTheme, themedContext, useTheme } from '../../theme';
 
@@ -29,14 +30,9 @@ const COLORS = {
 // ── Entity editing helpers (pure functions, no React) ─────────────────────────
 
 function entityBounds(e) {
-  switch (e.type) {
-    case 'line':     return { minX: Math.min(e.start.x, e.end.x), maxX: Math.max(e.start.x, e.end.x), minY: Math.min(e.start.y, e.end.y), maxY: Math.max(e.start.y, e.end.y) };
-    case 'circle':   return { minX: e.center.x - e.radius, maxX: e.center.x + e.radius, minY: e.center.y - e.radius, maxY: e.center.y + e.radius };
-    case 'arc':      return { minX: e.center.x - e.radius, maxX: e.center.x + e.radius, minY: e.center.y - e.radius, maxY: e.center.y + e.radius };
-    case 'polyline': { const xs = (e.vertices||[]).map(v=>v.x), ys = (e.vertices||[]).map(v=>v.y); return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) }; }
-    case 'ellipse': return { minX: e.center.x - Math.max(e.rx, e.ry), maxX: e.center.x + Math.max(e.rx, e.ry), minY: e.center.y - Math.max(e.rx, e.ry), maxY: e.center.y + Math.max(e.rx, e.ry) };
-    default: return null;
-  }
+  if (!['line', 'circle', 'arc', 'polyline', 'ellipse'].includes(e.type)) return null;
+  const { minX, maxX, minY, maxY } = getBounds([e]); // arcs in a polyline reach past its corners
+  return { minX, maxX, minY, maxY };
 }
 
 function selBoundsOf(entities, ids) {
@@ -84,130 +80,13 @@ function applyXform(entity, xf) {
 
 const TAU = Math.PI * 2;
 
-// Returns how far along the arc (0..span) the angle lands, or null if outside
-function arcFrac(angle, startAngle, endAngle) {
-  let ea = endAngle <= startAngle ? endAngle + TAU : endAngle;
-  let a = angle;
-  while (a < startAngle) a += TAU;
-  while (a > startAngle + TAU) a -= TAU;
-  if (a > ea + 1e-9) return null;
-  return a - startAngle;
+function normAngle(a) {
+  while (a >  Math.PI) a -= TAU;
+  while (a < -Math.PI) a += TAU;
+  return a;
 }
 
-// Intersection t on l1 (0..1), checking t2 on l2 also in (0,1). Returns null if none.
-function lineLineParam(p1, p2, p3, p4) {
-  const dx1 = p2.x-p1.x, dy1 = p2.y-p1.y;
-  const dx2 = p4.x-p3.x, dy2 = p4.y-p3.y;
-  const den = dx1*dy2 - dy1*dx2;
-  if (Math.abs(den) < 1e-10) return null;
-  const t1 = ((p3.x-p1.x)*dy2 - (p3.y-p1.y)*dx2) / den;
-  const t2 = ((p3.x-p1.x)*dy1 - (p3.y-p1.y)*dx1) / den;
-  const eps = 1e-9;
-  if (t1 < eps || t1 > 1-eps || t2 < eps || t2 > 1-eps) return null;
-  return t1;
-}
-
-// t values on line [0..1] where it hits circle; optionally filtered by arc range
-function lineCircleParams(ls, le, cx, cy, r, arcSa, arcEa) {
-  const dx = le.x-ls.x, dy = le.y-ls.y;
-  const fx = ls.x-cx, fy = ls.y-cy;
-  const a = dx*dx+dy*dy, b = 2*(fx*dx+fy*dy), c = fx*fx+fy*fy-r*r;
-  const disc = b*b - 4*a*c;
-  if (disc < 0) return [];
-  const sqD = Math.sqrt(disc);
-  const result = [];
-  for (const sign of [-1, 1]) {
-    const t = (-b + sign*sqD) / (2*a);
-    if (t < 1e-9 || t > 1-1e-9) continue;
-    if (arcSa != null) {
-      const px = ls.x+t*dx, py = ls.y+t*dy;
-      const angle = Math.atan2(py-cy, px-cx);
-      if (arcFrac(angle, arcSa, arcEa) === null) continue;
-    }
-    result.push(t);
-  }
-  return result;
-}
-
-// Intersection angles on circle1 that also lie on circle2 (or arc2 if Sa2!=null)
-function circleCircleAngles(cx1, cy1, r1, cx2, cy2, r2, sa1, ea1, sa2, ea2) {
-  const dx = cx2-cx1, dy = cy2-cy1, D = Math.hypot(dx, dy);
-  if (D > r1+r2+1e-9 || D < Math.abs(r1-r2)-1e-9 || D < 1e-9) return [];
-  const a = (r1*r1-r2*r2+D*D)/(2*D);
-  const h2 = r1*r1-a*a;
-  if (h2 < 0) return [];
-  const h = Math.sqrt(h2);
-  const ux = dx/D, uy = dy/D;
-  const px = cx1+a*ux, py = cy1+a*uy;
-  const result = [];
-  for (const sign of [-1, 1]) {
-    const ix = px+sign*h*(-uy), iy = py+sign*h*ux;
-    const ang1 = Math.atan2(iy-cy1, ix-cx1);
-    const ang2 = Math.atan2(iy-cy2, ix-cx2);
-    if (sa1 != null && arcFrac(ang1, sa1, ea1) === null) continue;
-    if (sa2 != null && arcFrac(ang2, sa2, ea2) === null) continue;
-    result.push(ang1);
-  }
-  return result;
-}
-
-// Returns the intersection angles on the target entity contributed by one other entity
-function intersectionsOnTarget(target, other) {
-  const params = [];
-  const iArc = target.type === 'arc';
-  const sa = iArc ? target.startAngle : null;
-  const ea = iArc ? target.endAngle   : null;
-
-  if (target.type === 'line') {
-    const ls = target.start, le = target.end;
-    if (other.type === 'line') {
-      const t = lineLineParam(ls, le, other.start, other.end);
-      if (t != null) params.push(t);
-    } else if (other.type === 'circle' || other.type === 'arc') {
-      const osa = other.type === 'arc' ? other.startAngle : null;
-      const oea = other.type === 'arc' ? other.endAngle   : null;
-      lineCircleParams(ls, le, other.center.x, other.center.y, other.radius, osa, oea)
-        .forEach(t => params.push(t));
-    } else if (other.type === 'polyline') {
-      const v = other.vertices || [];
-      const n = other.closed ? v.length : v.length-1;
-      for (let i = 0; i < n; i++) {
-        const t = lineLineParam(ls, le, v[i], v[(i+1)%v.length]);
-        if (t != null) params.push(t);
-      }
-    }
-  } else if (target.type === 'arc' || target.type === 'circle') {
-    const tc = target.center, tr = target.radius;
-    if (other.type === 'line') {
-      lineCircleParams(other.start, other.end, tc.x, tc.y, tr, null, null).forEach(t => {
-        const px = other.start.x+t*(other.end.x-other.start.x);
-        const py = other.start.y+t*(other.end.y-other.start.y);
-        const angle = Math.atan2(py-tc.y, px-tc.x);
-        if (!iArc || arcFrac(angle, sa, ea) != null) params.push(angle);
-      });
-    } else if (other.type === 'circle' || other.type === 'arc') {
-      const osa = other.type === 'arc' ? other.startAngle : null;
-      const oea = other.type === 'arc' ? other.endAngle   : null;
-      circleCircleAngles(tc.x, tc.y, tr, other.center.x, other.center.y, other.radius, sa, ea, osa, oea)
-        .forEach(ang => params.push(ang));
-    } else if (other.type === 'polyline') {
-      const v = other.vertices || [];
-      const n = other.closed ? v.length : v.length-1;
-      for (let i = 0; i < n; i++) {
-        lineCircleParams(v[i], v[(i+1)%v.length], tc.x, tc.y, tr, null, null).forEach(t => {
-          const px = v[i].x+t*(v[(i+1)%v.length].x-v[i].x);
-          const py = v[i].y+t*(v[(i+1)%v.length].y-v[i].y);
-          const angle = Math.atan2(py-tc.y, px-tc.x);
-          if (!iArc || arcFrac(angle, sa, ea) != null) params.push(angle);
-        });
-      }
-    }
-  }
-  return params;
-}
-
-// Like lineLineParam, but returns both segments' interior parameters instead of
-// just the first — needed to locate a self-crossing at its two visited positions
+// Where two segments cross, as a share of each — needed to locate a self-crossing at its two visited positions
 // along the same polyline.
 function segSegParams(p1, p2, p3, p4) {
   const dx1 = p2.x - p1.x, dy1 = p2.y - p1.y;
@@ -264,462 +143,18 @@ function findSelfCrossing(v, n) {
   return best;
 }
 
-// Trim support for a polyline target — treats each segment as a straight chord
-// (bulge is ignored, matching how polylines are already treated when they appear
-// as the *other* entity in intersectionsOnTarget above). Segment index + local t
-// is used as a single scalar "u" along the polyline so open and closed loops can
-// share the same bracket-the-click-point logic as the line/arc/circle cases below.
-function doTrimPolyline(target, clickPt, others) {
-  const v = target.vertices;
-  const n = target.closed ? v.length : v.length - 1;
-  if (n < 1) return null;
-
-  function segAt(i) {
-    return { a: v[i % v.length], b: v[(i + 1) % v.length] };
-  }
-
-  let clickSeg = -1, clickT = 0, bestD = Infinity;
-  for (let i = 0; i < n; i++) {
-    const { a, b } = segAt(i);
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const len2 = dx * dx + dy * dy;
-    if (len2 < 1e-12) continue;
-    const t = Math.max(0, Math.min(1, ((clickPt.x - a.x) * dx + (clickPt.y - a.y) * dy) / len2));
-    const d = Math.hypot(clickPt.x - (a.x + t * dx), clickPt.y - (a.y + t * dy));
-    if (d < bestD) { bestD = d; clickSeg = i; clickT = t; }
-  }
-  if (clickSeg < 0) return null;
-  const clickU = clickSeg + clickT;
-
-  const hits = [];
-  for (let i = 0; i < n; i++) {
-    const { a, b } = segAt(i);
-    for (const other of others) {
-      let ts = [];
-      if (other.type === 'line') {
-        const t = lineLineParam(a, b, other.start, other.end);
-        if (t != null) ts = [t];
-      } else if (other.type === 'circle' || other.type === 'arc') {
-        const osa = other.type === 'arc' ? other.startAngle : null;
-        const oea = other.type === 'arc' ? other.endAngle : null;
-        ts = lineCircleParams(a, b, other.center.x, other.center.y, other.radius, osa, oea);
-      } else if (other.type === 'polyline') {
-        const ov = other.vertices || [];
-        const on = other.closed ? ov.length : ov.length - 1;
-        for (let j = 0; j < on; j++) {
-          const t = lineLineParam(a, b, ov[j], ov[(j + 1) % ov.length]);
-          if (t != null) ts.push(t);
-        }
-      }
-      for (const t of ts) hits.push(i + t);
-    }
-  }
-  // An open polyline with no external cuts truly has nothing to trim. A closed one
-  // still needs to fall through — it may be splittable at a self-crossing/near-tangent
-  // point even without help from another entity (see below).
-  if (hits.length === 0 && !target.closed) return null;
-
-  const sortedHits = hits.sort((p, q) => p - q);
-  let lo = null, hi = null;
-  for (const u of sortedHits) {
-    if (u < clickU - 1e-9) lo = u;
-    else if (hi === null && u > clickU + 1e-9) hi = u;
-  }
-  // A closed loop's parameter space wraps: a click that falls before the smallest
-  // hit or after the largest hit still has a real bracket, just on the other side
-  // of the seam (e.g. two hits at u=163 and u=359 on a 360-segment loop still
-  // bracket a click at u=50 — lo is 359 wrapped back by one full loop). Without
-  // this, such a click wrongly looked like "no external bracket" and fell through
-  // to the self-crossing fallback below even when a perfectly good cutting line
-  // was right there.
-  // Need at least 2 distinct hits to bracket a chord out of a closed loop — a
-  // single crossing (line starts inside, ends outside) has no well-defined cut.
-  if (target.closed && sortedHits.length >= 2) {
-    if (lo === null) lo = sortedHits[sortedHits.length - 1] - n;
-    if (hi === null) hi = sortedHits[0] + n;
-  }
-
-  function pointAt(u) {
-    const len = v.length;
-    let seg = Math.floor(u);
-    const t = u - seg;
-    seg = ((seg % len) + len) % len;
-    const a = v[seg], b = v[(seg + 1) % len];
-    return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), bulge: 0 };
-  }
-  // Walks forward through the original vertex array (with wraparound) from uStart to uEnd.
-  function sliceFrom(uStart, uEnd) {
-    const pts = [pointAt(uStart)];
-    let seg = Math.floor(uStart) + 1;
-    const lastSeg = Math.ceil(uEnd);
-    while (seg < lastSeg) { pts.push({ ...v[seg % v.length], bulge: 0 }); seg++; }
-    pts.push(pointAt(uEnd));
-    return pts;
-  }
-
-  const pieces = [];
-  if (target.closed) {
-    if (lo === null || hi === null) {
-      // No other entity brackets the click — check whether the boundary crosses
-      // itself (e.g. two touching/overlapping letterforms merged into one evenodd
-      // outline). If so, split it into its two constituent loops instead of
-      // requiring the user to draw a separate cutting line through the pinch.
-      const self = findSelfCrossing(v, n);
-      if (!self) return null;
-      const loopA = sliceFrom(self.u1, self.u2);
-      const loopB = sliceFrom(self.u2, self.u1 + n);
-      return [loopA, loopB]
-        .filter(verts => verts.length >= 3)
-        .map(verts => ({ ...target, id: uuid(), vertices: verts, closed: true }));
-    }
-    pieces.push({ ...target, id: uuid(), vertices: sliceFrom(hi, lo + n), closed: false });
-  } else {
-    if (lo === null) lo = 0;
-    if (hi === null) hi = n;
-    if (lo > 1e-6) pieces.push({ ...target, id: uuid(), vertices: sliceFrom(0, lo), closed: false });
-    if (hi < n - 1e-6) pieces.push({ ...target, id: uuid(), vertices: sliceFrom(hi, n), closed: false });
-  }
-  return pieces.filter(p => p.vertices.length >= 2);
-}
-
-// Main trim: returns replacement entities or null if not trimmable
-function doTrim(target, clickPt, others) {
-  if (target.type === 'polyline') return doTrimPolyline(target, clickPt, others);
-
-  const params = [];
-  for (const other of others) {
-    intersectionsOnTarget(target, other).forEach(p => params.push(p));
-  }
-  if (params.length === 0) return null;
-
-  if (target.type === 'line') {
-    params.sort((a, b) => a-b);
-    const dx = target.end.x-target.start.x, dy = target.end.y-target.start.y;
-    const len2 = dx*dx+dy*dy;
-    if (len2 < 1e-10) return null;
-    const ct = ((clickPt.x-target.start.x)*dx+(clickPt.y-target.start.y)*dy)/len2;
-    let lo = 0, hi = 1;
-    for (const t of params) { if (t < ct) lo = Math.max(lo, t); }
-    for (const t of params) { if (t > ct) { hi = Math.min(hi, t); break; } }
-    const pieces = [];
-    if (lo > 1e-6)
-      pieces.push({ ...target, id: uuid(), end: { x: target.start.x+lo*dx, y: target.start.y+lo*dy } });
-    if (hi < 1-1e-6)
-      pieces.push({ ...target, id: uuid(), start: { x: target.start.x+hi*dx, y: target.start.y+hi*dy } });
-    return pieces;
-  }
-
-  if (target.type === 'arc') {
-    const effEnd = target.endAngle <= target.startAngle ? target.endAngle+TAU : target.endAngle;
-    // Normalize params into [startAngle, effEnd]
-    const sorted = params.map(a => {
-      while (a < target.startAngle) a += TAU;
-      while (a > target.startAngle+TAU) a -= TAU;
-      return a;
-    }).filter(a => a > target.startAngle+1e-9 && a < effEnd-1e-9).sort((a, b) => a-b);
-    if (sorted.length === 0) return null;
-    let ca = Math.atan2(clickPt.y-target.center.y, clickPt.x-target.center.x);
-    while (ca < target.startAngle) ca += TAU;
-    while (ca > target.startAngle+TAU) ca -= TAU;
-    let lo = target.startAngle, hi = effEnd;
-    for (const a of sorted) { if (a < ca) lo = Math.max(lo, a); }
-    for (const a of sorted) { if (a > ca) { hi = Math.min(hi, a); break; } }
-    const pieces = [];
-    if (lo > target.startAngle+1e-6)
-      pieces.push({ ...target, id: uuid(), startAngle: target.startAngle, endAngle: lo });
-    if (hi < effEnd-1e-6)
-      pieces.push({ ...target, id: uuid(), startAngle: hi, endAngle: target.endAngle });
-    return pieces;
-  }
-
-  if (target.type === 'circle') {
-    // Deduplicate and sort all intersection angles in [0, TAU)
-    const angles = [...new Set(params.map(a => { const n = ((a%TAU)+TAU)%TAU; return Math.round(n*1e7)/1e7; }))]
-      .map(Number).sort((a, b) => a-b);
-    if (angles.length < 2) return null;
-    const ca = ((Math.atan2(clickPt.y-target.center.y, clickPt.x-target.center.x) % TAU)+TAU) % TAU;
-    // Find the two consecutive angles bracketing click
-    let lo = angles[angles.length-1]-TAU, hi = angles[0]; // wrap-around default
-    for (let i = 0; i < angles.length; i++) {
-      if (angles[i] <= ca) lo = angles[i];
-      else { hi = angles[i]; break; }
-    }
-    // Keep: arc from hi CCW to lo (the untrimmed portion)
-    return [{ ...target, id: uuid(), type: 'arc', startAngle: hi, endAngle: lo }];
-  }
-
-  return null;
-}
-
-// ── Extend helpers ────────────────────────────────────────────────────────────
-
-// t1 on target line (any range), t2 must be in (0,1) on boundary line
-function lineLineParamExt(p1, p2, p3, p4) {
-  const dx1 = p2.x-p1.x, dy1 = p2.y-p1.y;
-  const dx2 = p4.x-p3.x, dy2 = p4.y-p3.y;
-  const den = dx1*dy2 - dy1*dx2;
-  if (Math.abs(den) < 1e-10) return null;
-  const t1 = ((p3.x-p1.x)*dy2 - (p3.y-p1.y)*dx2) / den;
-  const t2 = ((p3.x-p1.x)*dy1 - (p3.y-p1.y)*dx1) / den;
-  if (t2 < 1e-9 || t2 > 1-1e-9) return null;
-  return t1; // any range — caller filters by extension direction
-}
-
-// t values (any range) on target line where it hits a circle/arc boundary
-function lineCircleParamsExt(ls, le, cx, cy, r, arcSa, arcEa) {
-  const dx = le.x-ls.x, dy = le.y-ls.y;
-  const fx = ls.x-cx, fy = ls.y-cy;
-  const a = dx*dx+dy*dy, b = 2*(fx*dx+fy*dy), c = fx*fx+fy*fy-r*r;
-  const disc = b*b - 4*a*c;
-  if (disc < 0) return [];
-  const sqD = Math.sqrt(disc);
-  return [-1, 1].reduce((acc, sign) => {
-    const t = (-b + sign*sqD) / (2*a);
-    if (arcSa != null) {
-      const angle = Math.atan2(ls.y+t*dy - cy, ls.x+t*dx - cx);
-      if (arcFrac(angle, arcSa, arcEa) === null) return acc;
-    }
-    acc.push(t);
-    return acc;
-  }, []);
-}
-
-// Intersection angles on an arc target that are OUTSIDE its current range,
-// filtered so the intersection lies within the boundary entity
-function arcAnglesForExtend(target, other) {
-  const tc = target.center, tr = target.radius;
-  const result = [];
-  const pushIfOutside = (angle) => {
-    if (arcFrac(angle, target.startAngle, target.endAngle) === null) result.push(angle);
-  };
-
-  if (other.type === 'line') {
-    lineCircleParamsExt(other.start, other.end, tc.x, tc.y, tr, null, null).forEach(t => {
-      if (t < 1e-9 || t > 1-1e-9) return; // boundary segment must contain point
-      pushIfOutside(Math.atan2(other.start.y+t*(other.end.y-other.start.y)-tc.y,
-                               other.start.x+t*(other.end.x-other.start.x)-tc.x));
-    });
-  } else if (other.type === 'circle' || other.type === 'arc') {
-    const osa = other.type === 'arc' ? other.startAngle : null;
-    const oea = other.type === 'arc' ? other.endAngle   : null;
-    circleCircleAngles(tc.x, tc.y, tr, other.center.x, other.center.y, other.radius,
-                       null, null, osa, oea).forEach(pushIfOutside);
-  } else if (other.type === 'polyline') {
-    const v = other.vertices || [], n = other.closed ? v.length : v.length-1;
-    for (let i = 0; i < n; i++) {
-      const a = v[i], b = v[(i+1)%v.length];
-      lineCircleParamsExt(a, b, tc.x, tc.y, tr, null, null).forEach(t => {
-        if (t < 1e-9 || t > 1-1e-9) return;
-        pushIfOutside(Math.atan2(a.y+t*(b.y-a.y)-tc.y, a.x+t*(b.x-a.x)-tc.x));
-      });
-    }
-  }
-  return result;
-}
-
-function normAngle(a) {
-  while (a >  Math.PI) a -= TAU;
-  while (a < -Math.PI) a += TAU;
-  return a;
-}
-
-function doExtend(target, clickPt, others) {
-  const visible = others.filter(o => o.id !== target.id);
-
-  if (target.type === 'line') {
-    const dx = target.end.x - target.start.x, dy = target.end.y - target.start.y;
-    const len2 = dx*dx + dy*dy;
-    if (len2 < 1e-10) return null;
-    const dS = Math.hypot(clickPt.x-target.start.x, clickPt.y-target.start.y);
-    const dE = Math.hypot(clickPt.x-target.end.x,   clickPt.y-target.end.y);
-    const extEnd = dE < dS;
-
-    const allTs = [];
-    for (const other of visible) {
-      if (other.type === 'line') {
-        const t = lineLineParamExt(target.start, target.end, other.start, other.end);
-        if (t != null) allTs.push(t);
-      } else if (other.type === 'circle' || other.type === 'arc') {
-        const osa = other.type === 'arc' ? other.startAngle : null;
-        const oea = other.type === 'arc' ? other.endAngle   : null;
-        lineCircleParamsExt(target.start, target.end, other.center.x, other.center.y, other.radius, osa, oea)
-          .forEach(t => allTs.push(t));
-      } else if (other.type === 'polyline') {
-        const v = other.vertices || [], n = other.closed ? v.length : v.length-1;
-        for (let i = 0; i < n; i++) {
-          const t = lineLineParamExt(target.start, target.end, v[i], v[(i+1)%v.length]);
-          if (t != null) allTs.push(t);
-        }
-      }
-    }
-
-    const eps = 1e-6;
-    if (extEnd) {
-      const cands = allTs.filter(t => t > 1+eps);
-      if (!cands.length) return null;
-      const bestT = Math.min(...cands);
-      return [{ ...target, end: { x: target.start.x+bestT*dx, y: target.start.y+bestT*dy } }];
-    } else {
-      const cands = allTs.filter(t => t < -eps);
-      if (!cands.length) return null;
-      const bestT = Math.max(...cands);
-      return [{ ...target, start: { x: target.start.x+bestT*dx, y: target.start.y+bestT*dy } }];
-    }
-  }
-
-  if (target.type === 'arc') {
-    const effEnd = target.endAngle <= target.startAngle ? target.endAngle+TAU : target.endAngle;
-    const sp = { x: target.center.x + target.radius*Math.cos(target.startAngle),
-                 y: target.center.y + target.radius*Math.sin(target.startAngle) };
-    const ep = { x: target.center.x + target.radius*Math.cos(target.endAngle),
-                 y: target.center.y + target.radius*Math.sin(target.endAngle) };
-    const extEnd = Math.hypot(clickPt.x-ep.x, clickPt.y-ep.y) <
-                   Math.hypot(clickPt.x-sp.x, clickPt.y-sp.y);
-
-    const angles = visible.flatMap(o => arcAnglesForExtend(target, o));
-    if (!angles.length) return null;
-
-    if (extEnd) {
-      // Nearest angle CCW beyond effEnd
-      const cands = angles.map(a => { while (a < effEnd+1e-9) a += TAU; return a; })
-                          .filter(a => a > effEnd+1e-9);
-      if (!cands.length) return null;
-      return [{ ...target, endAngle: normAngle(Math.min(...cands)) }];
-    } else {
-      // Nearest angle CW before startAngle
-      const cands = angles.map(a => { while (a > target.startAngle-1e-9) a -= TAU; return a; })
-                          .filter(a => a < target.startAngle-1e-9);
-      if (!cands.length) return null;
-      return [{ ...target, startAngle: normAngle(Math.max(...cands)) }];
-    }
-  }
-
-  return null;
-}
-
-// ── Fillet helpers ────────────────────────────────────────────────────────────
-
-// Returns { trimL1, trimL2, arc } or null if the fillet is geometrically invalid.
-// arcFrom3Pts must be defined before this function in the file.
-function computeLineFillet(l1, click1, l2, click2, radius) {
-  const dx1 = l1.end.x-l1.start.x, dy1 = l1.end.y-l1.start.y;
-  const dx2 = l2.end.x-l2.start.x, dy2 = l2.end.y-l2.start.y;
-  const len1 = Math.hypot(dx1, dy1), len2 = Math.hypot(dx2, dy2);
-  if (len1 < 1e-10 || len2 < 1e-10) return null;
-
-  // Intersection of the two infinite lines
-  const den = dx1*dy2 - dy1*dx2;
-  if (Math.abs(den) < 1e-10) return null; // parallel
-  const t1 = ((l2.start.x-l1.start.x)*dy2 - (l2.start.y-l1.start.y)*dx2) / den;
-  const t2 = ((l2.start.x-l1.start.x)*dy1 - (l2.start.y-l1.start.y)*dx1) / den;
-  const ix = l1.start.x + t1*dx1, iy = l1.start.y + t1*dy1;
-
-  // Click parameters on each line (projection)
-  const t1c = ((click1.x-l1.start.x)*dx1 + (click1.y-l1.start.y)*dy1) / (len1*len1);
-  const t2c = ((click2.x-l2.start.x)*dx2 + (click2.y-l2.start.y)*dy2) / (len2*len2);
-
-  // Unit vectors FROM I toward each kept portion
-  const u1x = t1 > t1c ? -dx1/len1 : dx1/len1;
-  const u1y = t1 > t1c ? -dy1/len1 : dy1/len1;
-  const u2x = t2 > t2c ? -dx2/len2 : dx2/len2;
-  const u2y = t2 > t2c ? -dy2/len2 : dy2/len2;
-
-  // Bisector pointing from I toward arc center
-  const bx = u1x+u2x, by = u1y+u2y;
-  const blen = Math.hypot(bx, by);
-  if (blen < 1e-10) return null; // 180° — lines are collinear
-  const ubx = bx/blen, uby = by/blen;
-  const sinHa = Math.abs(u1x*uby - u1y*ubx); // sin(half-angle)
-  if (sinHa < 1e-10) return null;
-  const dIC = radius / sinHa;
-  const cx = ix + ubx*dIC, cy = iy + uby*dIC;
-
-  // Tangent points: perpendicular feet from C onto each line
-  const t1f = ((cx-l1.start.x)*dx1 + (cy-l1.start.y)*dy1) / (len1*len1);
-  const T1  = { x: l1.start.x+t1f*dx1, y: l1.start.y+t1f*dy1 };
-  const t2f = ((cx-l2.start.x)*dx2 + (cy-l2.start.y)*dy2) / (len2*len2);
-  const T2  = { x: l2.start.x+t2f*dx2, y: l2.start.y+t2f*dy2 };
-
-  // Which endpoint of each line is kept (farthest from I)
-  const dSI1 = Math.hypot(l1.start.x-ix, l1.start.y-iy);
-  const dEI1 = Math.hypot(l1.end.x-ix,   l1.end.y-iy);
-  const kp1  = dSI1 > dEI1 ? 0 : 1; // parameter of kept endpoint
-  const ke1  = kp1 === 0 ? l1.start : l1.end;
-
-  const dSI2 = Math.hypot(l2.start.x-ix, l2.start.y-iy);
-  const dEI2 = Math.hypot(l2.end.x-ix,   l2.end.y-iy);
-  const kp2  = dSI2 > dEI2 ? 0 : 1;
-  const ke2  = kp2 === 0 ? l2.start : l2.end;
-
-  // Tangent point must lie between kept endpoint and I
-  const EPS = 0.02;
-  if (t1f < Math.min(kp1, t1)-EPS || t1f > Math.max(kp1, t1)+EPS) return null;
-  if (t2f < Math.min(kp2, t2)-EPS || t2f > Math.max(kp2, t2)+EPS) return null;
-
-  // Fillet arc: pass through midpoint closest to I (on bisector toward I)
-  const arcMid = { x: cx-ubx*radius, y: cy-uby*radius };
-  const arc = arcFrom3Pts(T1, T2, arcMid);
-  if (!arc) return null;
-
-  return {
-    trimL1: { ...l1, start: { ...ke1 }, end: { ...T1 } },
-    trimL2: { ...l2, start: { ...T2 }, end: { ...ke2 } },
-    arc:    { id: uuid(), type: 'arc', layer: l1.layer || '0', ...arc },
-  };
-}
-
-// ── Chamfer helpers ───────────────────────────────────────────────────────────
-
-// Returns { trimL1, trimL2, chamferLine } or null if geometrically invalid.
-// dist1 = setback along l1, dist2 = setback along l2 (equal chamfer if both same).
-function computeLineChamfer(l1, click1, l2, click2, dist1, dist2) {
-  const dx1 = l1.end.x-l1.start.x, dy1 = l1.end.y-l1.start.y;
-  const dx2 = l2.end.x-l2.start.x, dy2 = l2.end.y-l2.start.y;
-  const len1 = Math.hypot(dx1, dy1), len2 = Math.hypot(dx2, dy2);
-  if (len1 < 1e-10 || len2 < 1e-10) return null;
-
-  // Intersection of the two infinite lines
-  const den = dx1*dy2 - dy1*dx2;
-  if (Math.abs(den) < 1e-10) return null; // parallel
-  const t1 = ((l2.start.x-l1.start.x)*dy2 - (l2.start.y-l1.start.y)*dx2) / den;
-  const t2 = ((l2.start.x-l1.start.x)*dy1 - (l2.start.y-l1.start.y)*dx1) / den;
-  const ix = l1.start.x + t1*dx1, iy = l1.start.y + t1*dy1;
-
-  // Click parameters — which side of I is kept
-  const t1c = ((click1.x-l1.start.x)*dx1 + (click1.y-l1.start.y)*dy1) / (len1*len1);
-  const t2c = ((click2.x-l2.start.x)*dx2 + (click2.y-l2.start.y)*dy2) / (len2*len2);
-
-  // Unit vectors FROM I toward the kept portion of each line
-  const u1x = t1 > t1c ? -dx1/len1 : dx1/len1;
-  const u1y = t1 > t1c ? -dy1/len1 : dy1/len1;
-  const u2x = t2 > t2c ? -dx2/len2 : dx2/len2;
-  const u2y = t2 > t2c ? -dy2/len2 : dy2/len2;
-
-  // Chamfer points: setback from I along each kept direction
-  const C1 = { x: ix + u1x*dist1, y: iy + u1y*dist1 };
-  const C2 = { x: ix + u2x*dist2, y: iy + u2y*dist2 };
-
-  // Validate setback is within the actual line segment
-  const t1f = ((C1.x-l1.start.x)*dx1 + (C1.y-l1.start.y)*dy1) / (len1*len1);
-  const t2f = ((C2.x-l2.start.x)*dx2 + (C2.y-l2.start.y)*dy2) / (len2*len2);
-  const EPS = 0.02;
-  const dSI1 = Math.hypot(l1.start.x-ix, l1.start.y-iy);
-  const dEI1 = Math.hypot(l1.end.x-ix,   l1.end.y-iy);
-  const kp1  = dSI1 > dEI1 ? 0 : 1;
-  const ke1  = kp1 === 0 ? l1.start : l1.end;
-  if (t1f < Math.min(kp1, t1)-EPS || t1f > Math.max(kp1, t1)+EPS) return null;
-
-  const dSI2 = Math.hypot(l2.start.x-ix, l2.start.y-iy);
-  const dEI2 = Math.hypot(l2.end.x-ix,   l2.end.y-iy);
-  const kp2  = dSI2 > dEI2 ? 0 : 1;
-  const ke2  = kp2 === 0 ? l2.start : l2.end;
-  if (t2f < Math.min(kp2, t2)-EPS || t2f > Math.max(kp2, t2)+EPS) return null;
-
-  return {
-    trimL1:      { ...l1, start: { ...ke1 }, end: { ...C1 } },
-    trimL2:      { ...l2, start: { ...C2 }, end: { ...ke2 } },
-    chamferLine: { id: uuid(), type: 'line', layer: l1.layer || '0', start: { ...C1 }, end: { ...C2 } },
-  };
+// An outline that crosses or pinches itself, with nothing else crossing it at the
+// click, is split there into its two loops.
+function splitAtPinch(target) {
+  if (target.type !== 'polyline') return null;
+  const v = target.vertices, n = v.length;
+  if (!target.closed || v.some(q => q.bulge)) return null;
+  const self = findSelfCrossing(v, n);
+  if (!self) return null;
+  const at = u => { const i = Math.floor(u), t = u - i, a = v[i % n], b = v[(i + 1) % n]; return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }; };
+  const run = (from, to) => { const pts = [at(from)]; for (let i = Math.floor(from) + 1; i < Math.ceil(to); i++) pts.push({ ...v[i % n] }); return pts; };
+  const { textBox, ...plain } = target;
+  return [run(self.u1, self.u2), run(self.u2, self.u1 + n)].filter(q => q.length >= 3).map(vertices => ({ ...plain, id: uuid(), vertices, closed: true }));
 }
 
 // ── Measurement label helper ──────────────────────────────────────────────────
@@ -742,77 +177,7 @@ function drawMeasureLabel(ctx, text, x, y) {
   ctx.restore();
 }
 
-// ── Mirror helpers ────────────────────────────────────────────────────────────
-
-function mirrorPt(p, p1, p2) {
-  const dx = p2.x - p1.x, dy = p2.y - p1.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1e-9) return { ...p };
-  const ux = dx / len, uy = dy / len;
-  const vx = p.x - p1.x, vy = p.y - p1.y;
-  const proj = vx * ux + vy * uy;
-  return { x: p1.x + 2 * proj * ux - vx, y: p1.y + 2 * proj * uy - vy };
-}
-
-function mirrorEntity(entity, p1, p2) {
-  const mp = p => mirrorPt(p, p1, p2);
-  switch (entity.type) {
-    case 'line':
-      return { ...entity, id: uuid(), start: mp(entity.start), end: mp(entity.end) };
-    case 'circle':
-      return { ...entity, id: uuid(), center: mp(entity.center) };
-    case 'arc': {
-      const newCenter = mp(entity.center);
-      const sp = { x: entity.center.x + entity.radius * Math.cos(entity.startAngle), y: entity.center.y + entity.radius * Math.sin(entity.startAngle) };
-      const ep = { x: entity.center.x + entity.radius * Math.cos(entity.endAngle),   y: entity.center.y + entity.radius * Math.sin(entity.endAngle) };
-      const newSp = mp(sp), newEp = mp(ep);
-      // Winding reverses across a mirror — swap start/end
-      return { ...entity, id: uuid(), center: newCenter,
-        startAngle: Math.atan2(newEp.y - newCenter.y, newEp.x - newCenter.x),
-        endAngle:   Math.atan2(newSp.y - newCenter.y, newSp.x - newCenter.x) };
-    }
-    case 'polyline':
-      return { ...entity, id: uuid(), vertices: entity.vertices.map(mp) };
-    default:
-      return { ...entity, id: uuid() };
-  }
-}
-
 // ── Drawing tool helpers ──────────────────────────────────────────────────────
-
-function getEntitySnapPoints(e) {
-  const pts = [];
-  switch (e.type) {
-    case 'line':
-      pts.push({ pt: e.start, type: 'endpoint' }, { pt: e.end, type: 'endpoint' },
-        { pt: { x: (e.start.x+e.end.x)/2, y: (e.start.y+e.end.y)/2 }, type: 'midpoint' });
-      break;
-    case 'circle':
-      pts.push({ pt: e.center, type: 'center' });
-      for (let a = 0; a < Math.PI*2; a += Math.PI/2)
-        pts.push({ pt: { x: e.center.x + e.radius*Math.cos(a), y: e.center.y + e.radius*Math.sin(a) }, type: 'endpoint' });
-      break;
-    case 'arc': {
-      const s = { x: e.center.x + e.radius*Math.cos(e.startAngle), y: e.center.y + e.radius*Math.sin(e.startAngle) };
-      const en = { x: e.center.x + e.radius*Math.cos(e.endAngle),   y: e.center.y + e.radius*Math.sin(e.endAngle) };
-      let span = e.endAngle - e.startAngle; while (span < 0) span += Math.PI*2;
-      const ma = e.startAngle + span/2;
-      pts.push({ pt: s, type: 'endpoint' }, { pt: en, type: 'endpoint' },
-        { pt: { x: e.center.x + e.radius*Math.cos(ma), y: e.center.y + e.radius*Math.sin(ma) }, type: 'midpoint' },
-        { pt: e.center, type: 'center' });
-      break;
-    }
-    case 'polyline':
-      (e.vertices||[]).forEach((v, i, arr) => {
-        pts.push({ pt: v, type: 'endpoint' });
-        const next = arr[i+1] ?? (e.closed ? arr[0] : null);
-        if (next) pts.push({ pt: { x: (v.x+next.x)/2, y: (v.y+next.y)/2 }, type: 'midpoint' });
-      });
-      break;
-    default: break;
-  }
-  return pts;
-}
 
 function getEntityGrips(entity) {
   switch (entity.type) {
@@ -877,7 +242,7 @@ function applyGrip(entity, gripType, vertexIdx, newPos, arcMid, arcOther) {
       break;
     case 'polyline':
       if (gripType === 'vertex' && vertexIdx != null) {
-        const verts = entity.vertices.map((v, i) => i === vertexIdx ? { x: newPos.x, y: newPos.y } : v);
+        const verts = entity.vertices.map((v, i) => i === vertexIdx ? { ...v, x: newPos.x, y: newPos.y } : v);
         return { ...entity, vertices: verts };
       }
       break;
@@ -885,50 +250,22 @@ function applyGrip(entity, gripType, vertexIdx, newPos, arcMid, arcOther) {
   return entity;
 }
 
-function lineLineIntersect(e1, e2) {
-  if (e1.type !== 'line' || e2.type !== 'line') return null;
-  const a = e1.start, b = e1.end, c = e2.start, d = e2.end;
-  const d1x = b.x-a.x, d1y = b.y-a.y, d2x = d.x-c.x, d2y = d.y-c.y;
-  const denom = d1x*d2y - d1y*d2x;
-  if (Math.abs(denom) < 1e-10) return null;
-  const t = ((c.x-a.x)*d2y - (c.y-a.y)*d2x) / denom;
-  const u = ((c.x-a.x)*d1y - (c.y-a.y)*d1x) / denom;
-  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
-  return { x: a.x + t*d1x, y: a.y + t*d1y, snapType: 'intersection' };
-}
-
 function snapEntities(world, entities, layers, radius) {
-  // Priority: endpoint > center > intersection > midpoint
+  // Nearest wins; in a tie: endpoint > center > intersection > midpoint
   const priority = { endpoint: 0, center: 1, intersection: 2, midpoint: 3 };
   let best = null, bestDist = Infinity, bestPri = 99;
-
-  const visLines = [];
-  for (const e of entities) {
-    const layer = layers[e.layer];
-    if (layer && !layer.visible) continue;
-    for (const { pt, type } of getEntitySnapPoints(e)) {
-      const d = Math.hypot(pt.x - world.x, pt.y - world.y);
-      const pri = priority[type] ?? 99;
-      if (d < radius && (d < bestDist - 0.01 || (Math.abs(d - bestDist) < 0.01 && pri < bestPri))) {
-        bestDist = d; bestPri = pri;
-        best = { x: pt.x, y: pt.y, snapType: type };
-      }
-    }
-    if (e.type === 'line') visLines.push(e);
-  }
-
-  // Line-line intersection snap (only among nearby lines)
-  if (visLines.length >= 2 && bestPri > priority.intersection) {
-    for (let i = 0; i < visLines.length; i++) {
-      for (let j = i + 1; j < visLines.length; j++) {
-        const pt = lineLineIntersect(visLines[i], visLines[j]);
-        if (!pt) continue;
-        const d = Math.hypot(pt.x - world.x, pt.y - world.y);
-        if (d < radius && d < bestDist) { bestDist = d; bestPri = priority.intersection; best = pt; }
-      }
+  const shown = entities.filter(e => layers[e.layer]?.visible !== false);
+  for (const e of shown) for (const { pt, type } of snapPoints(e)) {
+    const d = Math.hypot(pt.x - world.x, pt.y - world.y), pri = priority[type] ?? 99;
+    if (d < radius && (d < bestDist - 0.01 || (Math.abs(d - bestDist) < 0.01 && pri < bestPri))) {
+      bestDist = d; bestPri = pri;
+      best = { x: pt.x, y: pt.y, snapType: type };
     }
   }
-
+  if (bestPri > priority.intersection) {
+    const q = crossingNear(shown, world, Math.min(radius, bestDist));
+    if (q) best = { x: q.x, y: q.y, snapType: 'intersection' };
+  }
   return best;
 }
 
@@ -1046,7 +383,7 @@ export default function CAMCanvas({ tracePreview = null }) {
   function showStatus(msg) {
     setStatusMsg(msg);
     if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-    statusTimerRef.current = setTimeout(() => setStatusMsg(''), 2000);
+    statusTimerRef.current = setTimeout(() => setStatusMsg(''), Math.max(2000, msg.length * 70));
   }
 
   const { viewport, entities, layers, operations: allOperations, selectedEntityIds, hoveredEntityId, showToolpaths, showRapids, bounds, stockConfig, tabPlacementActive, tabPlacementOpId, dogboneSelectionActive, dogboneSelectionOpId, textPlacementActive, textPlacementOpId, medialAxisPolylines, postConfig, activeTool, gridSnap, refImage, previewEntities, zSliderPos, activeWorkspaceId, nestSheets, textEdit } = state;
@@ -2331,7 +1668,7 @@ export default function CAMCanvas({ tracePreview = null }) {
           ctx.strokeStyle = '#88ccff';
           ctx.lineWidth = 1.2;
           for (const ent of selEnts) {
-            drawEntity(ctx, mirrorEntity(ent, p1, cur));
+            drawEntity(ctx, mirrorShape(ent, p1, cur));
           }
           ctx.restore();
         }
@@ -2344,7 +1681,7 @@ export default function CAMCanvas({ tracePreview = null }) {
           ctx.strokeStyle = '#ff8800';
           ctx.lineWidth = 2;
           ctx.setLineDash([]);
-          drawEntity(ctx, ds.ent1);
+          drawEntity(ctx, ds.side1 || ds.ent1);
           ctx.restore();
         }
         break;
@@ -2356,7 +1693,7 @@ export default function CAMCanvas({ tracePreview = null }) {
           ctx.strokeStyle = '#ffdd00';
           ctx.lineWidth = 2;
           ctx.setLineDash([]);
-          drawEntity(ctx, ds.ent1);
+          drawEntity(ctx, ds.side1 || ds.ent1);
           ctx.restore();
         }
         break;
@@ -2748,7 +2085,7 @@ export default function CAMCanvas({ tracePreview = null }) {
           const p1 = ds.pts[0], p2 = snapped;
           const selEnts = entities.filter(e => selectedEntityIds.includes(e.id));
           if (selEnts.length > 0) {
-            const mirrored = selEnts.map(e => mirrorEntity(e, p1, p2));
+            const mirrored = selEnts.map(e => mirrorShape(e, p1, p2));
             dispatch({ type: 'ADD_ENTITIES', payload: mirrored });
           }
           drawStateRef.current = { tool: 'mirror', pts: [] };
@@ -2763,10 +2100,9 @@ export default function CAMCanvas({ tracePreview = null }) {
           const lyr = layers[e.layer];
           return e.id !== hit.id && (!lyr || lyr.visible);
         });
-        const result = doTrim(hit, world, others);
-        if (result !== null) {
-          dispatch({ type: 'DELETE_ENTITIES', payload: [hit.id] });
-          if (result.length > 0) dispatch({ type: 'ADD_ENTITIES', payload: result });
+        const result = trim(hit, world, others) || splitAtPinch(hit);
+        if (result) {
+          dispatch({ type: 'EDIT_ENTITIES', payload: { remove: [hit.id], add: result } });
           showStatus('Trimmed');
         } else {
           showStatus('No intersection found to trim');
@@ -2777,74 +2113,44 @@ export default function CAMCanvas({ tracePreview = null }) {
         const tol = 8 / viewport.zoom;
         const hit = findEntityAt(world, tol);
         if (!hit) break;
-        if (hit.type !== 'line' && hit.type !== 'arc') {
-          showStatus('Extend works on lines and arcs');
+        if (hit.closed || !['line', 'arc', 'polyline'].includes(hit.type)) {
+          showStatus('That shape has no open end to extend');
           break;
         }
         const others = entities.filter(e => {
           const lyr = layers[e.layer];
           return e.id !== hit.id && (!lyr || lyr.visible);
         });
-        const result = doExtend(hit, world, others);
-        if (result !== null) {
-          dispatch({ type: 'TRANSFORM_ENTITIES', payload: result });
+        const result = extend(hit, world, others);
+        if (result) {
+          dispatch({ type: 'EDIT_ENTITIES', payload: { change: [result] } });
           showStatus('Extended');
         } else {
           showStatus('No boundary found to extend to');
         }
         break;
       }
-      case 'fillet': {
-        const tol = 8 / viewport.zoom;
-        const hit = findEntityAt(world, tol);
-        if (!hit || hit.type !== 'line') {
-          showStatus('Fillet works on lines — click a line');
-          break;
-        }
-        if (!ds.ent1) {
-          // First click: store entity and click position
-          drawStateRef.current = { ...ds, ent1: hit, click1: world };
-          showStatus('Click the second line to complete fillet');
-        } else {
-          // Second click: compute fillet
-          if (hit.id === ds.ent1.id) { showStatus('Click a different line'); break; }
-          const r = ds.radius ?? filletRadiusRef.current;
-          const res = computeLineFillet(ds.ent1, ds.click1, hit, world, r);
-          if (!res) {
-            showStatus('Fillet failed — lines may be parallel or radius too large');
-          } else {
-            dispatch({ type: 'TRANSFORM_ENTITIES', payload: [res.trimL1, res.trimL2] });
-            dispatch({ type: 'ADD_ENTITIES', payload: [res.arc] });
-            showStatus(`Fillet r=${r.toFixed(2)} mm applied`);
-          }
-          drawStateRef.current = { tool: 'fillet', pts: [], radius: r, ent1: null, click1: null };
-        }
-        break;
-      }
+      case 'fillet':
       case 'chamfer': {
-        const tol = 8 / viewport.zoom;
-        const hit = findEntityAt(world, tol);
-        if (!hit || hit.type !== 'line') {
-          showStatus('Chamfer works on lines — click a line');
+        const round = ds.tool === 'fillet', name = round ? 'Fillet' : 'Chamfer';
+        const hit = findEntityAt(world, 8 / viewport.zoom);
+        if (!hit) { showStatus(`${name}: click one side of the corner, then the other`); break; }
+        const len = v => (isInch ? `${+(v / 25.4).toFixed(4)}"` : `${+v.toFixed(3)} mm`);
+        const r = ds.radius ?? filletRadiusRef.current, d1 = ds.dist1 ?? chamferDist1Ref.current, d2 = ds.dist2 ?? chamferDist2Ref.current;
+        if (round ? !(r > 0) : !(d1 > 0 && d2 > 0)) { showStatus(round ? 'Type a radius first' : 'Type the two distances first'); break; }
+        const from = ds.ent1 && entities.find(e => e.id === ds.ent1.id); // as it is now
+        if (!from) {
+          drawStateRef.current = { ...ds, ent1: hit, click1: world, side1: pieceShape(hit, pieceAt(hit, world)?.i) };
+          showStatus('Now click the other side of the corner');
           break;
         }
-        if (!ds.ent1) {
-          drawStateRef.current = { ...ds, ent1: hit, click1: world };
-          showStatus('Click the second line to complete chamfer');
-        } else {
-          if (hit.id === ds.ent1.id) { showStatus('Click a different line'); break; }
-          const d1 = ds.dist1 ?? chamferDist1Ref.current;
-          const d2 = ds.dist2 ?? chamferDist2Ref.current;
-          const res = computeLineChamfer(ds.ent1, ds.click1, hit, world, d1, d2);
-          if (!res) {
-            showStatus('Chamfer failed — lines may be parallel or distance too large');
-          } else {
-            dispatch({ type: 'TRANSFORM_ENTITIES', payload: [res.trimL1, res.trimL2] });
-            dispatch({ type: 'ADD_ENTITIES', payload: [res.chamferLine] });
-            showStatus(`Chamfer ${d1.toFixed(2)}×${d2.toFixed(2)} mm applied`);
-          }
-          drawStateRef.current = { tool: 'chamfer', pts: [], dist1: d1, dist2: d2, ent1: null, click1: null };
+        const res = corner({ shape: from, at: ds.click1 }, { shape: hit, at: world }, round ? { radius: r } : { d1, d2 });
+        if (res.why) showStatus(res.why);
+        else {
+          dispatch({ type: 'EDIT_ENTITIES', payload: res });
+          showStatus(round ? `Rounded to ${len(r)}` : `Cut ${len(d1)} × ${len(d2)}`);
         }
+        drawStateRef.current = { ...ds, pts: [], ent1: null, click1: null, side1: null };
         break;
       }
       case 'measure': {

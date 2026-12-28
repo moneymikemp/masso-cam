@@ -1612,7 +1612,7 @@ function getSelectedEntities(entities, ids) {
 
 // Every closed outline in a list of entities, plus whatever stays open. Loose
 // lines and arcs are joined into as many loops as they make.
-function closedOutlines(entities) {
+export function closedOutlines(entities) {
   const TOL = 0.002; // mm — how far a flattened curve may sit off the true one
   const steps = (r, sweep) => Math.max(8, Math.ceil(sweep / (2 * Math.acos(1 - Math.min(0.5, TOL / Math.max(r, 1e-6))))));
   const loops = [], pieces = [];

@@ -31,16 +31,14 @@ export function parseDxf(content) {
       [...new Set(result.entities.map(e => e.type))].join(', ') || 'none');
   }
 
-  if (insUnits === 1) {
-    console.log('[DXF] Scaling from inches → mm (×25.4)');
-    result.entities = scaleEntities(result.entities, 25.4);
-  }
+  const size = { 1: 25.4, 2: 304.8, 5: 10, 6: 1000 }[insUnits]; // inches, feet, cm, meters
+  if (size) result.entities = scaleEntities(result.entities, size);
   return { ...result, dxfUnits };
 }
 
 function insUnitsToLabel(insUnits) {
   if (insUnits === 1) return 'inch';
-  if (insUnits === 4) return 'mm';
+  if ([2, 4, 5, 6].includes(insUnits)) return 'mm'; // all brought to mm
   return 'unitless';
 }
 
@@ -71,6 +69,8 @@ export function scaleEntities(entities, factor) {
         return { ...e,
           vertices: e.vertices.map(v => ({ ...v, x: v.x * factor, y: v.y * factor })),
         };
+      case 'ellipse':
+        return { ...e, center: { x: e.center.x * factor, y: e.center.y * factor }, rx: e.rx * factor, ry: e.ry * factor };
       default:
         return e;
     }
@@ -91,7 +91,8 @@ function extractGeometry(dxf) {
   const rawCounts    = {};   // type → count of raw entities from dxf-parser
   const droppedByType = {};  // type → count dropped by convertEntity
 
-  for (const entity of dxf.entities) {
+  // Blocks are opened up, so what is in them can be cut and edited.
+  for (const entity of openBlocks(dxf.entities, dxf.blocks || {})) {
     rawCounts[entity.type] = (rawCounts[entity.type] || 0) + 1;
 
     const layer = entity.layer || '0';
@@ -144,9 +145,9 @@ function extractGeometry(dxf) {
     }
     // ── END FIRST-OCCURRENCE DEBUG ─────────────────────────────────────────
 
-    const geo = convertEntity(entity);
+    const geo = entity.shape2d || flipped(convertEntity(entity), entity);
     if (geo) {
-      entities.push({ ...geo, layer, id: `${entity.type}_${entities.length}` });
+      entities.push({ ...tidied(geo), layer, id: `${entity.type}_${entities.length}` });
     } else {
       droppedByType[entity.type] = (droppedByType[entity.type] || 0) + 1;
     }
@@ -158,7 +159,68 @@ function extractGeometry(dxf) {
   console.log('[DXF] Extracted total:', entities.length,
     '| types:', [...new Set(entities.map(e => e.type))].join(', '));
 
-  return { layers, entities };
+  return { layers, entities, skipped: droppedByType };
+}
+
+// ── Blocks ─────────────────────────────────────────────────────────────────────
+
+function openBlocks(list, blocks, depth = 0) {
+  if (!list.some(e => e.type === 'INSERT')) return list;
+  const out = [];
+  for (const e of list) {
+    if (e.type !== 'INSERT') { out.push(e); continue; }
+    const block = blocks[e.name];
+    if (!block?.entities?.length || depth > 8) { if (!block) out.push(e); continue; }
+    const sx = e.xScale || 1, sy = e.yScale || 1, a = (e.rotation || 0) * Math.PI / 180, mirrored = e.extrusionDirection?.z < 0;
+    const base = block.position || { x: 0, y: 0 }, at = e.position || { x: 0, y: 0 }, cos = Math.cos(a), sin = Math.sin(a);
+    const inside = openBlocks(block.entities, blocks, depth + 1).map(q => ({ q, geo: q.shape2d || flipped(convertEntity(q), q) }));
+    for (let row = 0; row < Math.max(1, e.rowCount || 1); row++) for (let col = 0; col < Math.max(1, e.columnCount || 1); col++) {
+      const ox = col * (e.columnSpacing || 0), oy = row * (e.rowSpacing || 0);
+      const move = p => {
+        const x = (p.x - (base.x || 0)) * sx + ox, y = (p.y - (base.y || 0)) * sy + oy, X = at.x + x * cos - y * sin;
+        return { x: mirrored ? -X : X, y: at.y + x * sin + y * cos };
+      };
+      for (const { q, geo } of inside) {
+        const layer = !q.layer || q.layer === '0' ? e.layer : q.layer; // drawn on layer 0 = takes the block's own layer
+        out.push(geo ? { type: q.type, layer, shape2d: moved(geo, move, Math.abs(sx), Math.abs(Math.abs(sx) - Math.abs(sy)) < 1e-9 * Math.abs(sx), (sx * sy < 0) !== mirrored) } : { ...q, layer });
+      }
+    }
+  }
+  return out;
+}
+
+// A shape put through `move`: k = how much bigger, even = same both ways, turned = mirror image.
+function moved(g, move, k, even, turned) {
+  if (g.type === 'line') return { ...g, start: move(g.start), end: move(g.end) };
+  if (even) {
+    const c = g.center && move(g.center), o = g.center && move({ x: g.center.x + 1, y: g.center.y }), a = c && Math.atan2(o.y - c.y, o.x - c.x);
+    if (g.type === 'circle') return { ...g, center: c, radius: g.radius * k };
+    if (g.type === 'arc') return { ...g, center: c, radius: g.radius * k, startAngle: turned ? a - g.endAngle : a + g.startAngle, endAngle: turned ? a - g.startAngle : a + g.endAngle };
+    if (g.type === 'ellipse') return { ...g, center: c, rx: g.rx * k, ry: g.ry * k, rotation: turned ? a - g.rotation : a + g.rotation };
+    return { ...g, vertices: g.vertices.map(v => ({ ...move(v), bulge: turned ? -(v.bulge || 0) : v.bulge || 0 })) };
+  }
+  // Stretched more one way: arcs are no longer arcs.
+  const pts = g.type === 'polyline' ? polylineToPoints(g.vertices, g.closed) : g.type === 'arc' ? arcToPoints(g.center, g.radius, g.startAngle, g.endAngle, 90)
+    : Array.from({ length: 180 }, (_, i) => { const t = i * Math.PI / 90, rx = g.radius ?? g.rx, ry = g.radius ?? g.ry, r = g.rotation || 0; return { x: g.center.x + rx * Math.cos(t) * Math.cos(r) - ry * Math.sin(t) * Math.sin(r), y: g.center.y + rx * Math.cos(t) * Math.sin(r) + ry * Math.sin(t) * Math.cos(r) }; });
+  return { type: 'polyline', vertices: pts.map(q => ({ ...move(q), bulge: 0 })), closed: g.type !== 'arc' && (g.type !== 'polyline' || g.closed) };
+}
+
+// Arcs, circles and polylines drawn facing away are stored left for right.
+function flipped(g, e) {
+  if (!g || !(e.extrusionDirectionZ < 0 || e.extrusionDirection?.z < 0) || !['ARC', 'CIRCLE', 'LWPOLYLINE'].includes(e.type)) return g;
+  return moved(g, p => ({ x: -p.x, y: p.y }), 1, true, true);
+}
+
+// Repeated points go, and an outline that ends where it began is closed, the
+// same as one drawn here.
+function tidied(g) {
+  if (g.type !== 'polyline') return g;
+  const same = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-5;
+  const v = [];
+  for (const q of g.vertices) { if (v.length && same(v[v.length - 1], q)) v[v.length - 1] = q; else v.push(q); }
+  const meets = v.length > 2 && same(v[0], v[v.length - 1]);
+  if (meets) v.pop();
+  return v.length < 2 ? g : { ...g, vertices: v, closed: g.closed || meets };
 }
 
 function convertEntity(entity) {
@@ -225,8 +287,16 @@ function convertEntity(entity) {
     }
 
     case 'ELLIPSE': {
-      const pts = sampleEllipse(entity, 72);
-      return { type: 'polyline', vertices: pts.map(p => ({ x: p.x, y: p.y, bulge: 0 })), closed: true };
+      const m = entity.majorAxisEndPoint || { x: 1, y: 0 }, rx = Math.hypot(m.x, m.y), ry = rx * (entity.axisRatio ?? 1), rotation = Math.atan2(m.y, m.x);
+      const center = { x: entity.center?.x ?? 0, y: entity.center?.y ?? 0 }, from = entity.startAngle ?? 0;
+      let sweep = (entity.endAngle ?? Math.PI * 2) - from;
+      if (sweep <= 1e-9) sweep += Math.PI * 2;
+      if (sweep > Math.PI * 2 - 1e-6) return { type: 'ellipse', center, rx, ry, rotation };
+      const n = Math.max(24, Math.ceil(180 * sweep / (Math.PI * 2)) * 2), c = Math.cos(rotation), s = Math.sin(rotation);
+      return { type: 'polyline', closed: false, vertices: Array.from({ length: n + 1 }, (_, i) => { // only part of one: open
+        const t = from + sweep * i / n, x = rx * Math.cos(t), y = ry * Math.sin(t);
+        return { x: center.x + x * c - y * s, y: center.y + x * s + y * c, bulge: 0 };
+      }) };
     }
 
     default:
@@ -565,28 +635,6 @@ function bulgeToPts(p1, p2, bulge) {
   return bulge > 0
     ? arcToPoints({ x: cx, y: cy }, r, startAngle, endAngle, segs)
     : arcToPoints({ x: cx, y: cy }, r, endAngle,   startAngle, segs).reverse();
-}
-
-function sampleEllipse(entity, count) {
-  const cx = entity.center?.x ?? 0;
-  const cy = entity.center?.y ?? 0;
-  const mx = entity.majorAxisEndPoint?.x ?? 1;
-  const my = entity.majorAxisEndPoint?.y ?? 0;
-  const major    = Math.hypot(mx, my);
-  const minor    = major * (entity.axisRatio ?? 1);
-  const rotation = Math.atan2(my, mx);
-  const pts = [];
-  for (let i = 0; i < count; i++) {
-    const a  = (i / count) * Math.PI * 2;
-    const ex = Math.cos(a) * major;
-    const ey = Math.sin(a) * minor;
-    pts.push({
-      x: cx + ex * Math.cos(rotation) - ey * Math.sin(rotation),
-      y: cy + ex * Math.sin(rotation) + ey * Math.cos(rotation),
-    });
-  }
-  pts.push({ ...pts[0] });
-  return pts;
 }
 
 function sampleSpline(controlPoints, degree, knots, count) {

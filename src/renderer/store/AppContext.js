@@ -428,6 +428,25 @@ function reducer(state, action) {
         dirty: true,
       };
     }
+    // One edit, one undo: shapes changed, taken out and put in. Cuts that used
+    // a shape taken out carry on with what took its place.
+    case 'EDIT_ENTITIES': {
+      const { change = [], remove = [], add = [] } = action.payload;
+      const map = new Map(change.map(e => [e.id, e])), gone = new Set(remove);
+      const swap = ids => (ids?.some(id => gone.has(id)) ? [...ids.filter(id => !gone.has(id)), ...add.map(e => e.id)] : ids);
+      const at = state.entities.findIndex(e => gone.has(e.id));
+      const kept = state.entities.filter(e => !gone.has(e.id)).map(e => map.get(e.id) || e);
+      return {
+        ...state,
+        entities: at < 0 ? [...kept, ...add] : [...kept.slice(0, at), ...add, ...kept.slice(at)],
+        layers: add.length && !state.layers['0'] ? { ...state.layers, 0: { name: '0', color: '#4488ff', visible: true } } : state.layers,
+        operations: gone.size ? state.operations.map(op => ({ ...op, selectedIds: swap(op.selectedIds), ...(op.boundaryIds && { boundaryIds: swap(op.boundaryIds) }) })) : state.operations,
+        selectedEntityIds: swap(state.selectedEntityIds),
+        entityHistory: [...state.entityHistory.slice(-49), state.entities],
+        entityFuture: [],
+        dirty: true,
+      };
+    }
     case 'TRANSFORM_ENTITIES': {
       const map = {};
       for (const e of action.payload) map[e.id] = e;
