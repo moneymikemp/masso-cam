@@ -966,7 +966,7 @@ export default function App() {
       <WorkBox text={recalcText} />
 
       {/* Top Toolbar */}
-      <div style={S.topbar}>
+      <div style={S.topbar} className="topbar">
         <img src={`${process.env.PUBLIC_URL}/dmdcam-logo.png`} alt="DMDCAM" style={{ height:22, objectFit:'contain', marginRight:4, flexShrink:0 }} />
         {/* Screen: CAD (drawing) | CAM (router operations) | PLASMA (plasma cuts + post) */}
         {[['cad', '✏ CAD', '#4488cc', '#88ccff'], ['cam', '⚙ CAM', '#44aa44', '#99dd99'], ['plasma', '⚡ PLASMA', '#cc8833', '#ffbb66']].map(([key, label, border, color]) => {
@@ -988,7 +988,7 @@ export default function App() {
           ))}
         </div>
         <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 4px' }} />
-        <div style={{ display:'flex', gap:4, flex:1, overflow:'hidden' }}>
+        <div style={{ display:'flex', gap:4, flex:1, overflowX:'auto', overflowY:'hidden' }}>
           {/* CAD-mode-only tools */}
           {cadMode && <>
             <div style={{ width:1, background:tLine('#2a2a50'), margin:'0 2px' }} />
@@ -1063,9 +1063,10 @@ export default function App() {
             style={{ ...S.tbBtn, ...(view3d ? S.tbBtnActive : {}) }}
             onClick={() => setView3d(v => !v)}
           >◈ 3D</button>}
-          <button title={theme === 'light' ? 'Switch to the dark look' : 'Switch to the light look'} style={S.tbBtn}
-            onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '🌙 Dark' : '☀ Light'}</button>
         </div>
+        {/* Outside the row above, so a narrow window can't cut it off */}
+        <button title={theme === 'light' ? 'Switch to the dark look' : 'Switch to the light look'} style={{ ...S.tbBtn, flexShrink:0, marginLeft:4 }}
+          onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <>🌙<span className="wide-only"> Dark</span></> : <>☀<span className="wide-only"> Light</span></>}</button>
       </div>
 
       {/* Workspace Tabs */}

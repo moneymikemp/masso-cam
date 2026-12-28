@@ -1,6 +1,6 @@
 # DMDCAM Feature Reference
 
-**Version 3.17.1** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
+**Version 3.17.2** — 2.5D CAM for the Masso G3 router, and nesting and programs for CandCNC CommandCNC plasma tables  
 **Stack:** Electron 29 + React 18 · Formats: DXF R12–2024 · Post Processors: Masso G3, LinuxCNC, GRBL, CommandCNC plasma and others
 
 ---

@@ -4,6 +4,7 @@ import { ModelFields } from './OperationParams';
 import { useApp, appUnits } from '../../store/AppContext';
 import { getBounds } from '../../dxf/parser';
 import { tBack, tLine, tText } from '../../theme';
+import { safeName } from '../../gcode/exportPlan';
 
 const MM_PER_INCH = 25.4;
 
@@ -320,7 +321,7 @@ export default function StockPanel() {
             {sheets.map((sh, i) => (
               <div key={sh.id} style={{ ...S.infoBox, marginTop: 0, marginBottom: 4 }}>
                 <div style={{ color: tText('#ffbb66') }}>{sh.name}</div>
-                <div>{fmt(sh.w)} × {fmt(sh.l)} {distUnit} · program <span style={S.infoVal}>-sheet{i + 1}</span></div>
+                <div>{fmt(sh.w)} × {fmt(sh.l)} {distUnit} · program <span style={S.infoVal}>{safeName(state.projectName) || safeName((state.projectPath || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '')) || 'plasma'}-sheet{i + 1}</span></div>
               </div>
             ))}
             <div style={{ fontSize: 10, color: tText('#555577'), marginBottom: 4 }}>
