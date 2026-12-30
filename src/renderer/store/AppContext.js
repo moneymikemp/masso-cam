@@ -367,6 +367,8 @@ function reducer(state, action) {
       return { ...state, operations, dirty: true };
     }
 
+    case 'STOP_RECALC':
+      return { ...state, operations: state.operations.map(o => (o.recalc ? { ...o, recalc: false } : o)) };
     case 'RECALC_OPERATION':
       return { ...state, operations: state.operations.map(op => (op.id === action.payload && !op.toolpath ? { ...op, recalc: true } : op)) };
 
@@ -374,7 +376,7 @@ function reducer(state, action) {
       // Worked out in the background: only good for what it was worked out from.
       const { from } = action.payload, now = from && state.operations.find(op => op.id === action.payload.id);
       if (from && !now) return state;
-      if (from && (now.params !== from.params || now.toolId !== from.toolId || state.stlModel !== from.stlModel || workspaceStock(state, now.workspaceId ?? 'default') !== from.stock)) {
+      if (from && (now.params !== from.params || now.toolId !== from.toolId || (from.stlModel !== undefined && state.stlModel !== from.stlModel) || (from.fits && !from.fits(now, state)) || workspaceStock(state, now.workspaceId ?? 'default') !== from.stock)) {
         return { ...state, operations: state.operations.map(op => (op === now ? { ...op, toolpath: null, recalc: true } : op)) };
       }
       const operations = state.operations.map(op =>

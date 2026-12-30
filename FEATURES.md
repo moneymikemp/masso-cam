@@ -37,6 +37,8 @@
 28. [Plasma](#plasma)
 29. [3D: carving an STL model](#3d-carving-an-stl-model)
 
+Pockets, adaptive, inlays, V-carves and 3D carvings are worked out in the background. A box at the bottom of the drawing shows what is being worked on, with **Cancel**; the rest of the program keeps working. Changing the shapes, the settings or the stock meanwhile starts it over.
+
 ---
 
 ## File Operations

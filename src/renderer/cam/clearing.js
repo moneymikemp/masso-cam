@@ -12,7 +12,7 @@
 import ClipperLib from 'clipper-lib';
 
 const S = 10000;
-const { Clipper, ClipperOffset, ClipType, PolyType, PolyFillType, JoinType, EndType, Paths, PolyTree } = ClipperLib;
+const { Clipper, ClipperOffset, ClipType, PolyType, PolyFillType, JoinType, EndType, Paths } = ClipperLib;
 const hyp = Math.hypot;
 
 const toPath = pts => pts.map(p => ({ X: Math.round(p.x * S), Y: Math.round(p.y * S) }));
@@ -27,6 +27,14 @@ export function toRegion(loops) {
 // are rolled around going out, as a round tool would.
 export function insetRegion(region, d) {
   if (Math.abs(d) < 1e-9) return region;
+  // Far in fine detail, most of the work is every little edge running into the others. A
+  // short first step gets rid of the detail; the rest of the way then costs very little.
+  if (Math.abs(d) > 1 && region.reduce((n, p) => n + p.length, 0) > 4000) return offsetOnce(thinRegion(offsetOnce(region, d / 5), 0.004), d * 4 / 5);
+  return offsetOnce(region, d);
+}
+export const thinRegion = (region, tol) => region.map(p => thin(p.map(q => ({ x: q.X, y: q.Y })), tol * S).map(q => ({ X: q.x, Y: q.y }))).filter(p => p.length > 2);
+
+function offsetOnce(region, d) {
   const co = new ClipperOffset(2, 0.005 * S);
   co.AddPaths(region, JoinType.jtRound, EndType.etClosedPolygon);
   const out = new Paths();
@@ -131,21 +139,77 @@ export function ringPasses(centers, step, climb = true) {
 // Only the parts of `passes` needed to cut `need` with a tool of radius r.
 export function passesNear(passes, need, r) {
   if (!need.length) return [];
-  const zone = insetRegion(need, -r * 0.98);
+  // It only decides where the passes run, so it doesn't need every point.
+  return partsInside(passes, insetRegion(thinRegion(need, 0.01), -r * 0.98));
+}
+
+/**
+ * The parts of each pass that lie inside a region. Every stretch only looks at the
+ * region's edges close to it, so a drawing with thousands of small shapes costs no
+ * more than its size (clipping pass by pass looked at all of them every time).
+ */
+export function partsInside(passes, region) {
+  const inside = containsTest(region), ex = [], grid = new Map();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of region) for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    ex.push(p[j].X / S, p[j].Y / S, p[i].X / S, p[i].Y / S);
+    x0 = Math.min(x0, p[i].X / S); x1 = Math.max(x1, p[i].X / S); y0 = Math.min(y0, p[i].Y / S); y1 = Math.max(y1, p[i].Y / S);
+  }
+  const n = ex.length / 4;
+  if (!n) return [];
+  const g = Math.max(0.2, Math.sqrt(Math.max(1e-6, (x1 - x0) * (y1 - y0)) / n) * 1.5, Math.max(x1 - x0, y1 - y0) / 4000), wide = 8192;
+  const cell = v => Math.floor(v / g);
+  // Cells under a line, a stretch at a time so a long slanted one doesn't take in its whole box.
+  const cells = (ax, ay, bx, by, fn) => {
+    const m = Math.max(1, Math.ceil(hyp(bx - ax, by - ay) / g));
+    for (let k = 0; k < m; k++) {
+      const px = ax + (bx - ax) * k / m, qx = ax + (bx - ax) * (k + 1) / m, py = ay + (by - ay) * k / m, qy = ay + (by - ay) * (k + 1) / m;
+      for (let i = cell(Math.min(px, qx) - x0 - 1e-6), i1 = cell(Math.max(px, qx) - x0 + 1e-6); i <= i1; i++)
+        for (let j = cell(Math.min(py, qy) - y0 - 1e-6), j1 = cell(Math.max(py, qy) - y0 + 1e-6); j <= j1; j++)
+          if (i >= -1 && j >= -1 && i < wide - 1) fn((j + 1) * wide + i + 1);
+    }
+  };
+  for (let e = 0; e < n; e++) cells(ex[e * 4], ex[e * 4 + 1], ex[e * 4 + 2], ex[e * 4 + 3], k => { const c = grid.get(k); if (!c) grid.set(k, [e]); else if (c[c.length - 1] !== e) c.push(e); });
+  const seen = new Int32Array(n).fill(-1);
+  let turn = 0;
+  // How far along a-b it crosses the region's edge, in order.
+  const crossings = (a, b) => {
+    const at = [], dx = b.x - a.x, dy = b.y - a.y;
+    turn++;
+    cells(a.x, a.y, b.x, b.y, k => {
+      for (const e of grid.get(k) || []) {
+        if (seen[e] === turn) continue;
+        seen[e] = turn;
+        const px = ex[e * 4], py = ex[e * 4 + 1], ux = ex[e * 4 + 2] - px, uy = ex[e * 4 + 3] - py, d = dx * uy - dy * ux;
+        if (d === 0) continue;
+        const t = ((px - a.x) * uy - (py - a.y) * ux) / d, w = ((px - a.x) * dy - (py - a.y) * dx) / d;
+        if (t > 0 && t < 1 && w >= -1e-9 && w <= 1 + 1e-9) at.push(t);
+      }
+    });
+    return at.sort((p, q) => p - q);
+  };
   const out = [];
   for (const pass of passes) {
-    const c = new Clipper(), tree = new PolyTree();
-    const path = toPath(pass.closed ? [...pass.pts, pass.pts[0]] : pass.pts);
-    c.AddPath(path, PolyType.ptSubject, false);
-    c.AddPaths(zone, PolyType.ptClip, true);
-    c.Execute(ClipType.ctIntersection, tree, PolyFillType.pftNonZero, PolyFillType.pftNonZero);
-    for (const piece of Clipper.OpenPathsFromPolyTree(tree)) {
-      const pts = fromPath(piece);
-      if (pts.length < 2) continue;
-      const first = pts[0], last = pts[pts.length - 1];
-      if (pass.closed && pts.length > 3 && hyp(first.x - last.x, first.y - last.y) < 1e-3) out.push({ pts: pts.slice(0, -1), closed: true, level: pass.level });
-      else out.push({ pts, closed: false, level: pass.level });
+    const { pts } = pass, m = pts.length, last = pass.closed ? m : m - 1, pieces = [];
+    let run = null, whole = true;
+    for (let i = 0; i < last; i++) {
+      const a = pts[i], b = pts[(i + 1) % m], len = hyp(b.x - a.x, b.y - a.y);
+      if (len < 1e-9) continue;
+      const cuts = [0, ...crossings(a, b), 1], on = t => (t === 0 ? a : t === 1 ? b : { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      for (let k = 0; k + 1 < cuts.length; k++) {
+        const s = cuts[k], e = cuts[k + 1], mid = (s + e) / 2;
+        if ((e - s) * len < 1e-6 && cuts.length > 2) continue; // too short to tell, and to matter
+        if (inside(a.x + (b.x - a.x) * mid, a.y + (b.y - a.y) * mid)) {
+          if (!run) pieces.push(run = [on(s)]);
+          run.push(on(e));
+        } else { run = null; whole = false; }
+      }
     }
+    if (!pieces.length) continue;
+    if (whole) { out.push(pass); continue; }
+    // A closed pass that is wanted across its first point is one piece, not two.
+    if (pass.closed && pieces.length > 1 && run && pieces[0][0] === pts[0]) pieces[0] = [...pieces.pop(), ...pieces[0].slice(1)];
+    for (const q of pieces) out.push({ pts: q, closed: false, level: pass.level });
   }
   return out;
 }
@@ -332,13 +396,20 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
     return best;
   };
 
-  let prev = topZ;
+  let prev = topZ, plan = null; // the order the last level was cut in
   for (const z of levels) {
-    const left = [...items], order = startable(near);
+    const left = [...items], order = startable(near), made = [];
     let at = null, count = 0;
     while (left.length) {
       let pick = 0, hit = { s: 0, flip: false }, slide = false;
-      if (at) {
+      // Same place as at this point of the level above: the same pass is next.
+      const was = plan?.[made.length];
+      const again = was && (at ? !!was.at && was.at.x === at.x && was.at.y === at.y : !was.at);
+      if (!again) plan = null;
+      if (again) {
+        ({ hit, slide } = was);
+        pick = left.findIndex(q => q.id === was.id);
+      } else if (at) {
         let bd = Infinity;
         for (let i = 0; i < left.length; i++) {
           if (boxDist(left[i], at) >= Math.min(bd, reach + 1e-9)) continue;
@@ -361,6 +432,7 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
         }
       }
       const [it] = left.splice(pick, 1);
+      made.push({ at, id: it.id, hit, slide });
       order.done(it.id);
       let path = it.path, s0 = hit.s;
       if (hit.flip) path = measured([...it.pts].reverse(), false);
@@ -403,6 +475,7 @@ export function emitPasses(moves, passes, centers, { levels, topZ, safeZ, feed, 
       at = path.at(end);
     }
     if (at) moves.push({ type: 'rapid', x: at.x, y: at.y, z: safeZ });
+    plan = made;
     prev = z;
   }
 }

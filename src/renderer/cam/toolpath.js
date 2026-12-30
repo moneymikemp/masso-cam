@@ -6,7 +6,7 @@ import { generatePlasma, chainPieces } from './plasmaToolpath.js';
 import { dropCopies, dropOverlaps } from './duplicates.js';
 import { bitWords, generateRelief, modelOutline, modelSize, reliefBits } from './relief.js';
 import { vcarveLoops, vBit, buildCenterline, trimGraph, routeGraph } from './vcarveEngine.js';
-import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids, quickDown, thin } from './clearing.js';
+import { toRegion, fromPath, insetRegion, subtractRegion, intersectRegion, sweptRegion, regionArea, ringPasses, passesNear, measured, cutPath, emitPasses, squareRapids, quickDown, thin, thinRegion } from './clearing.js';
 
 // â”€â”€ Entry point â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -268,7 +268,7 @@ function generatePocket(op, entities, context = {}) {
   const allowance = finish ? (p.finishAllowance ?? 0.2) : 0;
   const wallCenters = centersFor(toolR);
   if (!wallCenters.length) return { moves: [], warnings: [...warnings, `Nothing here is wide enough for the ${(toolR * 2).toFixed(2)}mm tool`] };
-  const roughCenters = centersFor(toolR + allowance);
+  const roughCenters = allowance ? centersFor(toolR + allowance) : wallCenters;
 
   let passes = ringPasses(roughCenters, step, p.climb);
   let wallPasses = finish ? ringPasses(wallCenters, 1e6, p.climb) : [];
@@ -280,7 +280,7 @@ function generatePocket(op, entities, context = {}) {
     if (!passes.length && !wallPasses.length) return { moves: [], warnings: [...warnings, 'The previous tool already reached everything this tool can'] };
   }
   // Rounded corners are normal; only report strips and necks the tool can't enter.
-  const missed = regionArea(insetRegion(subtractRegion(area, sweptRegion(wallCenters, toolR)), toolR * 0.25));
+  const missed = regionArea(insetRegion(subtractRegion(area, sweptRegion(thinRegion(wallCenters, 0.01), toolR)), toolR * 0.25));
   if (missed > 0.01) warnings.push('Some areas are too narrow for this tool and are left uncut');
 
   const moves = [];

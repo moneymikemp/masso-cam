@@ -167,7 +167,8 @@ function fitRun(pts, tol, hop) {
   const m = at.length, cost = new Array(m).fill(Infinity), from = new Array(m), how = new Array(m);
   cost[0] = 0;
   for (let s = 0; s < m - 1; s++) for (let e = s + 1, miss = 0; e < m && miss < 6; e++) {
-    const f = joinOf(pts, at[s], at[e], tol);
+    // The next point can always be reached by a line, so a tight hairpin never leaves the run without a way on.
+    const f = joinOf(pts, at[s], at[e], tol) || (e === s + 1 ? { bulge: 0, err: 1 } : null);
     if (!f) { miss++; continue; }
     miss = 0;
     const c = cost[s] + (f.bulge ? 1.1 : 1) + 0.6 * f.err * f.err;

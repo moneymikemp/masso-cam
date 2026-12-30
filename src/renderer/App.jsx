@@ -29,7 +29,7 @@ import InlayWizard from './components/panels/InlayWizard';
 import { calculateOperation, shortBits } from './cam/calculate';
 import WorkBox from './components/WorkBox';
 import CarvePanel from './components/panels/CarvePanel';
-import { startCalc, dropOldCalc, shortBitsAway, useCalcId } from './store/calcJob';
+import { startCalc, dropOldCalc, shortBitsAway, useCalcId, SLOW } from './store/calcJob';
 import { visibleShapes } from './cam/pick';
 import TextBoxPanel from './components/panels/TextBoxPanel';
 import CutPreview from './components/modals/CutPreview';
@@ -223,7 +223,7 @@ export default function App() {
   };
 
   // A carving being worked out in the background is no use once its model, board or settings change.
-  useEffect(() => { dropOldCalc(state, dispatch); }, [operations, state.stlModel, state.stockConfig, state.workspaces]); // eslint-disable-line
+  useEffect(() => { dropOldCalc(state, dispatch); }, [operations, entities, state.stlModel, state.stockConfig, state.workspaces]); // eslint-disable-line
 
   // Toolpaths dropped because the stock or the drawing changed are made again, one
   // at a time, once the changing is over: off the Stock tab, and off CAD unless the
@@ -235,9 +235,9 @@ export default function App() {
     if (!waiting.length) return undefined;
     const op = waiting[0];
     dispatch({ type: 'SET_STATUS', payload: `Recalculating ${op.name}…${waiting.length > 1 ? ` (${waiting.length} to go)` : ''}` });
-    if (op.type === 'stlraster') { // in the background, once the typing has stopped
+    if (SLOW.has(op.type)) { // in the background, once the typing has stopped
       if (calc) return undefined;
-      const later = setTimeout(() => startCalc(op, state, dispatch, `Recalculating ${op.name}`), 500);
+      const later = setTimeout(() => startCalc(op, state, dispatch, `Recalculating ${op.name}`), cadMode || op.type === 'stlraster' ? 500 : 60);
       return () => clearTimeout(later);
     }
     const timer = setTimeout(() => {

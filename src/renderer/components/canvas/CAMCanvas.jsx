@@ -999,49 +999,60 @@ export default function CAMCanvas({ tracePreview = null }) {
   }
 
   function drawMoveList(ctx, moves, baseCutColor, start) {
-    const SNAP = 0.001;
-    let prevX = start?.x ?? 0, prevY = start?.y ?? 0, curZ = 0;
+    const SNAP = 0.001, W = ctx.canvas.width, H = ctx.canvas.height;
+    const targetZ = filterZIndex !== null ? zLevels[filterZIndex] : null;
+    let prevX = start?.x ?? 0, prevY = start?.y ?? 0, curZ = 0, colorZ = null, color = baseCutColor;
+    // Moves of one color are drawn in long strokes, and steps too small to see are run
+    // together: a detailed pocket has hundreds of thousands of them.
+    let style = null, count = 0, px = 0, py = 0, tx = 0, ty = 0;
+    const flush = () => {
+      if (!count) return;
+      if (tx !== px || ty !== py) ctx.lineTo(tx, ty);
+      ctx.stroke();
+      count = 0;
+    };
+    const line = (rapid, col, a, b) => {
+      if (Math.max(a.x, b.x) < -2 || Math.max(a.y, b.y) < -2 || Math.min(a.x, b.x) > W + 2 || Math.min(a.y, b.y) > H + 2) { flush(); return; }
+      if (count > 500 || style !== col) flush();
+      if (!count) {
+        style = col;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = rapid ? 0.7 : filterZIndex !== null ? 1.5 : 1;
+        ctx.setLineDash(rapid ? [4, 4] : []);
+        ctx.beginPath();
+      }
+      if (!count || Math.abs(a.x - tx) > 0.01 || Math.abs(a.y - ty) > 0.01) {
+        if (count && (tx !== px || ty !== py)) ctx.lineTo(tx, ty);
+        ctx.moveTo(a.x, a.y);
+        px = a.x; py = a.y;
+      }
+      count++;
+      tx = b.x; ty = b.y;
+      if (Math.abs(tx - px) + Math.abs(ty - py) > 0.6) { ctx.lineTo(tx, ty); px = tx; py = ty; }
+    };
     for (const move of moves) {
       const x = move.x ?? prevX;
       const y = move.y ?? prevY;
       if (move.z !== undefined) curZ = move.z;
-
-      if (move.type === 'rapid') {
-        // Hide rapid air-moves when a specific pass is selected — they're distracting.
-        if (showRapids && filterZIndex === null) {
-          ctx.strokeStyle = COLORS.toolpathRapid;
-          ctx.lineWidth = 0.7;
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          const s = w2c(prevX, prevY), e = w2c(x, y);
-          ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-      } else if (move.type === 'feed') {
-        const targetZ = filterZIndex !== null ? zLevels[filterZIndex] : null;
-        const atTarget = targetZ === null || Math.abs(curZ - targetZ) <= SNAP;
-        if (atTarget) {
-          const isPlunge = (x === prevX && y === prevY);
-          // Color each Z-level pass distinctly; plunges keep their orange marker.
-          let cutColor = baseCutColor;
-          if (!isPlunge && zLevels.length > 0) {
+      if (x !== prevX || y !== prevY) { // straight up and down has nothing to show from above
+        if (move.type === 'rapid') {
+          // Hide rapid air-moves when a specific pass is selected — they're distracting.
+          if (showRapids && filterZIndex === null) line(true, COLORS.toolpathRapid, w2c(prevX, prevY), w2c(x, y));
+        } else if (move.type === 'feed' && (targetZ === null || Math.abs(curZ - targetZ) <= SNAP)) {
+          if (curZ !== colorZ) { // each depth has its own color
             const zi = zLevels.findIndex(zl => Math.abs(zl - curZ) < SNAP);
-            if (zi >= 0) cutColor = passColor(zi, zLevels.length);
+            color = zi >= 0 ? passColor(zi, zLevels.length) : baseCutColor;
+            colorZ = curZ;
           }
-          ctx.strokeStyle = isPlunge ? COLORS.toolpathPlunge : cutColor;
-          ctx.lineWidth = filterZIndex !== null ? 1.5 : 1;
-          ctx.setLineDash([]);
-          ctx.beginPath();
-          const s = w2c(prevX, prevY), e = w2c(x, y);
-          ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
-          ctx.stroke();
+          line(false, color, w2c(prevX, prevY), w2c(x, y));
         }
       }
       // Always advance position so skipped moves don't corrupt subsequent start points.
       if (move.x !== undefined) prevX = x;
       if (move.y !== undefined) prevY = y;
     }
+    flush();
+    ctx.setLineDash([]);
   }
 
   function drawOnionSkin(ctx) {

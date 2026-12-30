@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp, getDefaultParams } from '../../store/AppContext';
 import { generateToolpath, computeVCarveMedialAxis, computeCornerLiftPolylines } from '../../cam/toolpath';
 import { calculateOperation } from '../../cam/calculate';
-import { startCalc } from '../../store/calcJob';
+import { startCalc, SLOW } from '../../store/calcJob';
 import OperationParams from './OperationParams';
 import { tBack, tLine, tText } from '../../theme';
 
@@ -124,7 +124,7 @@ export default function OperationsPanel() {
     try {
       for (const [i, op] of ops.entries()) {
         setBusy(ops.length > 1 ? `Calculating ${i + 1} of ${ops.length}…` : 'Calculating…');
-        if (op.type === 'stlraster') { await startCalc(op, state, dispatch); continue; } // in the background, with its own box
+        if (SLOW.has(op.type)) { if (await startCalc(op, state, dispatch) === 'stopped') break; continue; } // in the background, with its own box
         await new Promise(r => setTimeout(r, 60));
         try { calculateToolpath(op); }
         catch (e) { console.error(e); dispatch({ type: 'SET_STATUS', payload: `${op.name} could not be calculated: ${e.message}` }); }
