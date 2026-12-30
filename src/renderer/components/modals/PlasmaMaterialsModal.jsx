@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import NumBox from '../NumBox';
 import { DEFAULT_PLASMA_MATERIALS, loadPlasmaMaterials, savePlasmaMaterials } from '../../plasma/plasmaMaterials';
 import { tBack, tLine, tText, tShade } from '../../theme';
 
@@ -44,13 +45,7 @@ function DeleteBtn({ label, onDelete }) {
 }
 
 function Num({ value, onChange, step }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  return (
-    <input style={S.input} type="number" step={step} value={text}
-      onChange={e => { setText(e.target.value); const n = parseFloat(e.target.value); if (!isNaN(n) && n >= 0) onChange(n); }}
-      onBlur={() => setText(String(value))} />
-  );
+  return <NumBox style={S.input} step={step} value={value} onChange={e => { const n = parseFloat(e.target.value); if (n >= 0) onChange(n); }} />;
 }
 
 export default function PlasmaMaterialsModal({ isInch, onClose, onSaved }) {

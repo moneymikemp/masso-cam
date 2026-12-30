@@ -39,7 +39,7 @@ function NumField({ label, value, readOnly, onChange, unit }) {
         type="text"
         value={displayVal}
         onChange={e => setLocal(e.target.value)}
-        onFocus={() => { setLocal(typeof value === 'number' ? String(value) : ''); setFocused(true); }}
+        onFocus={e => { const box = e.target; setTimeout(() => { if (document.activeElement === box) box.select(); }, 0); setLocal(typeof value === 'number' ? String(value) : ''); setFocused(true); }}
         onBlur={() => {
           setFocused(false);
           const v = parseFloat(local);

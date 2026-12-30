@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import NumBox from '../NumBox';
 import { v4 as uuid } from 'uuid';
 import { useApp } from '../../store/AppContext';
 import { POST_PROCESSORS, PP_LIST } from '../../gcode/postProcessors';
@@ -123,7 +124,7 @@ function SettingField({ spec, value, onChange }) {
   if (spec.type === 'number') {
     return (
       <div style={{ display:'flex', alignItems:'center', gap:4 }}>
-        <input style={{ ...S.input, width:90 }} type="number"
+        <NumBox style={{ ...S.input, width:90 }} 
           min={spec.min} max={spec.max} step={spec.step ?? 1}
           value={v}
           onChange={e => onChange(parseFloat(e.target.value) || 0)} />
@@ -339,9 +340,9 @@ export default function MachineProfilesModal({ onClose }) {
                     <React.Fragment key={key}>
                       <span style={S.label}>{label}</span>
                       <div style={{ display:'flex', alignItems:'center', gap:4 }}>
-                        <input
+                        <NumBox
                           style={{ ...S.input, width:90 }}
-                          type="number" min={min} step={step}
+ min={min} step={step}
                           value={editProfile.machineConfig?.[key] ?? MACHINE_CONFIG_DEFAULTS[key]}
                           onChange={e => setMachineConfigField(key, parseFloat(e.target.value) || 0)}
                         />
@@ -400,8 +401,8 @@ export default function MachineProfilesModal({ onClose }) {
                               <td style={{ ...S.tnTd, color:tText('#555577') }}>{tool.type}</td>
                               <td style={{ ...S.tnTd, color:tText('#445566') }}>T{defNum}</td>
                               <td style={S.tnTd}>
-                                <input
-                                  type="number" style={S.tnInput}
+                                <NumBox
+ style={S.tnInput}
                                   min="1" max="99" step="1"
                                   value={displayNum}
                                   onChange={e => setToolNumber(tool.id, Math.max(1, Math.min(99, parseInt(e.target.value) || 1)))}

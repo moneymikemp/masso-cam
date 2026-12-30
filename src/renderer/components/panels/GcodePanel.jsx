@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import NumBox from '../NumBox';
 import { useApp } from '../../store/AppContext';
 import { estimateCycleTime, formatTime } from '../../gcode/postprocessor';
 import { tBack, tLine, tText } from '../../theme';
@@ -119,7 +120,7 @@ export default function GcodePanel({ onPlasmaExport, onGenerate, onExport }) {
                 ) : type === 'checkbox' ? (
                   <input type="checkbox" checked={postConfig[key]} onChange={e => updatePost(key, e.target.checked)} />
                 ) : (
-                  <input style={S.postInput} type="number" value={postConfig[key]} onChange={e => updatePost(key, parseFloat(e.target.value) || 0)} />
+                  <NumBox style={S.postInput} value={postConfig[key]} onChange={e => updatePost(key, parseFloat(e.target.value) || 0)} />
                 )}
               </div>
             ))}

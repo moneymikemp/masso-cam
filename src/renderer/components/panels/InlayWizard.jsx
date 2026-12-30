@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import NumBox from '../NumBox';
 import { tBack, tLine, tText, tShade } from '../../theme';
+import { sizeText } from '../../toolUnits';
 
 const MM = 25.4;
 
@@ -104,7 +106,7 @@ function F({ label, unit, children }) {
 
 function Num({ value, onChange, min, max, step = 0.1, disabled }) {
   return (
-    <input type="number" style={{ ...S.inp, opacity: disabled ? 0.45 : 1 }}
+    <NumBox style={{ ...S.inp, opacity: disabled ? 0.45 : 1 }}
       value={value} min={min} max={max} step={step} disabled={disabled}
       onChange={e => { const n = parseFloat(e.target.value); if (!isNaN(n)) onChange(n); }} />
   );
@@ -117,7 +119,7 @@ function ToolSel({ value, onChange, tools, dUnit, isInch }) {
         <option value="">Manual settings...</option>
         {tools.map(t => (
           <option key={t.id} value={String(t.id)}>
-            {t.name} ({t.type}, ⌀{isInch ? (t.diameter / MM).toFixed(4) : t.diameter}{dUnit})
+            {t.name} ({t.type}, {sizeText(t, isInch)})
           </option>
         ))}
       </select>
@@ -696,8 +698,8 @@ export default function InlayWizard({ onClose, onGenerate, onSelectEntities, sel
             }}
             style={{ flex:1, accentColor:fitColor, cursor:'pointer' }}
           />
-          <input
-            type="number" min={engMin} max={engMax} step={engStp}
+          <NumBox
+ min={engMin} max={engMax} step={engStp}
             value={engVal.toFixed(isInch ? 4 : 2)}
             onChange={e => {
               const v = parseFloat(e.target.value);

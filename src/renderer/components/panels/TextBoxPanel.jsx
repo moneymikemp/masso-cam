@@ -18,6 +18,7 @@ export const lastTextStyle = () => { try { return JSON.parse(localStorage.getIte
 function Num({ value, onChange, min }) {
   const [typed, setTyped] = useState(null);
   return <input style={S.input} type="text" inputMode="decimal" value={typed ?? value}
+    onFocus={e => { const box = e.target; setTimeout(() => { if (document.activeElement === box) box.select(); }, 0); }}
     onChange={e => { setTyped(e.target.value); const v = parseFloat(e.target.value); if (!isNaN(v) && (min === undefined || v >= min)) onChange(v); }}
     onBlur={() => setTyped(null)} />;
 }

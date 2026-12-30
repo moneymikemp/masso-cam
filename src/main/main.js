@@ -370,7 +370,7 @@ ipcMain.handle('db-get-tools', () => {
 
 ipcMain.handle('db-save-tool', (_, tool) => {
   const tools = store.get('tools', []);
-  const { units, ...toolData } = tool; // units is renderer-only display state, not persisted
+  const toolData = tool; // sizes in mm; `units` is how this tool is typed and shown
   if (toolData.id && toolData.id !== '__new__') {
     const idx = tools.findIndex(t => t.id === toolData.id);
     if (idx >= 0) {

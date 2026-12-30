@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import NumBox from '../NumBox';
 import { v4 as uuid } from 'uuid';
 import { parseDxf, scaleEntities } from '../../dxf/parser';
 import { parseSvg } from '../../svg/parser';
@@ -825,7 +826,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                     <td style={{ ...S.td, whiteSpace:'nowrap' }}>
                       {p.fill
                         ? <input style={{ ...S.input, width:64, color:tText('#ffbb66') }} value="Fill" readOnly title="As many as the sheet has room for" />
-                        : <input style={{ ...S.input, width:64 }} type="number" min={0} value={p.qty} onChange={e => update(p.id, { qty: Math.max(0, Math.round(+e.target.value || 0)) })} />}
+                        : <NumBox style={{ ...S.input, width:64 }} min={0} value={p.qty} onChange={e => update(p.id, { qty: Math.max(0, Math.round(+e.target.value || 0)) })} />}
                       <label style={{ fontSize:11, color:tText('#aaaacc'), marginLeft:6 }} title="Fill the room left on each sheet after the counted parts (a sheet of its own if no part has a count)">
                         <input type="checkbox" checked={!!p.fill} onChange={e => update(p.id, { fill: e.target.checked })} style={{ verticalAlign:'middle' }} /> Fill
                       </label>
@@ -837,7 +838,7 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
                         {lib.flatMap(m => m.thicknesses.map(t => <option key={`${m.id}|${t.id}`} value={`${m.id}|${t.id}`}>{m.name} {t.label}</option>))}
                       </select>
                     </td>
-                    <td style={S.td}><input style={{ ...S.input, width:52 }} type="number" min={1} max={10} value={p.priority ?? 5} onChange={e => update(p.id, { priority: Math.min(10, Math.max(1, Math.round(+e.target.value || 5))) })} /></td>
+                    <td style={S.td}><NumBox style={{ ...S.input, width:52 }} min={1} max={10} value={p.priority ?? 5} onChange={e => update(p.id, { priority: Math.min(10, Math.max(1, Math.round(+e.target.value || 5))) })} /></td>
                     <td style={S.td}>
                       <select style={S.input} value={p.rotation || 'any'} onChange={e => update(p.id, { rotation: e.target.value })}>
                         <option value="any">Any</option>
@@ -861,11 +862,11 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
             <div style={S.section}>Sheets <span style={{ fontWeight:400, textTransform:'none', color:tText('#666688') }}>(used in order; count blank = as many as needed; long side along {longAxis === 'x' ? 'X' : 'Y'} as ⚙ Machine — ↕/↔ turns a sheet)</span></div>
             {sheets.map((s, i) => (
               <div key={i} style={{ display:'flex', gap:6, alignItems:'center', marginBottom:4 }}>
-                <input style={{ ...S.input, width:70 }} type="number" min={0} value={s.w} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, w: e.target.value } : x)))} title={`Width X (${unit})`} />
+                <NumBox style={{ ...S.input, width:70 }} min={0} value={s.w} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, w: e.target.value } : x)))} title={`Width X (${unit})`} />
                 <span style={{ fontSize:11 }}>×</span>
-                <input style={{ ...S.input, width:70 }} type="number" min={0} value={s.l} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, l: e.target.value } : x)))} title={`Length Y (${unit})`} />
+                <NumBox style={{ ...S.input, width:70 }} min={0} value={s.l} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, l: e.target.value } : x)))} title={`Length Y (${unit})`} />
                 <span style={{ fontSize:11, color:tText('#8888aa') }}>{unit}</span>
-                <input style={{ ...S.input, width:56 }} type="number" min={0} placeholder="∞" value={s.count} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, count: e.target.value } : x)))} title="How many of this size (blank = as many as needed)" />
+                <NumBox style={{ ...S.input, width:56 }} min={0} placeholder="∞" value={s.count} onChange={e => setSheets(ss => ss.map((x, j) => (j === i ? { ...x, count: e.target.value } : x)))} title="How many of this size (blank = as many as needed)" />
                 {(() => {
                   const alongX = (longAxis === 'x') !== !!s.turn;
                   return (
@@ -882,11 +883,11 @@ export default function PartListModal({ partList, entities, selectedEntityIds, a
             <div style={S.section}>Spacing</div>
             <div style={S.grid}>
               <span style={S.label} title="Steel left between the sheet edge and the cuts">Edge margin ({unit})</span>
-              <input style={{ ...S.input, width:90 }} type="number" min={0} step={isInch ? 0.05 : 1} value={margin} onChange={e => setMargin(+e.target.value)} />
+              <NumBox style={{ ...S.input, width:90 }} min={0} step={isInch ? 0.05 : 1} value={margin} onChange={e => setMargin(+e.target.value)} />
               <span style={S.label} title="Steel left between parts after cutting; the kerf is added on top">Part spacing ({unit})</span>
-              <input style={{ ...S.input, width:90 }} type="number" min={0} step={isInch ? 0.01 : 0.5} value={spacing} onChange={e => setSpacing(+e.target.value)} />
+              <NumBox style={{ ...S.input, width:90 }} min={0} step={isInch ? 0.01 : 0.5} value={spacing} onChange={e => setSpacing(+e.target.value)} />
               <span style={S.label} title="No other part's cut closer than this to a pierce point">Pierce sep. ({unit})</span>
-              <input style={{ ...S.input, width:90 }} type="number" min={0} step={isInch ? 0.01 : 0.5} value={pierceSep} onChange={e => setPierceSep(+e.target.value)} />
+              <NumBox style={{ ...S.input, width:90 }} min={0} step={isInch ? 0.01 : 0.5} value={pierceSep} onChange={e => setPierceSep(+e.target.value)} />
               <span style={S.label}>Angle steps</span>
               <select style={{ ...S.input, width:150 }} value={angleStep} onChange={e => setAngleStep(+e.target.value)}>
                 <option value={5}>5° (best fit)</option>

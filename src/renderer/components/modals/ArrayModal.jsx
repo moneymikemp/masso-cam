@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import NumBox from '../NumBox';
 import { v4 as uuid } from 'uuid';
 import { translateEntity, rotateEntityAround, selectionBoundingBox } from '../../cam/offsetEngine';
 import { tBack, tLine, tText, tShade } from '../../theme';
@@ -108,26 +109,26 @@ export default function ArrayModal({ selectedEntityIds, entities, isInch, onClos
         {tab === 'rect' && (
           <div style={S.grid}>
             <span style={S.label}>Columns</span>
-            <input style={S.input} type="number" min={1} max={50} value={cols} onChange={e => setCols(Math.max(1,+e.target.value))} />
+            <NumBox style={S.input} min={1} max={50} value={cols} onChange={e => setCols(Math.max(1,+e.target.value))} />
             <span style={S.label}>Rows</span>
-            <input style={S.input} type="number" min={1} max={50} value={rows} onChange={e => setRows(Math.max(1,+e.target.value))} />
+            <NumBox style={S.input} min={1} max={50} value={rows} onChange={e => setRows(Math.max(1,+e.target.value))} />
             <span style={S.label}>X Spacing ({unit})</span>
-            <input style={S.input} type="number" step={isInch?0.01:0.5} value={xSp} onChange={e => setXSp(+e.target.value)} />
+            <NumBox style={S.input} step={isInch?0.01:0.5} value={xSp} onChange={e => setXSp(+e.target.value)} />
             <span style={S.label}>Y Spacing ({unit})</span>
-            <input style={S.input} type="number" step={isInch?0.01:0.5} value={ySp} onChange={e => setYSp(+e.target.value)} />
+            <NumBox style={S.input} step={isInch?0.01:0.5} value={ySp} onChange={e => setYSp(+e.target.value)} />
           </div>
         )}
 
         {tab === 'circular' && (
           <div style={S.grid}>
             <span style={S.label}>Count (total)</span>
-            <input style={S.input} type="number" min={2} max={360} value={count} onChange={e => setCount(Math.max(2,+e.target.value))} />
+            <NumBox style={S.input} min={2} max={360} value={count} onChange={e => setCount(Math.max(2,+e.target.value))} />
             <span style={S.label}>Center X ({unit})</span>
-            <input style={S.input} type="number" step={isInch?0.001:0.1} value={cx} onChange={e => setCx(+e.target.value)} />
+            <NumBox style={S.input} step={isInch?0.001:0.1} value={cx} onChange={e => setCx(+e.target.value)} />
             <span style={S.label}>Center Y ({unit})</span>
-            <input style={S.input} type="number" step={isInch?0.001:0.1} value={cy} onChange={e => setCy(+e.target.value)} />
+            <NumBox style={S.input} step={isInch?0.001:0.1} value={cy} onChange={e => setCy(+e.target.value)} />
             <span style={S.label}>Start Angle (°)</span>
-            <input style={S.input} type="number" step={1} value={startAngle} onChange={e => setStartAngle(+e.target.value)} />
+            <NumBox style={S.input} step={1} value={startAngle} onChange={e => setStartAngle(+e.target.value)} />
           </div>
         )}
 

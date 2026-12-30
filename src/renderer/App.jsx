@@ -1,4 +1,5 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
+import NumBox from './components/NumBox';
 import { v4 as uuid } from 'uuid';
 import { useApp, CAD_TABS, appUnits, plasmaZero, rectCorner, workspaceStock } from './store/AppContext';
 import CAMCanvas from './components/canvas/CAMCanvas';
@@ -90,20 +91,20 @@ function PostSettingsModal({ config, onSave, onClose }) {
             </select>
           </Field>
           <Field label="Spindle Ramp Delay" note="Seconds to dwell after M3 before moving">
-            <input style={MS.input} type="number" step="0.5" min="0" value={cfg.spindleDelay} onChange={e => set('spindleDelay', +e.target.value)} />
+            <NumBox style={MS.input} step="0.5" min="0" value={cfg.spindleDelay} onChange={e => set('spindleDelay', +e.target.value)} />
           </Field>
           <Field label="Safe Z (mm)">
-            <input style={MS.input} type="number" value={cfg.safeZ} onChange={e => set('safeZ', +e.target.value)} />
+            <NumBox style={MS.input} value={cfg.safeZ} onChange={e => set('safeZ', +e.target.value)} />
           </Field>
           <Field label="Tool Change Z (mm)">
-            <input style={MS.input} type="number" value={cfg.toolChangeZ} onChange={e => set('toolChangeZ', +e.target.value)} />
+            <NumBox style={MS.input} value={cfg.toolChangeZ} onChange={e => set('toolChangeZ', +e.target.value)} />
           </Field>
           <span style={{ ...MS.section, gridColumn:'1/-1' }}>Output Format</span>
           <Field label="Line Numbering">
             <input type="checkbox" style={MS.check} checked={cfg.lineNumbering} onChange={e => set('lineNumbering', e.target.checked)} />
           </Field>
           <Field label="Line Increment">
-            <input style={MS.input} type="number" step="5" min="1" value={cfg.lineIncrement} onChange={e => set('lineIncrement', +e.target.value)} />
+            <NumBox style={MS.input} step="5" min="1" value={cfg.lineIncrement} onChange={e => set('lineIncrement', +e.target.value)} />
           </Field>
           <span style={{ ...MS.section, gridColumn:'1/-1' }}>End of Program</span>
           <Field label="Home at End" note="Uses G28 (Masso machine home)">
@@ -1156,16 +1157,16 @@ export default function App() {
               </div>
               <div style={rowS}>
                 <span style={lblS}>X</span>
-                <input type="number" style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsX || 0)}
+                <NumBox style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsX || 0)}
                   onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) dispatch({ type:'UPDATE_WORKSPACE', payload:{ id:ws.id, wcsX: m(v) } }); }} />
                 <span style={lblS}>Y</span>
-                <input type="number" style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsY || 0)}
+                <NumBox style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsY || 0)}
                   onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) dispatch({ type:'UPDATE_WORKSPACE', payload:{ id:ws.id, wcsY: m(v) } }); }} />
                 <span style={{ fontSize:10, color:tText('#555577') }}>{unit}</span>
               </div>
               <div style={rowS}>
                 <span style={lblS}>Z</span>
-                <input type="number" style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsZ || 0)}
+                <NumBox style={inpS} step={isInch ? 0.001 : 0.01} value={d(ws.wcsZ || 0)}
                   onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) dispatch({ type:'UPDATE_WORKSPACE', payload:{ id:ws.id, wcsZ: m(v) } }); }} />
                 <span style={{ fontSize:10, color:tText('#555577') }}>{unit}</span>
               </div>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import NumBox from '../NumBox';
 import { plugFit } from '../../cam/toolpath';
 import { useApp, appUnits } from '../../store/AppContext';
 import { loadFontFromArrayBuffer, textToGlyphContours, textToArcPolylines, getTextBounds } from '../../cam/textEngine';
@@ -8,6 +9,7 @@ import { pickStl } from '../../cam/stlFile';
 import { vBit } from '../../cam/vcarveEngine';
 import { loadPlasmaMaterials, findThickness, paramsFromThickness } from '../../plasma/plasmaMaterials';
 import { tBack, tLine, tText } from '../../theme';
+import { sizeText } from '../../toolUnits';
 
 const S = {
   form: { padding: '6px 8px', fontSize: 11 },
@@ -70,32 +72,7 @@ function Field({ label, unit, tip, children }) {
 }
 
 function NumInput({ value, onChange, min, max, step = 0.1 }) {
-  const [text, setText] = React.useState(value == null ? '' : String(value));
-  const prevValue = React.useRef(value);
-
-  if (prevValue.current !== value) {
-    prevValue.current = value;
-    setText(value == null ? '' : String(value));
-  }
-
-  return (
-    <input
-      type="number"
-      style={S.input}
-      value={text}
-      min={min}
-      max={max}
-      step={step}
-      onChange={e => {
-        setText(e.target.value);
-        const n = parseFloat(e.target.value);
-        if (!isNaN(n)) onChange(n);
-      }}
-      onBlur={() => {
-        if (isNaN(parseFloat(text))) setText(value == null ? '' : String(value));
-      }}
-    />
-  );
+  return <NumBox style={S.input} value={value} min={min} max={max} step={step} onChange={e => onChange(parseFloat(e.target.value))} />;
 }
 
 function Sel({ value, onChange, options }) {
@@ -264,7 +241,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
           <option value="">Manual diameter...</option>
           {tools.map(t => (
             <option key={t.id} value={t.id}>
-              {t.name} (⌀{isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter}{distUnit})
+              {t.name} ({sizeText(t, isInch)})
             </option>
           ))}
         </select>
@@ -729,16 +706,13 @@ export default function OperationParams({ op, tools, operations = [], onChange }
 
         function taperLabel(t) {
           if (t.tipDiameter != null) {
-            const tip = isInch ? (t.tipDiameter / MM_PER_INCH).toFixed(4) : t.tipDiameter;
-            return `${t.name} (tip ⌀${tip}${distUnit} · ${t.taperAngle ?? '?'}°)`;
+            return `${t.name} (tip ${sizeText({ ...t, diameter: t.tipDiameter }, isInch)} · ${t.taperAngle ?? '?'}°)`;
           }
-          const dia = isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter;
-          return `${t.name} (⌀${dia}${distUnit})`;
+          return `${t.name} (${sizeText(t, isInch)})`;
         }
 
         function endmillLabel(t) {
-          const dia = isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter;
-          return `${t.name} (⌀${dia}${distUnit})`;
+          return `${t.name} (${sizeText(t, isInch)})`;
         }
 
         // Pass section header with inline enable checkbox
@@ -1066,7 +1040,7 @@ export default function OperationParams({ op, tools, operations = [], onChange }
                 <Field label="Tool" tip={key === 'bulkEndmill' ? 'Clears as much of the flat area as it fits in.' : 'Follows the large one and only cuts what it could not reach.'}>
                   <select style={S.select} value={q.toolId || ''} onChange={e => { const t = tools.find(x => String(x.id) === e.target.value); put({ toolId: e.target.value || null, ...(t?.diameter != null && { diameter: t.diameter }) }); }}>
                     <option value="">Manual settings...</option>
-                    {mills.map(t => <option key={t.id} value={t.id}>{t.name} (⌀{toDisp(t.diameter)}{distUnit})</option>)}
+                    {mills.map(t => <option key={t.id} value={t.id}>{t.name} ({sizeText(t, isInch)})</option>)}
                   </select>
                 </Field>
                 <Field label="Diameter" unit={distUnit}><NumInput value={toDisp(q.diameter ?? dia)} onChange={v => put({ diameter: toMM(v) })} min={isInch ? 0.01 : 0.25} step={isInch ? 0.001 : 0.01} /></Field>
@@ -1323,7 +1297,7 @@ export function ReliefPart({ op, part }) {
       <Field label="Tool" tip="The bit for this pass. Its shape comes from the Tool Library: ball nose, tapered ball nose or flat.">
         <select style={S.select} value={idValue || ''} onChange={e => pick(e.target.value || null)}>
           <option value="">{blank}</option>
-          {tools.map(t => <option key={t.id} value={t.id}>{t.name} (⌀{isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter}{distUnit})</option>)}
+          {tools.map(t => <option key={t.id} value={t.id}>{t.name} ({sizeText(t, isInch)})</option>)}
         </select>
       </Field>
       {!idValue && <>
@@ -1379,7 +1353,7 @@ export function ReliefPart({ op, part }) {
           <select style={S.select} value={p.cutToolId || ''} onChange={e => set('cutToolId', e.target.value)}>
             <option value="">Same as rough bit</option>
             <option value="typed">Type it in...</option>
-            {tools.map(t => <option key={t.id} value={t.id}>{t.name} (⌀{isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter}{distUnit})</option>)}
+            {tools.map(t => <option key={t.id} value={t.id}>{t.name} ({sizeText(t, isInch)})</option>)}
           </select>
         </Field>
         {p.cutToolId === 'typed' && num('Diameter', 'cutToolDiameter', 6.35, 'Cutting diameter of the flat end mill.', isInch ? 0.004 : 0.1, isInch ? 0.0625 : 0.5)}

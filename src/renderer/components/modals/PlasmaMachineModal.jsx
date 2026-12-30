@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import NumBox from '../NumBox';
 import { POST_PROCESSORS, PLASMA_PP_LIST } from '../../gcode/postProcessors';
 import { loadPlasmaMachine, savePlasmaMachine } from '../../plasma/plasmaMaterials';
 import { tBack, tLine, tText, tShade } from '../../theme';
@@ -51,7 +52,7 @@ function Field({ spec, value, onChange, isInch }) {
   const shown = value == null ? '' : +(value * scale).toFixed(spec.type === 'length' && isInch ? 4 : 2);
   return (
     <div style={{ display: 'flex', alignItems: 'center' }}>
-      <input style={{ ...S.input, width: 100 }} type="number" min={spec.min} max={spec.max} step={step} value={shown}
+      <NumBox style={{ ...S.input, width: 100 }} min={spec.min} max={spec.max} step={step} value={shown}
         onChange={e => { const n = parseFloat(e.target.value); if (!isNaN(n)) onChange(n / scale); }} />
       {unit && <span style={S.note}>{unit}</span>}
       {note}

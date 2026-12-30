@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import NumBox from '../NumBox';
 import { useApp, appUnits } from '../../store/AppContext';
 import { tBack, tLine, tText, tShade } from '../../theme';
+import { toolInch, showSize, readSize, sizeText, newToolSize, newToolFeed, UnitPicker } from '../../toolUnits';
 
-const MM_PER_INCH = 25.4;
 const TOOL_TYPES   = ['flat','ball','tapered','upcut','downcut','compression','diamond'];
 const TOOL_MATS    = ['Carbide','HSS','Cobalt','Ceramic','Diamond PCD'];
 const FEED_MATS    = ['MDF','Plywood','Softwood','Hardwood','Aluminum','HDPE','Acrylic','Foam','Brass','Steel','Copper'];
@@ -20,13 +21,9 @@ function getCategory(t) {
   }
 }
 
-const newTool = () => ({
-  name:'', type:'flat', tool_number:1, diameter:6.35,
+const newTool = inch => ({
+  name:'', type:'flat', tool_number:1, ...newToolSize(inch),
   tipDiameter:0, taperAngle:0, flutes:2, material:'Carbide', notes:'', feeds:[],
-});
-const newFeedRow = () => ({
-  material:'MDF', spindle_rpm:18000, feed_rate:2500,
-  plunge_rate:800, depth_per_pass:3.0, stepover:0.45,
 });
 
 // ── Fusion 360 import helpers ─────────────────────────────────────────────────
@@ -107,8 +104,8 @@ function convertFusion360(obj) {
           return {
             material:       (p.name || p.description || 'Material').trim(),
             spindle_rpm:    Math.round(p.n ?? p.spindleSpeed ?? 18000),
-            feed_rate:      Math.round(feedRate),
-            plunge_rate:    Math.round(plungeRate),
+            feed_rate:      +feedRate.toFixed(3),
+            plunge_rate:    +plungeRate.toFixed(3),
             depth_per_pass: +stepdown.toFixed(3),
             stepover:       +so.toFixed(4),
           };
@@ -117,6 +114,7 @@ function convertFusion360(obj) {
       converted.push({
         name:        (ft.description || ft.name || `${number ? `T${number} ` : ''}${ft.type || 'Unnamed Tool'}`).trim(),
         type:        mapF360Type(ft.type),
+        ...(ft.unit && { units: inchTool ? 'inch' : 'mm' }),
         tool_number: number ?? 1,
         diameter:    +(tapered && shank > diameter ? shank : diameter).toFixed(4), // Fusion gives a tapered mill's size at the tip
         tipDiameter: +tipDia.toFixed(4),
@@ -230,6 +228,7 @@ function convertVCarve(rows) {
       converted.push({
         name:        String(name).trim(),
         type:        toolType,
+        units:       isInch ? 'inch' : 'mm',
         tool_number: toolNum++,
         diameter:    +diameter.toFixed(4),
         tipDiameter: +tipDia.toFixed(4),
@@ -240,8 +239,8 @@ function convertVCarve(rows) {
         feeds: [{
           material:       'Default',
           spindle_rpm:    Math.round(spindle) || 18000,
-          feed_rate:      Math.round(feedRate) || 1500,
-          plunge_rate:    Math.round(plunge) || 500,
+          feed_rate:      +feedRate.toFixed(3) || 1500,
+          plunge_rate:    +plunge.toFixed(3) || 500,
           depth_per_pass: +Math.max(0.01, passDepth).toFixed(3),
           stepover:       +Math.max(0.01, Math.min(1, stepover)).toFixed(4),
         }],
@@ -317,15 +316,10 @@ const S = {
   btnDang:  { background:tBack('#4a1a1a'), color:tText('#ff8888'), border:`1px solid ${tLine('#6a2a2a')}` },
 };
 
-function fmtDia(t, isInch) {
-  const v = isInch ? (t.diameter / MM_PER_INCH).toFixed(4) : t.diameter.toFixed(2);
-  return `⌀${v}${isInch ? '"' : 'mm'}`;
-}
-
 // ── Main component ─────────────────────────────────────────────────────────────
 export default function ToolLibraryModal({ onClose }) {
   const { state, dispatch } = useApp();
-  const isInch     = appUnits(state) === 'inch';
+  const appInch    = appUnits(state) === 'inch';
   const machineName = state.machineConfig?.name || 'Masso G3';
 
   const [tools,         setTools]        = useState([]);
@@ -374,7 +368,7 @@ export default function ToolLibraryModal({ onClose }) {
   function handleAddTool() {
     if (!confirmDirty()) return;
     setSelectedId('__new__');
-    setEditTool(newTool());
+    setEditTool(newTool(appInch));
     setDirty(false);
     setMsg({ text:'', isErr:false });
   }
@@ -531,8 +525,9 @@ export default function ToolLibraryModal({ onClose }) {
   }
 
   // ── Unit helpers ───────────────────────────────────────────────────────────
-  const toDisp = (mm) => isInch ? +(mm / MM_PER_INCH).toFixed(4) : +mm.toFixed(3);
-  const toMM   = (v)  => isInch ? v * MM_PER_INCH : v;
+  const isInch = toolInch(editTool, appInch); // the tool being edited, not the project
+  const toDisp = mm => showSize(mm, isInch);
+  const toMM   = v => readSize(v, isInch);
   const dUnit  = isInch ? 'in' : 'mm';
   const fUnit  = isInch ? 'in/min' : 'mm/min';
   const dStep  = isInch ? 0.0001 : 0.01;
@@ -638,7 +633,7 @@ export default function ToolLibraryModal({ onClose }) {
                       <div key={t.id} style={S.toolRow(t.id === selectedId)} onClick={() => selectTool(t)}>
                         <span style={{ fontSize:12, flexShrink:0 }}>{TYPE_ICON[t.type] || '⚙'}</span>
                         <span style={S.toolName} title={t.name}>{t.name}</span>
-                        <span style={S.toolDia}>{fmtDia(t, isInch)}</span>
+                        <span style={S.toolDia}>{sizeText(t, appInch)}</span>
                       </div>
                     ))}
                   </div>
@@ -662,6 +657,9 @@ export default function ToolLibraryModal({ onClose }) {
                   {/* ── Tool Properties ── */}
                   <div style={S.section}>Tool Properties</div>
                   <div style={S.grid}>
+                    <span style={S.label}>Units</span>
+                    <UnitPicker inch={isInch} onPick={u => set('units', u)} />
+
                     <span style={S.label}>Name</span>
                     <input style={S.input} value={editTool.name}
                       onChange={e => set('name', e.target.value)} />
@@ -679,7 +677,7 @@ export default function ToolLibraryModal({ onClose }) {
                     </select>
 
                     <span style={S.label}>Flutes</span>
-                    <input style={{ ...S.input }} type="number" min="1" max="12" step="1"
+                    <NumBox style={{ ...S.input }} min="1" max="12" step="1"
                       value={editTool.flutes}
                       onChange={e => set('flutes', parseInt(e.target.value) || 2)} />
 
@@ -693,7 +691,7 @@ export default function ToolLibraryModal({ onClose }) {
                   <div style={S.grid}>
                     <span style={S.label}>Diameter</span>
                     <div style={S.inlineRow}>
-                      <input style={{ ...S.input, flex:1 }} type="number" min="0.001" step={dStep}
+                      <NumBox style={{ ...S.input, flex:1 }} min="0.001" step={dStep}
                         value={toDisp(editTool.diameter || 0)}
                         onChange={e => set('diameter', toMM(parseFloat(e.target.value) || 0))} />
                       <span style={S.unitTag}>{dUnit}</span>
@@ -702,7 +700,7 @@ export default function ToolLibraryModal({ onClose }) {
                     {isTapered && <>
                       <span style={S.label}>Tip Diameter</span>
                       <div style={S.inlineRow}>
-                        <input style={{ ...S.input, flex:1 }} type="number" min="0" step={dStep}
+                        <NumBox style={{ ...S.input, flex:1 }} min="0" step={dStep}
                           value={toDisp(editTool.tipDiameter ?? 0)}
                           onChange={e => set('tipDiameter', toMM(parseFloat(e.target.value) || 0))} />
                         <span style={S.unitTag}>{dUnit}</span>
@@ -710,7 +708,7 @@ export default function ToolLibraryModal({ onClose }) {
 
                       <span style={S.label}>{isVBit ? 'V-Angle' : 'Taper Angle'} (per side)</span>
                       <div style={S.inlineRow}>
-                        <input style={{ ...S.input, flex:1 }} type="number" min="0.5" max="89" step="0.5"
+                        <NumBox style={{ ...S.input, flex:1 }} min="0.5" max="89" step="0.5"
                           value={editTool.taperAngle ?? 0}
                           onChange={e => set('taperAngle', parseFloat(e.target.value) || 0)} />
                         <span style={S.unitTag}>° per side ({((editTool.taperAngle ?? 0) * 2).toFixed(1)}° included)</span>
@@ -719,7 +717,7 @@ export default function ToolLibraryModal({ onClose }) {
 
                     <span style={S.label} title="From the tip to the top of the cutting edges. DMDCAM warns when a cut goes deeper.">Cutting Length</span>
                     <div style={S.inlineRow} title="From the tip to the top of the cutting edges. DMDCAM warns when a cut goes deeper.">
-                      <input style={{ ...S.input, flex:1 }} type="number" min="0" step={dStep} placeholder="not set"
+                      <NumBox style={{ ...S.input, flex:1 }} min="0" step={dStep} placeholder="not set"
                         value={editTool.cutLength > 0 ? toDisp(editTool.cutLength) : ''}
                         onChange={e => set('cutLength', toMM(parseFloat(e.target.value) || 0))} />
                       <span style={S.unitTag}>{dUnit}</span>
@@ -727,7 +725,7 @@ export default function ToolLibraryModal({ onClose }) {
 
                     <span style={S.label} title="The plain round part above the cutting edges.">Shank Diameter</span>
                     <div style={S.inlineRow} title="The plain round part above the cutting edges.">
-                      <input style={{ ...S.input, flex:1 }} type="number" min="0" step={dStep} placeholder="not set"
+                      <NumBox style={{ ...S.input, flex:1 }} min="0" step={dStep} placeholder="not set"
                         value={editTool.shankDiameter > 0 ? toDisp(editTool.shankDiameter) : ''}
                         onChange={e => set('shankDiameter', toMM(parseFloat(e.target.value) || 0))} />
                       <span style={S.unitTag}>{dUnit}</span>
@@ -735,7 +733,7 @@ export default function ToolLibraryModal({ onClose }) {
 
                     <span style={S.label} title="How far the bit sticks out of the collet.">Sticks Out</span>
                     <div style={S.inlineRow} title="How far the bit sticks out of the collet.">
-                      <input style={{ ...S.input, flex:1 }} type="number" min="0" step={dStep} placeholder="not set"
+                      <NumBox style={{ ...S.input, flex:1 }} min="0" step={dStep} placeholder="not set"
                         value={editTool.stickout > 0 ? toDisp(editTool.stickout) : ''}
                         onChange={e => set('stickout', toMM(parseFloat(e.target.value) || 0))} />
                       <span style={S.unitTag}>{dUnit}</span>
@@ -746,13 +744,13 @@ export default function ToolLibraryModal({ onClose }) {
                   <div style={S.section}>Tool Numbering</div>
                   <div style={S.grid}>
                     <span style={S.label}>Default T#</span>
-                    <input style={{ ...S.input }} type="number" min="1" max="99" step="1"
+                    <NumBox style={{ ...S.input }} min="1" max="99" step="1"
                       value={editTool.tool_number ?? 1}
                       onChange={e => set('tool_number', parseInt(e.target.value) || 1)} />
 
                     <span style={S.label}>{machineName}</span>
                     <div style={S.inlineRow}>
-                      <input style={{ ...S.input, flex:1 }} type="number" min="1" max="99" step="1"
+                      <NumBox style={{ ...S.input, flex:1 }} min="1" max="99" step="1"
                         value={editTool.machineNumbers?.[machineName] ?? editTool.tool_number ?? 1}
                         onChange={e => set('machineNumbers', {
                           ...(editTool.machineNumbers || {}),
@@ -765,7 +763,7 @@ export default function ToolLibraryModal({ onClose }) {
                   {/* ── Feeds & Speeds ── */}
                   <div style={{ display:'flex', alignItems:'baseline', gap:8, marginTop:14 }}>
                     <div style={{ ...S.section, margin:0, flex:1 }}>Feeds &amp; Speeds</div>
-                    <button style={S.addFeedBtn} onClick={() => { setEditTool(t => ({ ...t, feeds:[...t.feeds, newFeedRow()] })); setDirty(true); }}>
+                    <button style={S.addFeedBtn} onClick={() => { setEditTool(t => ({ ...t, feeds:[...t.feeds, newToolFeed(isInch)] })); setDirty(true); }}>
                       + Add Material
                     </button>
                   </div>
@@ -793,27 +791,27 @@ export default function ToolLibraryModal({ onClose }) {
                                 </select>
                               </td>
                               <td style={S.tdCell}>
-                                <input style={{ ...S.feedInput, width:70 }} type="number" step="100" min="100"
+                                <NumBox style={{ ...S.feedInput, width:70 }} step="100" min="100"
                                   value={f.spindle_rpm}
                                   onChange={e => setFeed(i, 'spindle_rpm', +e.target.value)} />
                               </td>
                               <td style={S.tdCell}>
-                                <input style={{ ...S.feedInput, width:80 }} type="number" step={fStep} min="1"
-                                  value={isInch ? +(f.feed_rate / MM_PER_INCH).toFixed(2) : f.feed_rate}
-                                  onChange={e => setFeed(i, 'feed_rate', isInch ? +e.target.value * MM_PER_INCH : +e.target.value)} />
+                                <NumBox style={{ ...S.feedInput, width:80 }} step={fStep} min="1"
+                                  value={toDisp(f.feed_rate)}
+                                  onChange={e => setFeed(i, 'feed_rate', toMM(+e.target.value))} />
                               </td>
                               <td style={S.tdCell}>
-                                <input style={{ ...S.feedInput, width:80 }} type="number" step={fStep} min="1"
-                                  value={isInch ? +(f.plunge_rate / MM_PER_INCH).toFixed(2) : f.plunge_rate}
-                                  onChange={e => setFeed(i, 'plunge_rate', isInch ? +e.target.value * MM_PER_INCH : +e.target.value)} />
+                                <NumBox style={{ ...S.feedInput, width:80 }} step={fStep} min="1"
+                                  value={toDisp(f.plunge_rate)}
+                                  onChange={e => setFeed(i, 'plunge_rate', toMM(+e.target.value))} />
                               </td>
                               <td style={S.tdCell}>
-                                <input style={{ ...S.feedInput, width:68 }} type="number" step={dStep} min="0.001"
+                                <NumBox style={{ ...S.feedInput, width:68 }} step={dStep} min="0.001"
                                   value={toDisp(f.depth_per_pass)}
                                   onChange={e => setFeed(i, 'depth_per_pass', toMM(+e.target.value))} />
                               </td>
                               <td style={S.tdCell}>
-                                <input style={{ ...S.feedInput, width:52 }} type="number" step="1" min="1" max="100"
+                                <NumBox style={{ ...S.feedInput, width:52 }} step="1" min="1" max="100"
                                   value={Math.round((f.stepover ?? 0.45) * 100)}
                                   onChange={e => setFeed(i, 'stepover', (+e.target.value) / 100)} />
                               </td>

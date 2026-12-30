@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import NumBox from '../NumBox';
 import { modelSize } from '../../cam/relief';
 import { useApp, appUnits } from '../../store/AppContext';
 import { getBounds } from '../../dxf/parser';
@@ -88,31 +89,7 @@ function applyShift(entities, dx, dy) {
 }
 
 function NumInput({ value, onChange, min, step = 0.1 }) {
-  const [text, setText] = React.useState(value == null ? '' : String(value));
-  const prevValue = React.useRef(value);
-
-  if (prevValue.current !== value) {
-    prevValue.current = value;
-    setText(value == null ? '' : String(value));
-  }
-
-  return (
-    <input
-      type="number"
-      style={S.input}
-      value={text}
-      min={min}
-      step={step}
-      onChange={e => {
-        setText(e.target.value);
-        const n = parseFloat(e.target.value);
-        if (!isNaN(n)) onChange(n);
-      }}
-      onBlur={() => {
-        if (isNaN(parseFloat(text))) setText(value == null ? '' : String(value));
-      }}
-    />
-  );
+  return <NumBox style={S.input} value={value} min={min} step={step} onChange={e => onChange(parseFloat(e.target.value))} />;
 }
 
 /** embedded: the board part of the 3D tab, which has its own frame and model settings. */

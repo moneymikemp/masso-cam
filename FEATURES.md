@@ -291,7 +291,8 @@ Located in the **Tools tab** of the right sidebar (CAM mode).
 | Add tool (+) | Create a new tool entry |
 | Tool types | Flat, Ball, Tapered, Upcut, Downcut, Compression, Diamond, V-bit |
 | Tool number | 1–99 machine slot number; duplicate numbers flagged with a warning |
-| Diameter | With mm/inch unit toggle |
+| Units (IN / MM) | Each tool keeps its own, whatever the project is set to. Its sizes, feeds and depth per pass are typed and shown that way, also in the tool menus. Switching never changes the bit's real size. Tools from before follow the program until one is picked. Fusion and VCarve imports keep the units from the file |
+| Diameter | In the tool's units |
 | Tip diameter | For tapered/V-bit tools |
 | Taper angle | For tapered/V-bit tools |
 | Cutting Length | From the tip to the top of the cutting edges |
@@ -562,6 +563,12 @@ Pick a screen with the **✏ CAD / ⚙ CAM / ⚡ PLASMA** buttons (top left).
 | **CAD** | The only place the drawing is changed: drawing and edit tools, text boxes, measure, mirror, array, offset, layers, reference image and trace. Right side: Props and Stock. Toolpaths are hidden; **⬡ Paths** shows them faded behind the drawing, and they follow the changes. CAD and CAM each remember their own Paths setting |
 | **CAM** | Router jobs: Stock, Tools, Ops and G-code tabs, inlays, Cut Preview, Z-level slider |
 | **PLASMA** | Plasma jobs: Nest, Materials, Machine, and the Sheet, Ops and G-code tabs |
+
+---
+
+## Typing numbers
+
+Clicking in a number box picks the whole number, so typing replaces it; click again to change part of it. `.004` works without the zero. An empty box goes back to what it was.
 
 ---
 
